@@ -42,7 +42,7 @@ void playerUpdate(World& w, float dt) {
         return;
     }
     p.invuln = std::max(0.f, p.invuln - dt);
-    p.hurtT = std::max(0.f, p.hurtT - dt);
+    p.hurtT = std::max(0.f, p.hurtT - 3*dt);
     p.cooldown = std::max(0.f, p.cooldown - dt);
     p.bladeGlow += dt;
 
@@ -57,52 +57,35 @@ void playerUpdate(World& w, float dt) {
     if (ilen > 0.01f) { ix /= ilen; iy /= ilen; }
 
     const float spd = p.speed * p.speedMul;
-    // 出刀时脚步稍慢，制造“扎马”感
-    const float moveScale = w.swing.active ? 0.45f : 1.f;
-    p.vx = damp(p.vx, ix * spd * moveScale, 16.f, dt);
-    p.vy = damp(p.vy, iy * spd * moveScale, 16.f, dt);
-
-    float lx = 0, ly = 0;
-    if (p.lungeT > 0) {
-        const float k = clampf(p.lungeT / 0.16f, 0, 1);
-        lx = p.lungeX * k;
-        ly = p.lungeY * k;
-        p.lungeT -= dt;
-    }
-
-    moveCircle(w, p.x, p.y, p.r, (p.vx + lx) * dt, (p.vy + ly) * dt);
+    p.vx = ix * spd;
+    p.vy = iy * spd;
+    moveCircle(w,p.x,p.y,p.r,p.vx*dt,p.vy*dt);
 
     // 瞄准：优先鼠标，其次移动方向
     float targetAim = p.aim;
     if (in && in->mouseSeen()) targetAim = std::atan2(in->mouseY() - p.y, in->mouseX() - p.x);
     else if (ilen > 0.01f) targetAim = std::atan2(iy, ix);
-    if (!w.swing.active) {
-        const float da = wrapAngle(targetAim - p.aim);
-        p.aim = wrapAngle(p.aim + clampf(da, -16.f * dt, 16.f * dt));
-    }
-
-    // 走路相位
-    const float speedNow = std::sqrt(p.vx * p.vx + p.vy * p.vy);
-    p.walkT += dt * (speedNow / 60.f + 0.4f);
+    p.aim = targetAim;
+    if (ilen > 0.1f) p.walkT += 9*dt;
 
     // 出手
     if (in) {
-        if (in->pressed(K_J) || in->mouseDownFlag()) {
+        if (in->down(K_J) || in->down(K_SPACE) || in->mouseDownFlag()) {
             if (w.mode == GM_PLAY) playerTryAttack(w);
         }
     }
 }
 
-void playerHurt(World& w, int dmg) {
+void playerHurt(World& w, float dmg) {
     PlayerState& p = w.p;
     if (p.invuln > 0 || p.dead || w.mode != GM_PLAY) return;
     p.hp -= dmg;
-    p.invuln = 1.15f;
-    p.hurtT = 0.32f;
+    p.invuln = 0.85f;
+    p.hurtT = 1.f;
     w.shake = std::max(w.shake, 11.f);
     w.flash = std::max(w.flash, 0.45f);
     w.hitStop = std::max(w.hitStop, 0.06f);
-    addFloatText(w, p.x, p.y - 30, "-" + std::to_string(dmg), 0xE2454C, 1);
+    addFloatText(w, p.x, p.y - 30, "-" + std::to_string(dmg).substr(0,3), 0xE2454C, 1);
     addParticles(w, p.x, p.y, 14, 0xE2454C, 150, 0.45f, 2, true);
     if (p.hp <= 0) {
         p.hp = 0;
@@ -119,8 +102,7 @@ void playerGainXp(World& w, float amount) {
     while (p.xp >= p.xpNeed && p.level < LEVEL_CAP) {
         p.xp -= p.xpNeed;
         ++p.level;
-        p.xpNeed *= XP_GROW;
-        p.hp = std::min(p.maxHp, p.hp + 1);
+        p.xpNeed = std::round(p.xpNeed * XP_GROW);
         w.flash = std::max(w.flash, 0.35f);
         addParticles(w, p.x, p.y, 30, 0xFFE08A, 190, 0.8f, 2, true);
         addFloatText(w, p.x, p.y - 40, "等级 " + std::to_string(p.level), 0xFFE08A, 2);
@@ -132,6 +114,6 @@ void playerGainXp(World& w, float amount) {
             }
         }
     }
-    if (p.level >= LEVEL_CAP) p.xp = std::min(p.xp, p.xpNeed - 1.f);
+    if (p.level >= LEVEL_CAP) p.xp = p.xpNeed;
 }
 } // namespace cs

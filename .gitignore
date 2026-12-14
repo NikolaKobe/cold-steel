@@ -1,0 +1,11 @@
+**/.godot/
+*.obj
+*.dll
+*.lib
+*.exp
+*.pdb
+*.exe
+*.ppm
+/cpp/build/
+/cpp/build_log.txt
+/Godot/native/out/

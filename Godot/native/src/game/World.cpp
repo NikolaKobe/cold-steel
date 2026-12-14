@@ -26,6 +26,7 @@ void worldStartRun(World& w, int seed) {
     w.offers.clear();
     w.nextEnemyId = 1;
     w.depth = 0;
+    w.combo = 0; w.comboT = 0;
     w.runKills = 0;
     w.runTime = 0;
     w.time = 0;
@@ -34,7 +35,7 @@ void worldStartRun(World& w, int seed) {
     generateFloor(w);
     w.roomIndex = 0;
     buildRoomTiles(w, RK_START);
-    w.doorOpen = true;
+    w.doorOpen = w.rooms[0].cleared;
     w.p.x = ROOM_X + ROOM_W * 0.5f;
     w.p.y = ROOM_Y + ROOM_H * 0.62f;
     w.p.aim = -PI * 0.5f;
@@ -105,6 +106,8 @@ void worldUpdate(World& w, float dt) {
     // 暂停切换
     if (in && (in->pressed(K_P) || in->pressed(K_ESC))) { w.mode = GM_PAUSE; return; }
 
+    w.comboT = std::max(0.f,w.comboT-dt);
+    if (!w.comboT) w.combo=0;
     w.time += dt;
     w.runTime += dt;
 

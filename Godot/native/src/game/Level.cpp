@@ -209,7 +209,7 @@ void generateFloor(World& w) {
         if (w.rooms[ri].kind == RK_FIGHT) w.rooms[ri].kind = RK_REST;
     }
     w.rooms[0].visited = true;
-    w.rooms[0].cleared = true;
+    w.rooms[0].cleared = w.depth > 0;
 }
 
 // ---------- 房间内容 ----------
@@ -220,18 +220,27 @@ void spawnRoomContent(World& w) {
 
     const int cx = ROOM_X + ROOM_W / 2, cy = ROOM_Y + ROOM_H / 2;
     switch (room.kind) {
+        case RK_START:
+            if (room.cleared) break;
+            [[fallthrough]];
         case RK_FIGHT: {
             const int n = 3 + w.depth + w.rng.irange(0, 2);
             for (int i = 0; i < n; ++i) {
-                const float ang = w.rng.range(0, 2 * PI);
-                const float rr = w.rng.range(90, 320);
-                float ex = cx + std::cos(ang) * rr;
-                float ey = cy + std::sin(ang) * rr * 0.7f;
-                int type = EN_WISP;
-                const float roll = w.rng.next01();
-                if (roll > 0.72f) type = EN_CASTER;
-                else if (roll > 0.42f) type = EN_CHARGER;
-                spawnEnemy(w, type, ex, ey);
+                static constexpr int pool[] = {EN_CORPSE,EN_WISP,EN_CORPSE,EN_WISP,
+                    EN_CASTER,EN_CHARGER,EN_SPLITTER,EN_GUARDIAN,EN_CHARGER,EN_GUARDIAN};
+                const int sizes[] = {4,5,7,8,10};
+                int type = pool[w.rng.irange(0,sizes[std::min(w.depth,4)])];
+                float ex=cx, ey=cy;
+                for(int tries=0;tries<60;++tries){
+                    ex=cx+w.rng.range(-300,300);
+                    ey=cy+w.rng.range(-130,130);
+                    const float py = room.kind == RK_START ? w.p.y : float(cy);
+                    if (dist(ex,ey,cx,py) < 170 || circleHitsWorld(w,ex,ey,21)) continue;
+                    if (std::none_of(w.enemies.begin(),w.enemies.end(),[&](const Enemy& e){
+                        return dist(ex,ey,e.x,e.y)<e.r+21;
+                    })) break;
+                }
+                spawnEnemy(w,type,ex,ey);
             }
             break;
         }

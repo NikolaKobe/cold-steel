@@ -7,6 +7,19 @@ int main() {
     World w;
     int checks = 0;
     for (int seed = 1; seed <= 32; ++seed) {
+        worldStartRun(w,seed);
+        if (w.doorOpen || w.rooms[0].cleared || w.enemies.size()<3 || w.enemies.size()>4) return 4;
+        for (auto& e : w.enemies) {
+            if (e.type!=EN_CORPSE && e.type!=EN_WISP) return 5;
+            if (dist(e.x,e.y,w.p.x,w.p.y)<170 || solidAtPoint(w,e.x,e.y)) return 6;
+            e.dead=true;
+        }
+        worldUpdate(w,FIXED_DT);
+        if (!w.doorOpen || !w.rooms[0].cleared) return 7;
+        worldOpenRoom(w,0);
+        if (!w.enemies.empty() || !w.doorOpen) return 8;
+        worldNextDepth(w);
+        if (!w.enemies.empty() || !w.doorOpen) return 9;
         w.rng.reseed(seed);
         for (w.depth = 0; w.depth < MAX_DEPTH; ++w.depth) {
             generateFloor(w);

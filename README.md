@@ -1,92 +1,50 @@
 # 冷刃回廊 · Cold Steel Corridor
 
-像素风俯视角肉鸽，主角只有一把「霜月太刀」。目前有两个版本，共用同一套玩法设定：
+[English](README.en.md) · [Godot 工程](Godot/project.godot) · [MIT 许可](LICENSE)
 
-| 版本 | 位置 | 说明 |
-| --- | --- | --- |
-| 网页版 | [`index.html`](index.html) | 单文件 HTML + Canvas，双击即玩 |
-| C++ 版 | [`cpp/`](cpp) | SDL-free 软件渲染，CMake 构建，可生成原生程序 |
+一款俯视角像素动作肉鸽。你带着一把霜月太刀进入随机生成的地牢，穿过战斗房、宝藏房和商店，在首领战前选择强化方向。用鼠标控制出刀方向，在移动中衔接月斩、突刺和剑气。
 
-网页版线上试玩：https://4mq829gbzjtfz.doubao.link/app/app_17kyw7mjwh1
+![早期 C++ 版本战斗画面](cpp/screenshots/combat.png)
 
----
+*上图来自早期 C++ 版本。[更多历史截图](cpp/screenshots/)*
 
-## 网页版
+## 从源码运行
 
-整个游戏就是 `index.html` 一个文件，零依赖：下载后双击打开即可，推荐 Chrome / Edge 全屏。
+当前桌面版支持 **Windows x64**。安装 Godot 4.8 标准版和 Visual Studio Build Tools，勾选「使用 C++ 的桌面开发」及 Windows SDK。仓库已包含 GDExtension 接口头文件，首次运行需编译 DLL。
 
-- 移动 WASD / 方向键，鼠标瞄准，按住左键或空格出招，Esc 暂停
-- 手机端：左半屏拖动移动，右半屏拖动瞄准并自动出招
-- 逻辑分辨率 960×600，按窗口等比缩放
-- 音效由 WebAudio 实时合成，不带音频文件
+在仓库根目录打开 PowerShell，将第一行替换为本机 Godot 控制台程序路径。如果 PATH 中已有 `godot`，可跳过第一行。
 
-## C++ 版
-
-`cpp/` 是同一款游戏的 C++17 重写，按职责拆成五层模块，渲染用自研软件光栅器（逐像素 Framebuffer + 点阵字库），不依赖任何图形库。
-
-```
-cpp/
-  src/core/       数学、向量、确定性随机
-  src/render/     帧缓冲、像素字库、色板
-  src/platform/   输入、窗口（Win32 / SDL2）、PPM 输出
-  src/game/       玩家、战斗、敌人、楼层、道具、特效
-  src/view/       主题配色、场景绘制、HUD
-  src/tests/      挥砍命中单测、场景快照
+```powershell
+$env:GODOT_EXE = "C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe"
+.\Godot\Play.cmd test
+.\Godot\Play.cmd
 ```
 
-### Windows（零依赖）
+测试命令会重新编译扩展，运行房门和战斗回归测试，再无窗口验证标题、开始、暂停与恢复。成功时输出 `PASS title play pause resume`。普通启动仅在 DLL 缺失时编译。修改 C++ 后请关闭游戏和编辑器，再运行测试命令。
 
-解压到英文路径，双击 `cpp/build.bat`，产物是 `cpp/build/Release/coldsteel.exe`，再双击 `cpp/run.bat` 启动。
-需要 CMake 与 Visual Studio（含 C++ 桌面开发）；窗口用系统 GDI，不需要 SDL2。
+只需构建扩展时，运行 `.\Godot\native\build.cmd`。生成的 `Godot/corridor.dll` 可供编辑器加载。导入 `Godot/project.godot` 后按 F5 运行。
 
-已经装了 MinGW / MSYS2 的话，也可以用 `cpp/build_mingw.bat` 一条命令编译。
+## 操作
 
-### Linux / macOS
-
-```bash
-cd cpp
-./build.sh                      # 或 cmake -S . -B build && cmake --build build -j
-./build/coldsteel --headless --frames 300   # 无窗口，导出帧
-```
-
-装了 SDL2 可以加 `-DCOLDSTEEL_SDL2=ON` 开真窗口。
-
-### 操作
-
-| 按键 | 作用 |
+| 动作 | 输入 |
 | --- | --- |
-| WASD / 方向键 | 移动 |
-| 鼠标 | 瞄准 |
-| J / 鼠标左键 | 出刀 |
-| P / ESC | 暂停 |
-| R | 重新开始 |
+| 移动与瞄准 | WASD 或方向键移动，鼠标瞄准 |
+| 开始、攻击、确认 | J、空格或鼠标左键，按住可连续攻击 |
+| 选择奖励 | A / D 或左右方向键 |
+| 购买 | 靠近商品按 J |
+| 暂停与恢复 | P 或 Esc |
+| 结算后重开 | R |
 
----
+## 代码导航
 
-## 玩法
+| 位置 | 当前职责 |
+| --- | --- |
+| [Main.gd](Godot/Main.gd) | 采集输入，按 120 Hz 固定步长推进模拟，更新 960 × 600 纹理 |
+| [bridge.cpp](Godot/native/bridge.cpp) | 注册 CorridorCore，解码输入并返回 RGBA 帧和游戏状态 |
+| [game](Godot/native/src/game/) | 战斗、敌人 AI、房间生成、物品与数值 |
+| [render](Godot/native/src/render/) 和 [view](Godot/native/src/view/) | C++ 软件绘制、文字、界面和特效 |
+| [tests](Godot/native/src/tests/) | 房门与战斗回归测试、快照工具源码 |
 
-- 程序化生成的随机地牢，每层若干房间，最深处是守卫房
-- 清空房间敌人后门才打开，走到门洞换房
-- 每层有商店（金币买被动）和宝箱房（两件道具只能带走一件）
-- 击败守卫后出现深渊入口，进入下一层，共七层
+后续计划将界面、场景管理、动画和音效交给 Godot，并用着色器和粒子实现刀光、残影与环境光影。当前仍由 C++ 绘制完整画面。
 
-## 太刀招式
-
-只有一把「霜月太刀」，连按出招自动换招，停手约 1 秒回到第一式：
-
-| 等级 | 招式 | 特点 |
-| --- | --- | --- |
-| Lv1 | 月斩 | 基础弧斩，150° |
-| Lv3 | 突刺 | 直线贯出，射程长、伤害高 |
-| Lv6 | 环斩 | 原地转一圈，340° 打四周 |
-| Lv9 | 剑气 | 蓄力后放出穿透气刃 |
-
-等级上限 9 级，刀身光效随等级变化（素白 → 淬蓝 → 霜痕 → 电掣 → 月华），7 级后进入「极意」。
-
-## 关于在线托管
-
-Gitee Pages 已停止服务，本仓库只托管源码。需要可直接打开的网址时，可把 `index.html` 放到 GitHub Pages、Cloudflare Pages 或 Netlify 等静态站点服务，纯静态单文件无需构建配置。
-
-## 许可
-
-MIT
+[旧网页版](index.html) 可独立打开，内容与 Godot 版可能不同。旧桌面版的构建脚本可从 Git 历史查阅。

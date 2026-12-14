@@ -36,7 +36,7 @@ enum ItemId { IT_LIFESTEAL, IT_REACH, IT_BLADE, IT_HEART, IT_CRIT, IT_SWIFT, IT_
 struct ItemDef { const char* name; const char* effect; const char* flavor; u32 color; int price; };
 extern const ItemDef ITEMS[IT_COUNT];
 
-enum EnemyType { EN_WISP, EN_CHARGER, EN_CASTER, EN_BOSS };
+enum EnemyType { EN_WISP, EN_CHARGER, EN_CASTER, EN_BOSS, EN_CORPSE, EN_SPLITTER, EN_GUARDIAN, EN_MINI };
 enum RoomKind  { RK_START, RK_FIGHT, RK_TREASURE, RK_SHOP, RK_BOSS, RK_REST };
 enum GameMode  { GM_TITLE, GM_PLAY, GM_PAUSE, GM_ITEM_PICK, GM_OVER, GM_WIN };
 
@@ -46,6 +46,7 @@ struct Swing {
     bool  active = false;
     int   move = 0;
     float t = 0, dur = 0.32f;
+    int dir = -1;
     float baseAng = 0;
     float angFrom = 0, angTo = 0;
     bool  firedWave = false;
@@ -56,7 +57,7 @@ struct Swing {
 
 struct PlayerState {
     float x = 0, y = 0, vx = 0, vy = 0, r = PLAYER_R;
-    int   hp = PLAYER_HP, maxHp = PLAYER_HP;
+    float hp = PLAYER_HP, maxHp = PLAYER_HP;
     float speed = PLAYER_SPEED;
     float invuln = 0, hurtT = 0;
     float aim = -PI * 0.5f;
@@ -81,19 +82,20 @@ struct PlayerState {
 struct Enemy {
     int   id = 0, type = EN_WISP;
     float x = 0, y = 0, vx = 0, vy = 0, r = 12;
-    int   hp = 20, maxHp = 20;
+    float hp = 20, maxHp = 20;
     float t = 0, stateT = 0, ang = 0;
     float hurtT = 0, dieT = 0;
     bool  dead = false;
-    int   contactCd = 0;
+    float contactCd = 0, speed = 0, damage = 1, tele = 0, sub = 5.5f, shoot = 2.2f, teleport = 4;
+    int phase = 0;
     float chargeDir = 0, chargeSpeed = 0;
     float aim = 0;
     int   shots = 0;
     bool  flash = false;
 };
 
-struct Bullet { float x = 0, y = 0, vx = 0, vy = 0, r = 5, t = 0; int dmg = 1; float life = 3; bool dead = false; u32 color = 0xFF66E0F2; };
-struct Wave   { float x = 0, y = 0, vx = 0, vy = 0, ang = 0, t = 0; float life = WAVE_LIFE; float dmg = 20; int pierce = 99; float scale = 1; bool dead = false; };
+struct Bullet { float x = 0, y = 0, vx = 0, vy = 0, r = 6, t = 0; float dmg = 1; float life = 3; bool dead = false; u32 color = 0xFF66E0F2; };
+struct Wave   { std::vector<int> hitIds; float x = 0, y = 0, vx = 0, vy = 0, ang = 0, t = 0; float life = WAVE_LIFE; float dmg = 20; int pierce = 99; float scale = 1; bool dead = false; };
 struct Pickup { int item = 0; float x = 0, y = 0, t = 0; int price = 0; bool shop = false; bool taken = false; };
 struct Particle { float x = 0, y = 0, vx = 0, vy = 0, life = 0.5f, maxLife = 0.5f, size = 2, drag = 2; u32 color = 0xFFFFFFFF; bool glow = false; };
 struct FloatText { float x = 0, y = 0, vy = -22, life = 0.8f; std::string text; u32 color = 0xFFFFFFFF; int scale = 1; };
@@ -137,6 +139,8 @@ struct World {
     std::vector<int> offers;
     int chosenOffer = 0;
 
+    int combo = 0;
+    float comboT = 0;
     int runKills = 0;
     float runTime = 0;
     int seed = 1337;
@@ -160,7 +164,7 @@ void tryUseDoor(World& w, float dt);
 // ---------------- 玩家 ----------------
 void playerUpdate(World& w, float dt);
 void playerTryAttack(World& w);
-void playerHurt(World& w, int dmg);
+void playerHurt(World& w, float dmg);
 void playerGainXp(World& w, float amount);
 int  unlockedMoveCount(const World& w);
 
@@ -180,7 +184,7 @@ void spawnBoss(World& w);
 void enemyDie(World& w, Enemy& e);
 
 // ---------------- 弹幕 ----------------
-void spawnBullet(World& w, float x, float y, float ang, float speed, int dmg, u32 color);
+void spawnBullet(World& w, float x, float y, float ang, float speed, float dmg, u32 color);
 void updateBullets(World& w, float dt);
 
 // ---------------- 道具 ----------------
