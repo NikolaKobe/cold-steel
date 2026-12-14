@@ -1,18 +1,12 @@
 # Cold Steel Corridor · 冷刃回廊
 
-[简体中文](README.md) · [Godot project](Godot/project.godot) · [MIT license](LICENSE)
+[简体中文](README.md) · [Godot project](Godot/project.godot) · [Development log](CHANGELOG.md) · [MIT license](LICENSE)
 
-A top-down pixel-art action roguelike. Take a single katana through a procedurally generated dungeon. Aim while moving, chain slashes and thrusts, and choose upgrades in treasure rooms and shops before facing the boss.
+A top-down pixel-art action roguelike. Take a katana through a procedurally generated dungeon, choose a route through combat rooms, treasure rooms, and shops, and face the boss of each floor. Aim with the mouse and chain slashes, thrusts, spinning strikes, and sword waves.
 
-![Combat in the earlier C++ version](cpp/screenshots/combat.png)
+## Run from source
 
-*From the earlier C++ build. [More archived screenshots](cpp/screenshots/)*
-
-## Build and play on Windows x64
-
-Install Godot 4.8 Standard and Visual Studio Build Tools with Desktop development with C++ and a Windows SDK. The GDExtension interface header is included. The native DLL is built locally.
-
-Open PowerShell at the repository root. Use your own Godot console executable path or skip the first line if `godot` is on PATH.
+Install Godot 4.8 Standard. Import `Godot/project.godot` and press F5, or use the commands below from the repository root on Windows. Skip the first line if `godot` is on PATH.
 
 ```powershell
 $env:GODOT_EXE = "C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe"
@@ -20,16 +14,14 @@ $env:GODOT_EXE = "C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe"
 .\Godot\Play.cmd
 ```
 
-The test command rebuilds the extension, runs door and combat regression tests, then checks the title screen, start, pause and resume in headless mode. Look for `PASS title play pause resume`. Normal launch builds only when the DLL is missing. Close the game and editor before rebuilding after C++ changes.
-
-To build only the extension, run `.\Godot\native\build.cmd`. Once `Godot/corridor.dll` exists, import `Godot/project.godot` in the editor and press F5.
+The test command imports assets and runs the headless regression suite. Look for `PASS startup, eight directions, walk and swing handoff, combat, hit feedback, rewards, floor progression, 13568 door checks`.
 
 ## Controls
 
 | Action | Input |
 | --- | --- |
-| Move and aim | WASD or arrows to move, mouse to aim |
-| Start, attack, confirm | J, Space or left click. Hold to repeat attacks |
+| Move and aim | WASD or arrow keys to move, mouse to aim |
+| Start, attack, confirm | J, Space, or left click. Hold to repeat attacks |
 | Select reward | A / D or left / right arrows |
 | Buy | J near an item |
 | Pause or resume | P or Esc |
@@ -39,12 +31,11 @@ To build only the extension, run `.\Godot\native\build.cmd`. Once `Godot/corrido
 
 | Location | Responsibility |
 | --- | --- |
-| [Main.gd](Godot/Main.gd) | Input, fixed 120 Hz simulation steps and 960 × 600 texture updates |
-| [bridge.cpp](Godot/native/bridge.cpp) | Registers CorridorCore, decodes input and returns RGBA pixels and game state |
-| [game](Godot/native/src/game/) | Combat, enemy AI, dungeon generation, items and stats |
-| [render](Godot/native/src/render/) and [view](Godot/native/src/view/) | C++ software rendering, text, HUD and effects |
-| [tests](Godot/native/src/tests/) | Door and combat regression tests and snapshot utility source |
+| [Main.gd](Godot/Main.gd) | Input, HUD, scene wiring, and 120 Hz simulation scheduling |
+| [run.gd](Godot/run.gd) / [dungeon.gd](Godot/dungeon.gd) | Combat, enemies, room generation, obstacles, and door connections |
+| [battlefield.gd](Godot/battlefield.gd) | Room, character, weapon, and effect rendering |
+| [side_run.gd](Godot/side_run.gd) / [katana_rig.gd](Godot/katana_rig.gd) | Side-facing run rig and shoulder, elbow, wrist, and blade attack chain |
+| [combat_feedback.gd](Godot/combat_feedback.gd) | Hit sparks, blood, shake, hit stop, and audio. Tune the `CombatFeedback` node in [Main.tscn](Godot/Main.tscn) |
+| [migration_smoke.gd](Godot/tests/migration_smoke.gd) | Startup, animation handoff, combat feedback, door, and progression regression tests |
 
-C++ currently draws the entire frame. Planned work includes Godot UI, scene management, animation and audio, plus shaders and particles for attack trails, afterimages and lighting.
-
-The [legacy web edition](index.html) runs independently and may differ from the Godot game. Earlier desktop build scripts remain in Git history.
+The current desktop game runs on GDScript. The [legacy C++ extension source](Godot/native/), [historical screenshots](cpp/screenshots/), and [standalone web edition](index.html) remain available. The third-party atlas license ships alongside the asset in [Godot/tilemap](Godot/tilemap/).

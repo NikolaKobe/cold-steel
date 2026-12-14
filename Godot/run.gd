@@ -1,0 +1,652 @@
+extends RefCounted
+
+signal notice(position: Vector2, message: String, color: Color)
+signal enemy_hit(enemy: Enemy, position: Vector2, direction: Vector2, armored: bool)
+
+const Dungeon = preload("res://dungeon.gd")
+const PLAYER_RADIUS := 13.0
+const DT := 1.0 / 120.0
+const MAX_KNOCKBACK_SPEED := 125.0
+const KNOCKBACK_DECAY := 14.0
+# Melee contact starts once the corresponding pose is cutting rather than winding up.
+const MOVES := [
+	{"name": "月斩", "damage": 16.0, "cooldown": 0.50, "arc": 150.0, "reach": 46.0, "push": 96.0, "duration": 0.32, "contact_start": 0.29, "lunge": 96.0, "level": 1},
+	{"name": "突刺", "damage": 24.0, "cooldown": 0.58, "arc": 26.0, "reach": 84.0, "push": 130.0, "duration": 0.30, "contact_start": 0.21, "lunge": 380.0, "level": 3},
+	{"name": "环斩", "damage": 13.0, "cooldown": 0.70, "arc": 340.0, "reach": 50.0, "push": 76.0, "duration": 0.46, "contact_start": 0.25, "lunge": 0.0, "level": 6},
+	{"name": "剑气", "damage": 32.0, "cooldown": 1.05, "arc": 200.0, "reach": 66.0, "push": 150.0, "duration": 0.52, "contact_start": 0.31, "lunge": 70.0, "level": 9},
+]
+const ITEMS := [
+	{"name": "吸血指环", "effect": "命中吸血 +5%", "price": 12},
+	{"name": "长臂护腕", "effect": "攻击距离 +16%", "price": 12},
+	{"name": "霜纹玉", "effect": "伤害 +15%", "price": 14},
+	{"name": "铁护心", "effect": "生命上限 +1 并回满", "price": 16},
+	{"name": "暴虐之瞳", "effect": "暴击率 +8%", "price": 12},
+	{"name": "迅捷之心", "effect": "攻速 +12%", "price": 13},
+	{"name": "踏雪靴", "effect": "移速 +12%", "price": 10},
+	{"name": "霜纹符", "effect": "剑气额外弹 +1", "price": 18},
+]
+const ENEMY_STATS := [
+	Vector4(8, 9, 108, 0.5), Vector4(14, 30, 46, 0.75), Vector4(12, 20, 46, 0.5),
+	Vector4(32, 230, 66, 1), Vector4(12, 16, 58, 0.5), Vector4(16, 26, 52, 0.5),
+	Vector4(21, 58, 36, 1), Vector4(8, 8, 92, 0.4),
+]
+const ENEMY_XP := [3, 5, 5, 40, 4, 3, 7, 1]
+const SPAWN_POOL := [EnemyType.CORPSE, EnemyType.WISP, EnemyType.CORPSE, EnemyType.WISP,
+	EnemyType.CASTER, EnemyType.CHARGER, EnemyType.SPLITTER, EnemyType.GUARDIAN,
+	EnemyType.CHARGER, EnemyType.GUARDIAN]
+
+enum Mode { TITLE, PLAY, PAUSE, REWARD, OVER, WIN }
+enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI }
+enum Pickup { GATE = -3, CHEST = -2, REST = -1 }
+
+class Player:
+	var pos := Dungeon.START
+	var aim := -PI / 2.0
+	var hp := 3.0
+	var max_hp := 3.0
+	var invulnerable := 0.0
+	var hurt := 0.0
+	var death_time := 0.0
+	var level := 1
+	var xp := 0.0
+	var xp_need := 12.0
+	var coins := 0
+	var next_move := 0
+	var last_attack := -99.0
+	var cooldown := 0.0
+	var lifesteal := 0.0
+	var reach := 1.0
+	var damage := 1.0
+	var speed := 1.0
+	var crit := 0.1
+	var attack_speed := 1.0
+	var extra_waves := 0
+	var inventory: Array[int] = []
+
+class Enemy:
+	var type: EnemyType
+	var display_name := ""
+	var pos := Vector2.ZERO
+	var impulse := Vector2.ZERO
+	var knockback := Vector2.ZERO
+	var radius := 12.0
+	var hp := 0.0
+	var max_hp := 0.0
+	var speed := 0.0
+	var damage := 1.0
+	var contact := 0.0
+	var death := 0.45
+	var phase := 0
+	var phase_time := 1.0
+	var charge_angle := 0.0
+	var age := 0.0
+	var offset := 0.0
+	var telegraph := 0.0
+	var summon := 5.5
+	var shoot := 2.2
+	var teleport := 4.0
+	var split := false
+
+class Shot:
+	var pos := Vector2.ZERO
+	var velocity := Vector2.ZERO
+	var life := 4.5
+	var damage := 0.0
+	var color := Color.WHITE
+	var hits: Array[Enemy] = []
+
+class Swing:
+	var active := false
+	var move := 0
+	var angle := 0.0
+	var elapsed := 0.0
+	var direction := -1
+	var fired := false
+	var hits: Array[Enemy] = []
+
+var dungeon := Dungeon.new()
+var player := Player.new()
+var swing := Swing.new()
+var enemies: Array[Enemy] = []
+var bullets: Array[Shot] = []
+var waves: Array[Shot] = []
+var rng := RandomNumberGenerator.new()
+var mode := Mode.TITLE
+var offers: Array[int] = []
+var selected := 0
+var kills := 0
+var combo := 0
+var combo_time := 0.0
+var time := 0.0
+var hurt_slowdown := 0.0
+var knockback_scale := 1.0
+var banner := ""
+var banner_time := 0.0
+var room_revision := 0
+var movement_delta := Vector2.ZERO
+
+func start(seed_value: int) -> void:
+	rng.seed = seed_value
+	player = Player.new()
+	swing = Swing.new()
+	offers.clear()
+	kills = 0
+	combo = 0
+	combo_time = 0.0
+	time = 0.0
+	mode = Mode.PLAY
+	_start_floor(0)
+
+func _start_floor(depth: int) -> void:
+	dungeon.generate(depth, rng)
+	_enter_room(0, Dungeon.START)
+	_set_banner("第 %d 层 · %s" % [depth + 1, Dungeon.THEMES[depth]], 2.6)
+
+func next_floor() -> void:
+	if dungeon.depth + 1 >= Dungeon.THEMES.size():
+		mode = Mode.WIN
+		return
+	player.coins += 6
+	player.hp = minf(player.max_hp, player.hp + 1.0)
+	_start_floor(dungeon.depth + 1)
+
+func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
+		confirm: bool, buy: bool, pause: bool, restart: bool, choice: int) -> void:
+	movement_delta = Vector2.ZERO
+	match mode:
+		Mode.TITLE:
+			if confirm:
+				start(1337)
+			return
+		Mode.PAUSE:
+			if pause:
+				mode = Mode.PLAY
+			return
+		Mode.REWARD:
+			if choice != 0:
+				selected = 0 if choice < 0 else 1
+			if confirm:
+				apply_item(offers[selected])
+				offers.clear()
+				mode = Mode.PLAY
+			return
+		Mode.OVER, Mode.WIN:
+			if restart:
+				start(int(time * 1000.0) ^ 0x5f3a)
+			return
+	if pause:
+		mode = Mode.PAUSE
+		return
+	if dt <= 0.0:
+		return
+
+	time += dt
+	combo_time = maxf(0.0, combo_time - dt)
+	if combo_time == 0.0:
+		combo = 0
+	if hurt_slowdown > 0.0:
+		hurt_slowdown -= dt
+		dt *= 0.28
+	banner_time = maxf(0.0, banner_time - dt)
+	if player.hp <= 0.0:
+		player.death_time += dt
+		if player.death_time > 1.1:
+			mode = Mode.OVER
+			return
+	else:
+		player.invulnerable = maxf(0.0, player.invulnerable - dt)
+		player.hurt = maxf(0.0, player.hurt - 3.0 * dt)
+		player.cooldown = maxf(0.0, player.cooldown - dt)
+		var before_movement := player.pos
+		player.pos = dungeon.move_circle(before_movement, PLAYER_RADIUS,
+			movement.normalized() * 148.0 * player.speed * dt)
+		movement_delta = player.pos - before_movement
+		player.aim = (aim_point - player.pos).angle()
+		if attack and not swing.active and player.cooldown <= 0.0:
+			if time - player.last_attack > 1.15 or MOVES[player.next_move].level > player.level:
+				player.next_move = 0
+			start_swing(player.next_move)
+	update_swing(dt)
+	update_enemies(dt)
+	_update_bullets(dt)
+	update_waves(dt)
+	if player.hp <= 0.0:
+		return
+	var revision := room_revision
+	_update_pickups(buy)
+	if mode != Mode.PLAY or revision != room_revision:
+		return
+	var dest := dungeon.door_destination(player.pos)
+	if dest >= 0:
+		var entry_side := dungeon.rooms[dungeon.index].cell - dungeon.rooms[dest].cell
+		_enter_room(dest, dungeon.arrival_position(entry_side, player.pos, PLAYER_RADIUS))
+		return
+	var room = dungeon.rooms[dungeon.index]
+	if not room.cleared and not enemies.any(func(enemy: Enemy) -> bool: return enemy.hp > 0.0):
+		room.cleared = true
+		dungeon.door_open = true
+		_set_banner("门已开启", 1.3)
+
+func _enter_room(index: int, spawn: Vector2) -> void:
+	dungeon.enter(index)
+	enemies.clear()
+	bullets.clear()
+	waves.clear()
+	swing.active = false
+	swing.hits.clear()
+	hurt_slowdown = 0.0
+	player.pos = spawn
+	room_revision += 1
+	var room = dungeon.rooms[index]
+	if room.cleared or room.spawned:
+		return
+	room.spawned = true
+	match room.kind:
+		Dungeon.Kind.START, Dungeon.Kind.FIGHT:
+			var count := 3 + dungeon.depth + rng.randi_range(0, 1)
+			for i in count:
+				var pool_size: int = [4, 5, 7, 8, 10][mini(dungeon.depth, 4)]
+				var type: EnemyType = SPAWN_POOL[rng.randi_range(0, pool_size - 1)]
+				spawn_enemy(type, _spawn_position(player.pos, 170.0))
+		Dungeon.Kind.BOSS:
+			var position := Vector2(480, 162)
+			if dungeon.blocks_circle(position, 32.0):
+				position = Vector2(480, 270)
+			var boss := spawn_enemy(EnemyType.BOSS, position)
+			if dungeon.depth == 0:
+				boss.display_name = "屠夫"
+			var variant := dungeon.depth % 3
+			boss.max_hp = [230.0, 250.0, 290.0][variant] + 150.0 * dungeon.depth
+			boss.hp = boss.max_hp
+			boss.speed = [66.0, 54.0, 52.0][variant]
+			boss.damage = 1.0
+			boss.contact = 0.0
+			boss.phase_time = 1.8
+			_set_banner(boss.display_name if not boss.display_name.is_empty() else "守卫房间", 2.2)
+		Dungeon.Kind.TREASURE:
+			_add_pickup(Pickup.CHEST, Dungeon.CENTER)
+			_set_banner("宝箱", 1.6)
+		Dungeon.Kind.SHOP:
+			for i in 3:
+				var item := rng.randi_range(0, ITEMS.size() - 1)
+				_add_pickup(item, Dungeon.CENTER + Vector2((i - 1) * 90, -20), ITEMS[item].price)
+			_set_banner("行商", 1.6)
+		Dungeon.Kind.REST:
+			_add_pickup(Pickup.REST, Dungeon.CENTER)
+			_set_banner("刀冢 · 休整", 1.6)
+
+func _spawn_position(avoid: Vector2, distance: float) -> Vector2:
+	for i in 120:
+		var candidate := Dungeon.CENTER + Vector2(rng.randf_range(-300, 300), rng.randf_range(-130, 130))
+		if _clear_spawn(candidate, avoid, distance):
+			return candidate
+	for y in range(2, Dungeon.SIZE.y - 2):
+		for x in range(2, Dungeon.SIZE.x - 2):
+			var candidate := Dungeon.ORIGIN + Vector2(x + 0.5, y + 0.5) * Dungeon.TILE_SIZE
+			if _clear_spawn(candidate, avoid, distance):
+				return candidate
+	return Dungeon.CENTER
+
+func _clear_spawn(candidate: Vector2, avoid: Vector2, distance: float) -> bool:
+	if candidate.distance_to(avoid) < distance or dungeon.blocks_circle(candidate, 21.0):
+		return false
+	return not enemies.any(func(enemy: Enemy) -> bool:
+		return enemy.hp > 0.0 and enemy.pos.distance_to(candidate) < enemy.radius + 21.0)
+
+func _add_pickup(item: int, position: Vector2, price := 0) -> void:
+	dungeon.rooms[dungeon.index].pickups.append({"item": item, "pos": position, "price": price})
+
+func _update_pickups(buy: bool) -> void:
+	var pickups = dungeon.rooms[dungeon.index].pickups
+	for i in range(pickups.size() - 1, -1, -1):
+		var pickup: Dictionary = pickups[i]
+		var item: int = pickup.item
+		var distance := player.pos.distance_to(pickup.pos)
+		if distance >= 34.0:
+			continue
+		match item:
+			Pickup.GATE:
+				next_floor()
+				return
+			Pickup.CHEST:
+				var first := rng.randi_range(0, ITEMS.size() - 1)
+				var second := rng.randi_range(0, ITEMS.size() - 1)
+				if first == second:
+					second = (first + 1) % ITEMS.size()
+				offers.assign([first, second])
+				selected = 0
+				pickups.remove_at(i)
+				mode = Mode.REWARD
+				return
+			Pickup.REST:
+				if distance < 30.0:
+					player.hp = minf(player.max_hp, player.hp + 1.0)
+					notice.emit(player.pos, "回复 1 点生命", Color.PALE_GREEN)
+					pickups.remove_at(i)
+			_:
+				if buy and player.coins >= pickup.price:
+					player.coins -= pickup.price
+					apply_item(item)
+					pickups.remove_at(i)
+					return
+
+func apply_item(item: int) -> void:
+	player.inventory.append(item)
+	match item:
+		0: player.lifesteal += 0.05
+		1: player.reach += 0.16
+		2: player.damage += 0.15
+		3:
+			player.max_hp = minf(10.0, player.max_hp + 1.0)
+			player.hp = player.max_hp
+		4: player.crit += 0.08
+		5: player.attack_speed += 0.12
+		6: player.speed += 0.12
+		7: player.extra_waves += 1
+	notice.emit(player.pos, "获得 " + ITEMS[item].name, Color.PALE_GREEN)
+
+func start_swing(move: int) -> void:
+	swing.active = true
+	swing.move = move
+	swing.angle = player.aim
+	swing.elapsed = 0.0
+	swing.direction *= -1
+	swing.fired = false
+	swing.hits.clear()
+	player.cooldown = MOVES[move].cooldown / player.attack_speed
+	player.next_move = (move + 1) % MOVES.size()
+	player.last_attack = time
+
+func _in_swing(position: Vector2, radius: float, reach: float, half_arc: float) -> bool:
+	var offset := position - player.pos
+	return offset.length_squared() <= pow(reach + radius, 2) and +		absf(angle_difference(swing.angle, offset.angle())) <= half_arc + 0.12
+
+func update_swing(dt: float) -> void:
+	if not swing.active:
+		return
+	var move: Dictionary = MOVES[swing.move]
+	swing.elapsed += dt
+	var progress := swing_progress()
+	var reach: float = move.reach * player.reach
+	var half_arc := deg_to_rad(move.arc) * 0.5
+	if progress >= move.contact_start and progress < 0.9:
+		for bullet in bullets:
+			if bullet.life > 0.0 and _in_swing(bullet.pos, 6.0, reach, half_arc):
+				bullet.life = 0
+		for enemy in enemies:
+			if enemy.hp <= 0.0 or enemy in swing.hits or not _in_swing(enemy.pos, enemy.radius, reach, half_arc):
+				continue
+			swing.hits.append(enemy)
+			var crit := rng.randf() < player.crit
+			var damage: float = move.damage * _damage_multiplier() * (2.0 if crit else 1.0)
+			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit)
+	if progress < 0.55:
+		var step: float = move.lunge * sin(PI * progress / 0.55) * dt
+		player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(swing.angle) * step)
+	if swing.move == 3 and not swing.fired and progress > 0.30:
+		swing.fired = true
+		for i in range(player.extra_waves + 1):
+			var angle := swing.angle + 0.17 * float((i + 1) >> 1) * (1.0 if i % 2 else -1.0)
+			var damage: float = MOVES[3].damage * _damage_multiplier() * 1.15
+			if rng.randf() < player.crit:
+				damage *= 2.0
+			waves.append(_make_shot(player.pos + Vector2.from_angle(angle) * 28.0,
+				angle, 580.0, damage, Color.PALE_TURQUOISE, 1.15))
+	if progress >= 1.0:
+		swing.active = false
+
+func swing_progress() -> float:
+	return clampf(swing.elapsed / MOVES[swing.move].duration, 0.0, 1.0)
+
+func _damage_multiplier() -> float:
+	return player.damage * (1.0 + 0.04 * clampi(combo - 1, 0, 10))
+
+func _make_shot(position: Vector2, angle: float, speed: float, damage: float,
+		color: Color, life: float) -> Shot:
+	var shot := Shot.new()
+	shot.pos = position
+	shot.velocity = Vector2.from_angle(angle) * speed
+	shot.damage = damage
+	shot.color = color
+	shot.life = life
+	return shot
+
+func spawn_bullet(position: Vector2, angle: float, speed: float, damage: float, color: Color) -> Shot:
+	var bullet := _make_shot(position, angle, speed, damage, color, 4.5)
+	bullets.append(bullet)
+	return bullet
+
+func _step_shot(shot: Shot, dt: float) -> bool:
+	shot.life -= dt
+	shot.pos += shot.velocity * dt
+	return shot.life > 0.0 and not dungeon.solid(dungeon.cell_at(shot.pos))
+
+func _update_bullets(dt: float) -> void:
+	for i in range(bullets.size() - 1, -1, -1):
+		var bullet := bullets[i]
+		if not _step_shot(bullet, dt):
+			bullets.remove_at(i)
+		elif bullet.pos.distance_to(player.pos) < PLAYER_RADIUS + 6.0:
+			hurt_player(bullet.damage)
+			bullets.remove_at(i)
+
+func update_waves(dt: float) -> void:
+	for i in range(waves.size() - 1, -1, -1):
+		var wave := waves[i]
+		if not _step_shot(wave, dt):
+			waves.remove_at(i)
+			continue
+		for bullet in bullets:
+			if bullet.pos.distance_to(wave.pos) < 26.0:
+				bullet.life = 0.0
+		for enemy in enemies:
+			if enemy.hp > 0.0 and enemy not in wave.hits and enemy.pos.distance_to(wave.pos) <= 28.0 + enemy.radius:
+				wave.hits.append(enemy)
+				damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false)
+
+func hurt_player(damage: float) -> void:
+	if player.invulnerable > 0.0 or player.hp <= 0.0:
+		return
+	player.hp = maxf(0.0, player.hp - damage)
+	player.invulnerable = 0.85
+	player.hurt = 1.0
+	hurt_slowdown = maxf(hurt_slowdown, 0.06)
+	notice.emit(player.pos, "-%s" % str(snappedf(damage, 0.01)), Color.LIGHT_CORAL)
+
+func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool) -> void:
+	if enemy.hp <= 0.0 or damage <= 0.0:
+		return
+	enemy.hp -= damage
+	if player.hp > 0.0:
+		player.hp = minf(player.max_hp, player.hp + damage * player.lifesteal)
+	var armored := enemy.type in [EnemyType.CHARGER, EnemyType.GUARDIAN]
+	var push_factor := 1.0
+	if enemy.type == EnemyType.BOSS:
+		push_factor = 0.14
+	elif armored:
+		push_factor = 0.45
+	push_factor *= knockback_scale
+	enemy.knockback = (enemy.knockback + push * push_factor).limit_length(MAX_KNOCKBACK_SPEED * push_factor)
+	var direction := push.normalized()
+	var impact_position := enemy.pos - direction * enemy.radius * 0.65 + Vector2.UP * enemy.radius * 0.35
+	enemy_hit.emit(enemy, impact_position, direction, armored)
+	notice.emit(enemy.pos, str(roundi(damage)), Color.KHAKI if crit else Color.WHITE)
+	if enemy.hp > 0.0:
+		return
+	kills += 1
+	combo = mini(30, combo + 1)
+	combo_time = 3.5
+	_gain_xp(ENEMY_XP[enemy.type])
+	if enemy.type == EnemyType.BOSS:
+		player.coins += 12 + dungeon.depth * 2
+		_add_pickup(Pickup.GATE, enemy.pos)
+		dungeon.door_open = true
+		dungeon.rooms[dungeon.index].cleared = true
+		_set_banner("守卫已斩", 2.0)
+	else:
+		player.coins += rng.randi_range(0, 2)
+
+func _gain_xp(amount: float) -> void:
+	player.xp += amount
+	while player.xp >= player.xp_need and player.level < 9:
+		player.xp -= player.xp_need
+		player.level += 1
+		player.xp_need = roundf(player.xp_need * 1.18)
+		notice.emit(player.pos, "等级 %d" % player.level, Color.KHAKI)
+		for move: Dictionary in MOVES:
+			if move.level == player.level:
+				_set_banner("解锁 · " + move.name, 2.4)
+	if player.level == 9:
+		player.xp = player.xp_need
+
+func _set_banner(message: String, duration: float) -> void:
+	banner = message
+	banner_time = duration
+
+func spawn_enemy(type: EnemyType, position: Vector2) -> Enemy:
+	var enemy := Enemy.new()
+	var stats: Vector4 = ENEMY_STATS[type]
+	enemy.type = type
+	enemy.pos = position
+	enemy.radius = stats.x
+	enemy.max_hp = stats.y * (1.0 + 0.38 * dungeon.depth)
+	enemy.hp = enemy.max_hp
+	enemy.speed = stats.z * (1.0 + 0.045 * dungeon.depth)
+	enemy.damage = minf(1.5, stats.w * (1.0 + 0.12 * dungeon.depth))
+	enemy.contact = rng.randf_range(0.0, 0.4)
+	enemy.age = rng.randf_range(0.4, 1.6)
+	enemy.phase_time = rng.randf_range(0.6, 1.4)
+	enemy.offset = rng.randf_range(0.0, TAU)
+	enemies.append(enemy)
+	return enemy
+
+func update_enemies(dt: float) -> void:
+	var pending: Array[Vector3] = []
+	for enemy in enemies:
+		if enemy.hp <= 0.0:
+			if enemy.type == EnemyType.SPLITTER and not enemy.split:
+				enemy.split = true
+				_queue_summons(pending, EnemyType.MINI, enemy.pos, 18.0)
+			enemy.death -= dt
+			continue
+		enemy.contact -= dt
+		var delta := player.pos - enemy.pos
+		var angle := delta.angle()
+		var distance := delta.length()
+		var velocity := Vector2.ZERO
+		var boss := enemy.type == EnemyType.BOSS
+		var variant := dungeon.depth % 3
+		var rage := enemy.hp < enemy.max_hp * 0.5
+		if boss:
+			enemy.summon -= dt
+			if enemy.summon <= 0.0:
+				var type: EnemyType = [EnemyType.WISP, EnemyType.MINI, EnemyType.CORPSE][variant]
+				var spread: float = [70.0, 50.0, 60.0][variant]
+				enemy.summon = [3.4, 3.6, 4.0][variant] if rage else [5.2, 5.4, 6.0][variant]
+				_queue_summons(pending, type, enemy.pos, spread)
+				notice.emit(enemy.pos, ["召唤", "孵化", "唤骨"][variant], Color.KHAKI)
+		if enemy.type == EnemyType.CHARGER or (boss and variant == 0):
+			velocity = _charge(enemy, angle, boss, rage, dt)
+		elif boss:
+			velocity = _ranged_boss(enemy, angle, distance, variant, rage, dt)
+		elif enemy.type == EnemyType.CASTER:
+			velocity = _keep_range(enemy, angle, distance, 155.0, 235.0, 0.5)
+			enemy.age -= dt
+			if enemy.age <= 0.0 and enemy.telegraph <= 0.0:
+				enemy.telegraph = 0.45
+				enemy.age = 1.7
+			if enemy.telegraph > 0.0:
+				enemy.telegraph -= dt
+				if enemy.telegraph <= 0.0:
+					spawn_bullet(enemy.pos + Vector2.from_angle(angle) * 14.0,
+						angle, 175.0, 0.5, Color.LIGHT_STEEL_BLUE)
+		elif enemy.type == EnemyType.WISP:
+			enemy.age += dt
+			velocity = Vector2.from_angle(angle + 0.85 * sin(enemy.age * 9.0 + enemy.offset)) * enemy.speed
+		elif enemy.type == EnemyType.GUARDIAN:
+			velocity = Vector2.from_angle(angle) * enemy.speed
+		else:
+			velocity = Vector2.from_angle(angle + 0.25 * sin(time * 6.0 + enemy.offset)) * enemy.speed
+		var steering := 1.0 - minf(enemy.knockback.length() / MAX_KNOCKBACK_SPEED, 0.88)
+		var motion := velocity * steering + enemy.impulse + enemy.knockback
+		enemy.pos = dungeon.move_circle(enemy.pos, enemy.radius, motion * dt)
+		enemy.impulse *= exp(-6.0 * dt)
+		enemy.knockback *= exp(-KNOCKBACK_DECAY * dt)
+		if enemy.contact <= 0.0 and enemy.pos.distance_to(player.pos) < enemy.radius + PLAYER_RADIUS + 1.0:
+			hurt_player(enemy.damage)
+			enemy.contact = 0.85
+	for spawn in pending:
+		spawn_enemy(int(spawn.z) as EnemyType, Vector2(spawn.x, spawn.y))
+	for i in range(enemies.size() - 1, -1, -1):
+		if enemies[i].hp <= 0.0 and enemies[i].death <= 0.0:
+			enemies.remove_at(i)
+
+func _queue_summons(pending: Array[Vector3], type: EnemyType, origin: Vector2, spread: float) -> void:
+	for i in 2:
+		var position := origin
+		for attempt in 12:
+			var candidate := origin + Vector2(rng.randf_range(-spread, spread), rng.randf_range(-spread, spread))
+			if not dungeon.blocks_circle(candidate, ENEMY_STATS[type].x):
+				position = candidate
+				break
+		pending.append(Vector3(position.x, position.y, type))
+
+func _charge(enemy: Enemy, angle: float, boss: bool, rage: bool, dt: float) -> Vector2:
+	enemy.phase_time -= dt
+	match enemy.phase:
+		0:
+			if enemy.phase_time <= 0.0:
+				enemy.phase = 1
+				enemy.phase_time = 0.65 if boss else 0.60
+				enemy.charge_angle = angle
+			var factor := (1.45 if rage else 1.0) if boss else 0.6
+			return Vector2.from_angle(angle) * enemy.speed * factor
+		1:
+			if not boss:
+				enemy.charge_angle = angle
+			if enemy.phase_time <= 0.0:
+				enemy.phase = 2
+				enemy.phase_time = 0.50 if boss else 0.42
+				var speed := (430.0 * (1.45 if rage else 1.0)) if boss else 400.0
+				enemy.impulse = Vector2.from_angle(enemy.charge_angle) * speed
+		2:
+			if enemy.phase_time <= 0.0:
+				enemy.phase = 3
+				enemy.phase_time = 0.55 if boss else 0.90
+		3:
+			if enemy.phase_time <= 0.0:
+				enemy.phase = 0
+				enemy.phase_time = (1.1 if rage else 1.7) if boss else 1.4
+	return Vector2.ZERO
+
+func _keep_range(enemy: Enemy, angle: float, distance: float, near: float, far: float,
+		strafe: float) -> Vector2:
+	if distance < near:
+		return Vector2.from_angle(angle + PI) * enemy.speed
+	if distance > far:
+		return Vector2.from_angle(angle) * enemy.speed
+	return Vector2.from_angle(angle + PI / 2.0) * enemy.speed * strafe
+
+func _ranged_boss(enemy: Enemy, angle: float, distance: float, variant: int, rage: bool,
+		dt: float) -> Vector2:
+	var velocity := _keep_range(enemy, angle, distance, 120.0, 210.0, 0.6)
+	if variant == 2:
+		velocity = Vector2.from_angle(angle) * enemy.speed * (1.0 if distance > 240.0 else 0.4)
+		enemy.teleport -= dt
+		if enemy.teleport <= 0.0:
+			enemy.teleport = 2.6 if rage else 4.0
+			for attempt in 60:
+				var candidate := Dungeon.CENTER + Vector2(rng.randf_range(-300, 300), rng.randf_range(-130, 130))
+				if candidate.distance_to(player.pos) >= 170.0 and not dungeon.blocks_circle(candidate, enemy.radius):
+					enemy.pos = candidate
+					break
+	enemy.shoot -= dt
+	if enemy.shoot <= 0.0:
+		var spider := variant == 1
+		enemy.shoot = (1.7 if rage else 2.5) if spider else (1.8 if rage else 2.7)
+		var count := (14 if rage else 10) if spider else 12
+		var offset := rng.randf_range(0.0, TAU)
+		for i in count:
+			spawn_bullet(enemy.pos, offset + TAU * i / count, 145.0 if spider else 150.0,
+				0.5, Color.MEDIUM_ORCHID if spider else Color.PALE_TURQUOISE)
+	return velocity
