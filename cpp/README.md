@@ -2,8 +2,8 @@
 
 像素风俯视角肉鸽，主角只有一把「霜月太刀」。这是网页版的 C++ 重写：
 
-- 渲染：自研软件光栅器（逐像素 Framebuffer + 像素点阵字库），不依赖任何图形库
-- 窗口：Windows 用系统原生 API（零依赖），Linux/macOS 可选 SDL2
+- Windows x64 用 MSVC 和 CMake 构建。首次构建从 NuGet 获取 WebView2 SDK，并将上级目录 index.html 的绘图代码嵌入 EXE。运行需要 WebView2 运行时。
+- Canvas 以最高 60 FPS 绘制 C++ 世界快照。最高层数和单局最高击杀保存在 %LOCALAPPDATA%\ColdSteel\records.txt。MinGW、无窗口模式及 SDL2 沿用软件渲染。
 - 逻辑：固定 120Hz 步长，与画面刷新解耦
 
 ## 目录结构
@@ -113,3 +113,7 @@ coldsteel [--headless] [--auto] [--frames N] [--shot prefix] [--every N]
 - 招式判定改为「按扫掠区间」结算，一次挥砍对同一目标只结算一次
 - 楼层改成 5×3 房间图 + BFS 选最远房间做守卫房，每层房型不同
 - 新增窗口后端的抽象，同一份玩法代码可以跑窗口、跑 PPM、跑单元测试
+
+## 浏览器单文件版
+
+在 Windows 上准备 Node.js 和 WASI SDK 25，将环境变量 WASI_SDK_PATH 指向 SDK 根目录。在 PowerShell 中运行 `./build_web.ps1`，脚本会在仓库上一级目录生成 `冷刃回廊-网页版.html`。用浏览器直接打开即可离线游玩，最高纪录保存在浏览器本地。原版 index.html 仍是绘图代码的来源。

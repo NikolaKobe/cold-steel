@@ -7,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <timeapi.h>
 #include <cstring>
 #include "platform/Input.h"
 #include "game/Config.h"
@@ -72,11 +73,10 @@ bool Win32Sink::open(int w, int h, const char* title) {
     w_ = w; h_ = h;
     HINSTANCE inst = GetModuleHandleA(nullptr);
     WNDCLASSA wc = {};
-    wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
+    wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = csWndProc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorA(nullptr, (LPCSTR)IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wc.lpszClassName = "ColdSteelWindow";
     RegisterClassA(&wc);
 
@@ -88,8 +88,6 @@ bool Win32Sink::open(int w, int h, const char* title) {
                                 rc.right - rc.left, rc.bottom - rc.top,
                                 nullptr, nullptr, inst, nullptr);
     if (!hwnd) return false;
-    ShowWindow(hwnd, SW_SHOW);
-    UpdateWindow(hwnd);
 
     HDC hdc = GetDC(hwnd);
     BITMAPINFO bmi = {};
@@ -102,24 +100,33 @@ bool Win32Sink::open(int w, int h, const char* title) {
 
     void* bits = nullptr;
     HBITMAP bmp = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!bmp || !bits) return false;
     HDC mem = CreateCompatibleDC(hdc);
-    HBITMAP old = (HBITMAP)SelectObject(mem, bmp);
+    ReleaseDC(hwnd, hdc);
+    HBITMAP old = mem && bmp ? (HBITMAP)SelectObject(mem, bmp) : nullptr;
+    if (!old) {
+        if (mem) DeleteDC(mem);
+        if (bmp) DeleteObject(bmp);
+        DestroyWindow(hwnd);
+        return false;
+    }
 
     hwnd_ = hwnd; hdc_ = mem; bmp_ = bmp; oldBmp_ = old; bits_ = bits;
+    timerActive_ = timeBeginPeriod(1) == TIMERR_NOERROR;
     g_quit = false;
     return true;
 }
 
 void Win32Sink::present(const Framebuffer& fb) {
     if (!hwnd_ || !bits_) return;
-    const int n = fb.width() * fb.height();
-    std::memcpy(bits_, fb.data(), size_t(n) * 4);
-
     HWND hwnd = (HWND)hwnd_;
-    HDC wdc = GetDC(hwnd);
+    if (IsIconic(hwnd)) return;
     RECT rc;
     GetClientRect(hwnd, &rc);
+    if (rc.right <= 0 || rc.bottom <= 0) return;
+    GdiFlush();
+    std::memcpy(bits_, fb.data(), size_t(w_) * h_ * 4);
+    if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_SHOW);
+    HDC wdc = GetDC(hwnd);
     g_cw = rc.right; g_ch = rc.bottom;
     // 保持 16:10 比例，居中显示
     const float aspect = float(SCREEN_W) / float(SCREEN_H);
@@ -128,10 +135,13 @@ void Win32Sink::present(const Framebuffer& fb) {
     else dh = int(dw / aspect);
     const int ox = (rc.right - dw) / 2, oy = (rc.bottom - dh) / 2;
 
-    HBRUSH black = (HBRUSH)GetStockObject(BLACK_BRUSH);
-    FillRect(wdc, &rc, black);
     SetStretchBltMode(wdc, COLORONCOLOR);
     StretchBlt(wdc, ox, oy, dw, dh, (HDC)hdc_, 0, 0, w_, h_, SRCCOPY);
+    // Only clear the margins, never the visible game frame.
+    if (dw < rc.right || dh < rc.bottom) {
+        ExcludeClipRect(wdc, ox, oy, ox + dw, oy + dh);
+        FillRect(wdc, &rc, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    }
     ReleaseDC(hwnd, wdc);
 }
 
@@ -146,6 +156,16 @@ void Win32Sink::pumpEvents(Input& in) {
 }
 
 void Win32Sink::close() {
+    if (timerActive_) {
+        timeEndPeriod(1);
+        timerActive_ = false;
+    }
+    if (hdc_) {
+        SelectObject((HDC)hdc_, (HBITMAP)oldBmp_);
+        DeleteObject((HBITMAP)bmp_);
+        DeleteDC((HDC)hdc_);
+        hdc_ = bmp_ = oldBmp_ = bits_ = nullptr;
+    }
     if (hwnd_) DestroyWindow((HWND)hwnd_);
     hwnd_ = nullptr;
 }

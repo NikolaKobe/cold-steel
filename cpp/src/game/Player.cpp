@@ -87,7 +87,7 @@ void playerUpdate(World& w, float dt) {
 
     // 出手
     if (in) {
-        if (in->pressed(K_J) || in->mouseJustPressed()) {
+        if (in->pressed(K_J) || in->mouseDownFlag()) {
             if (w.mode == GM_PLAY) playerTryAttack(w);
         }
     }

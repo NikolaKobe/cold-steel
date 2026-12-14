@@ -56,6 +56,15 @@ static void fillRectTiles(World& w, int tx, int ty, int tw, int th, char c) {
             if (x > 0 && y > 0 && x < ROOM_COLS - 1 && y < ROOM_ROWS - 1) w.tiles[y][x] = c;
 }
 
+static int neighbor(const World& w, int dx, int dy) {
+    const auto& room = w.rooms[w.roomIndex];
+    for (int i : room.links) {
+        const auto& next = w.rooms[i];
+        if (next.gx == room.gx + dx && next.gy == room.gy + dy) return i;
+    }
+    return -1;
+}
+
 void buildRoomTiles(World& w, int kind) {
     std::memset(w.tiles, '.', sizeof(w.tiles));
     for (int y = 0; y < ROOM_ROWS; ++y)
@@ -63,12 +72,16 @@ void buildRoomTiles(World& w, int kind) {
             if (x == 0 || y == 0 || x == ROOM_COLS - 1 || y == ROOM_ROWS - 1) w.tiles[y][x] = '#';
 
     const int cx = ROOM_COLS / 2, cy = ROOM_ROWS / 2;
-    // 四面门的开口
-    w.tiles[0][cx] = 'D';            w.tiles[0][cx + 1] = 'D';
-    w.tiles[ROOM_ROWS - 1][cx] = 'D'; w.tiles[ROOM_ROWS - 1][cx + 1] = 'D';
-    w.tiles[cy][0] = 'D';            w.tiles[cy + 1][0] = 'D';
-    w.tiles[cy][ROOM_COLS - 1] = 'D'; w.tiles[cy + 1][ROOM_COLS - 1] = 'D';
-
+    for (int side : {-1, 1}) {
+        if (neighbor(w, side, 0) >= 0) {
+            const int x = side < 0 ? 0 : ROOM_COLS - 1;
+            w.tiles[cy][x] = w.tiles[cy + 1][x] = 'D';
+        }
+        if (neighbor(w, 0, side) >= 0) {
+            const int y = side < 0 ? 0 : ROOM_ROWS - 1;
+            w.tiles[y][cx] = w.tiles[y][cx + 1] = 'D';
+        }
+    }
     // 每层房型不同：第一层保持原样的空旷地窟
     switch (w.depth) {
         case 0:  // 血石地窟：四角短柱
@@ -288,35 +301,15 @@ void worldOpenRoom(World& w, int roomIndex) {
 void tryUseDoor(World& w, float dt) {
     (void)dt;
     if (!w.doorOpen) return;
-    const int cx = ROOM_COLS / 2, cy = ROOM_ROWS / 2;
     const int tx = int(std::floor((w.p.x - ROOM_X) / TILE));
     const int ty = int(std::floor((w.p.y - ROOM_Y) / TILE));
     char here = '.';
     if (tx >= 0 && ty >= 0 && tx < ROOM_COLS && ty < ROOM_ROWS) here = w.tiles[ty][tx];
     if (here != 'D') return;
 
-    // 判断方向并寻找相连房间
-    int dir = -1;  // 0右 1左 2下 3上
-    if (tx <= 0) dir = 1; else if (tx >= ROOM_COLS - 1) dir = 0;
-    else if (ty <= 0) dir = 3; else if (ty >= ROOM_ROWS - 1) dir = 2;
-    if (dir < 0) return;
-
-    const RoomNode& cur = w.rooms[w.roomIndex];
-    int next = -1;
-    for (int nb : cur.links) {
-        const RoomNode& r = w.rooms[nb];
-        if (dir == 0 && r.gx == cur.gx + 1 && r.gy == cur.gy) next = nb;
-        if (dir == 1 && r.gx == cur.gx - 1 && r.gy == cur.gy) next = nb;
-        if (dir == 2 && r.gy == cur.gy + 1 && r.gx == cur.gx) next = nb;
-        if (dir == 3 && r.gy == cur.gy - 1 && r.gx == cur.gx) next = nb;
-    }
-    if (next < 0) {
-        // 没路：把玩家推回房内
-        if (dir == 0) w.p.x -= 6; else if (dir == 1) w.p.x += 6;
-        else if (dir == 2) w.p.y -= 6; else w.p.y += 6;
-        return;
-    }
-    (void)cx; (void)cy;
-    worldOpenRoom(w, next);
+    const int dx = (tx == ROOM_COLS - 1) - (tx == 0);
+    const int dy = (ty == ROOM_ROWS - 1) - (ty == 0);
+    const int next = neighbor(w, dx, dy);
+    if (next >= 0) worldOpenRoom(w, next);
 }
 } // namespace cs

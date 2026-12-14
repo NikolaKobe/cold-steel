@@ -20,6 +20,7 @@ private:
     void* bits_ = nullptr;
     int   w_ = 0, h_ = 0;
     bool  quit_ = false;
+    bool  timerActive_ = false;
 };
 #else
 class Win32Sink : public FrameSink {

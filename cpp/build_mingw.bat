@@ -12,7 +12,7 @@ if errorlevel 1 (
     exit /b 1
 )
 echo 正在编译（大约 20-40 秒）...
-g++ -std=c++17 -O2 -Isrc -o coldsteel.exe src\main.cpp src\core\*.cpp src\render\*.cpp src\platform\*.cpp src\game\*.cpp src\view\*.cpp -lgdi32 -luser32 -static -static-libgcc -static-libstdc++
+g++ -mwindows -std=c++17 -O2 -Isrc -o coldsteel.exe src\main.cpp src\core\*.cpp src\render\*.cpp src\platform\*.cpp src\game\*.cpp src\view\*.cpp -lgdi32 -lwinmm -luser32 -static -static-libgcc -static-libstdc++
 if errorlevel 1 (
     echo.
     echo [失败] 编译出错，请把上面的报错发给我
