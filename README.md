@@ -4,6 +4,12 @@
 
 一款俯视角像素动作肉鸽。带着霜月太刀深入随机地牢，在战斗房、宝藏房和商店之间选择路线，挑战各层首领。用鼠标控制出刀方向，在移动中衔接月斩、突刺、环斩和剑气。
 
+## 游戏截图
+
+![血石地窟中的太刀近战](screenshots/bloodstone-combat.png)
+
+![血石地窟首领屠夫](screenshots/butcher.png)
+
 ## 从源码运行
 
 当前桌面版使用 Godot 4.8 标准版。在 Godot 中导入 `Godot/project.godot`，按 F5 启动。Windows 也可以在仓库根目录运行以下命令。如果 `godot` 已在 PATH 中，可跳过第一行。
@@ -38,4 +44,4 @@ $env:GODOT_EXE = "C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe"
 | [combat_feedback.gd](Godot/combat_feedback.gd) | 火花、血滴、震屏、命中停顿和音效。参数可在 [Main.tscn](Godot/Main.tscn) 的 `CombatFeedback` 节点调节 |
 | [migration_smoke.gd](Godot/tests/migration_smoke.gd) | 启动、动作衔接、战斗反馈、房门和关卡推进回归测试 |
 
-当前 Godot 版本直接运行 GDScript。[旧 C++ 扩展源码](Godot/native/)和[历史截图](cpp/screenshots/)仍可查阅，[旧网页版](index.html)可独立打开。第三方图集的许可随素材存放在 [Godot/tilemap](Godot/tilemap/)。
+当前 Godot 版本直接运行 GDScript。[旧网页版](index.html)可独立打开。第三方图集的许可随素材存放在 [Godot/tilemap](Godot/tilemap/)。

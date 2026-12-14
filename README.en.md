@@ -4,6 +4,12 @@
 
 A top-down pixel-art action roguelike. Take a katana through a procedurally generated dungeon, choose a route through combat rooms, treasure rooms, and shops, and face the boss of each floor. Aim with the mouse and chain slashes, thrusts, spinning strikes, and sword waves.
 
+## Gameplay screenshots
+
+![Katana combat in the Bloodstone Cavern](screenshots/bloodstone-combat.png)
+
+![The Butcher, boss of the Bloodstone Cavern](screenshots/butcher.png)
+
 ## Run from source
 
 Install Godot 4.8 Standard. Import `Godot/project.godot` and press F5, or use the commands below from the repository root on Windows. Skip the first line if `godot` is on PATH.
@@ -38,4 +44,4 @@ The test command imports assets and runs the headless regression suite. Look for
 | [combat_feedback.gd](Godot/combat_feedback.gd) | Hit sparks, blood, shake, hit stop, and audio. Tune the `CombatFeedback` node in [Main.tscn](Godot/Main.tscn) |
 | [migration_smoke.gd](Godot/tests/migration_smoke.gd) | Startup, animation handoff, combat feedback, door, and progression regression tests |
 
-The current desktop game runs on GDScript. The [legacy C++ extension source](Godot/native/), [historical screenshots](cpp/screenshots/), and [standalone web edition](index.html) remain available. The third-party atlas license ships alongside the asset in [Godot/tilemap](Godot/tilemap/).
+The current desktop game runs on GDScript. The [standalone web edition](index.html) remains available. The third-party atlas license ships alongside the asset in [Godot/tilemap](Godot/tilemap/).
