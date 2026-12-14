@@ -51,6 +51,7 @@ void worldNextDepth(World& w) {
         w.flash = 0.7f;
         return;
     }
+    w.pickups.clear();
     ++w.depth;
     w.p.coins += 6;
     w.p.hp = std::min(w.p.maxHp, w.p.hp + 1);

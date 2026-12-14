@@ -17,6 +17,8 @@ const ItemDef ITEMS[IT_COUNT] = {
 };
 
 void applyItem(World& w, int id) {
+    if (id < 0 || id >= IT_COUNT) return;
+    w.p.inventory.push_back(id);
     switch (id) {
         case IT_LIFESTEAL: w.p.lifesteal += 0.05f; break;
         case IT_REACH:     w.p.reachMul += 0.16f;  break;
@@ -54,7 +56,7 @@ void updatePickups(World& w, float dt) {
         if (pk.taken) continue;
         const float d = dist(pk.x, pk.y, w.p.x, w.p.y);
         if (pk.item == -3) {           // 通往下一层
-            if (d < 34) worldNextDepth(w);
+            if (d < 34) { worldNextDepth(w); return; }
             continue;
         }
         if (pk.item == -2) {           // 宝箱：两件里选一件

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <string>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <algorithm>
 
@@ -19,6 +20,9 @@
 #include "platform/Win32Sink.h"
 
 using namespace cs;
+#ifdef CS_CANVAS
+int runCanvas(int seed, int frames, bool autoMode);
+#endif
 
 namespace {
 
@@ -107,6 +111,9 @@ int main(int argc, char** argv) {
         }
     }
 
+#ifdef CS_CANVAS
+    if (!headless && !forceNoSdl) return runCanvas(seed, frames, autoMode);
+#endif
     Framebuffer fb(SCREEN_W, SCREEN_H);
     Input in;
     World w;
@@ -133,6 +140,8 @@ int main(int argc, char** argv) {
 
     using clock = std::chrono::steady_clock;
     auto last = clock::now();
+    constexpr auto framePeriod = std::chrono::nanoseconds(16'666'667);
+    auto nextFrame = last;
     double acc = 0;
     int frameCount = 0;
     bool running = true;
@@ -141,7 +150,10 @@ int main(int argc, char** argv) {
                 SCREEN_W, SCREEN_H, headless ? "headless(PPM)" : "SDL2", seed);
 
     while (running) {
+        if (!headless) std::this_thread::sleep_until(nextFrame);
         auto now = clock::now();
+        // Keep a steady cadence and discard missed deadlines after a stall.
+        nextFrame = std::max(nextFrame + framePeriod, now + framePeriod / 2);
         double dt = std::chrono::duration<double>(now - last).count();
         last = now;
         if (dt > 0.25) dt = 0.25;
@@ -175,8 +187,9 @@ int main(int argc, char** argv) {
             if (dbgLevel && w.p.level < dbgLevel) { w.p.level = dbgLevel; w.p.xpNeed = XP_BASE; }
             if (dbgDepth && w.depth != dbgDepth) { w.depth = dbgDepth; generateFloor(w); worldOpenRoom(w, 0); dbgDepth = 0; }
         }
+        ++frameCount;
+        if (frames > 0 && frameCount >= frames) running = false;
         if (headless) {
-            ++frameCount;
             if (verbose && frameCount % 120 == 0) {
                 std::printf("[dbg] f=%d mode=%d room=%d pos=(%.0f,%.0f) enemy=%d links=%d door=%d depth=%d\n",
                             frameCount, int(w.mode), w.roomIndex, w.p.x, w.p.y,
@@ -184,7 +197,6 @@ int main(int argc, char** argv) {
                             (w.roomIndex >= 0 && w.roomIndex < int(w.rooms.size())) ? int(w.rooms[w.roomIndex].links.size()) : -1,
                             int(w.doorOpen), w.depth);
             }
-            if (frames > 0 && frameCount >= frames) running = false;
         }
         if (!headless && sink->wantsQuit()) running = false;
     }

@@ -72,6 +72,7 @@ struct PlayerState {
     float bladeGlow = 0;      // 刀身闪烁相位
     // 被动
     float lifesteal = 0, reachMul = 1, dmgMul = 1, speedMul = 1, critChance = 0.1f, swiftMul = 1;
+    std::vector<int> inventory;
     int   extraWaves = 0;
     bool  dead = false;
     float deadT = 0;
