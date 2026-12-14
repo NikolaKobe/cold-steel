@@ -1,37 +1,63 @@
-# cold-steel
+# 冷刃回廊 · Cold Steel Corridor
 
-#### 介绍
-像素风肉鸽闯关游戏，只有一把霜月太刀，等级解锁四种招式。
+一款像素风肉鸽闯关网页游戏，俯视角，玩法参考《以撒的结合》，主角只有一把冷兵器。
 
-#### 软件架构
-软件架构说明
+## 怎么玩
 
+整个游戏就是仓库里的 **`index.html`** 一个文件，零依赖：
 
-#### 安装教程
+1. 在仓库里点 `index.html` → 右上角「原始数据 / Raw」下载到本地；
+2. 双击打开，浏览器里直接开玩（推荐 Chrome / Edge 全屏）。
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+线上试玩地址：https://4mq829gbzjtfz.doubao.link/app/app_17kyw7mjwh1
 
-#### 使用说明
+## 玩法
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+- 程序化生成的随机地牢，每层 9–15 个房间，最深处是 Boss 房。
+- 清空房间的敌人后门才会打开，走到门洞前即可换房。
+- 每层必有一个商店（用金币买被动）和一个宝箱房（两件道具只能带走一件）。
+- 击败 Boss 后出现传送门，进入下一层。
 
-#### 参与贡献
+## 操作
 
-1.  Fork 本仓库
-2.  新建 Feat_xxx 分支
-3.  提交代码
-4.  新建 Pull Request
+| 操作 | 键位 |
+| --- | --- |
+| 移动 | WASD / 方向键 |
+| 瞄准 | 鼠标 |
+| 出招 | 按住左键 / 空格 |
+| 暂停 | Esc |
 
+手机端：左半屏拖动移动，右半屏拖动瞄准并自动出招。
 
-#### 特技
+## 太刀招式
 
-1.  使用 Readme\_XXX.md 来支持不同的语言，例如 Readme\_en.md, Readme\_zh.md
-2.  Gitee 官方博客 [blog.gitee.com](https://blog.gitee.com)
-3.  你可以 [https://gitee.com/explore](https://gitee.com/explore) 这个地址来了解 Gitee 上的优秀开源项目
-4.  [GVP](https://gitee.com/gvp) 全称是 Gitee 最有价值开源项目，是综合评定出的优秀开源项目
-5.  Gitee 官方提供的使用手册 [https://gitee.com/help](https://gitee.com/help)
-6.  Gitee 封面人物是一档用来展示 Gitee 会员风采的栏目 [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+只有一把「霜月太刀」，连按出招会自动换招，停手约 1 秒回到第一式：
+
+| 等级 | 招式 | 特点 |
+| --- | --- | --- |
+| Lv1 | 月斩 | 基础弧斩，112° |
+| Lv3 | 突刺 | 直线贯出，射程长、伤害高 |
+| Lv6 | 环斩 | 原地转一圈，360° 打四周 |
+| Lv9 | 月影 | 超大双弧月牙 |
+
+等级上限 9 级，升级会改变刀身光效与刀光颜色（素白 → 淬蓝 → 霜痕 → 电掣 → 月华 → 极意）。
+
+## 技术
+
+- 单文件 HTML，CSS + 原生 JS + Canvas 2D，零外部依赖、零构建步骤。
+- 像素渲染：整数对齐 `fillRect`、限色板、硬边描边。
+- 音效由 WebAudio 实时合成，不带任何音频文件。
+- 逻辑分辨率 960×600，按窗口等比缩放并居中。
+
+## 本地运行
+
+直接用浏览器打开 `index.html` 即可，或者起一个静态服务器：
+
+```bash
+python3 -m http.server 8000
+# 打开 http://localhost:8000
+```
+
+## 关于在线托管
+
+Gitee Pages 已停止服务，Gitee 仓库目前只用于托管源码与分享。需要可直接打开的网址时，可把 `index.html` 放到 GitHub Pages、Cloudflare Pages 或 Netlify 等静态站点服务上，纯静态单文件无需任何构建配置。
