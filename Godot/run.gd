@@ -109,6 +109,7 @@ class Enemy:
 	var facing := Vector2(0.0, 1.0)
 	var gait := 0.0
 	var stride := 0.0
+	var spin := 0.0
 
 class Shot:
 	var pos := Vector2.ZERO

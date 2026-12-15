@@ -585,32 +585,28 @@ func _draw_spider(enemy: Run.Enemy) -> void:
 	var side := (2.9 if boss else 2.35) * r
 	side *= 1.0 - 0.45 * (1.0 - fade)
 	_draw_local_shadow(pos + Vector2(0.0, r * 0.5), side * 0.42, side * 0.15, 0.42 * fade)
-	# 暗底上托一层淡暖光，让深色蜘蛛从地砖里浮出来
-	draw_circle(pos + Vector2(0.0, r * 0.42), side * 0.66,
-		Color(0.98, 0.92, 0.74, 0.055 * fade), true, -1.0, true)
 	if not dead:
 		if enemy.phase == 1:
 			draw_line(pos, pos + Vector2.from_angle(enemy.charge_angle) * (130.0 if r > 20.0 else 78.0),
 				Color("#d96970"), 2.0, true)
 		elif enemy.telegraph > 0.0:
 			draw_arc(pos, r + 7.0, 0.0, TAU, 22, Color("#fac086"), 2.0, true)
-	# 保留贴图原本的 45° 斜俯视，只按左右镜像，走动时身体极轻地晃，不做整圈转向
+	# 头朝移动方向：贴图原本头朝下（+Y），转到 facing 上，转向用插值免得瞬跳
 	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
-	var mirror := -1.0 if heading.x < -0.15 else 1.0
-	var lean := clampf(heading.x * mirror, -1.0, 1.0) * 0.06
+	var target_spin := heading.angle() - PI * 0.5
+	enemy.spin = lerp_angle(enemy.spin, target_spin, 0.20)
 	var bob: float = SPIDER_BOB[frame] * enemy.stride * (side / 66.0)
-	draw_set_transform(pos + Vector2(0.0, bob), lean, Vector2(mirror, 1.0))
-	var tint := Color.WHITE.lerp(ENEMY_COLORS[enemy.type], 0.22 if boss else 0.60)
+	draw_set_transform(pos + Vector2(0.0, bob), enemy.spin, Vector2.ONE)
+	var tint := Color.WHITE.lerp(ENEMY_COLORS[enemy.type], 0.26 if boss else 0.45)
 	# 地砖本身偏暗，纯黑蜘蛛会糊进背景，整体提一点亮度再走
-	var boost := 1.10 if boss else 1.38
+	var boost := 1.06 if boss else 1.24
 	tint = Color(tint.r * boost, tint.g * (boost - 0.04), tint.b * (boost - 0.14), fade)
 	var body := side * (2.05 if boss else 1.95)
 	var box := Rect2(-Vector2(body, body) * 0.5, Vector2(body, body))
 	# 淡描边：四正四斜各错开 1~2 px，把轮廓从地砖上衬出来
-	var halo := Color(0.93, 0.99, 0.95, 0.44 * fade)
-	var step_px := maxf(1.8, side * 0.062)
-	for direction in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1),
-			Vector2(0.7, 0.7), Vector2(-0.7, 0.7), Vector2(0.7, -0.7), Vector2(-0.7, -0.7)]:
+	var halo := Color(0.92, 0.97, 0.94, 0.26 * fade)
+	var step_px := maxf(1.6, side * 0.05)
+	for direction in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
 		draw_texture_rect(tex, Rect2(box.position + direction * step_px, box.size), false, halo)
 	draw_texture_rect(tex, box, false, tint)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
