@@ -11,6 +11,17 @@ const START := Vector2(480, 354.72)
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
 const THEMES := ["血石地窟", "蛛巢深渊", "枯骨祭坛", "熔铁铸庭", "丝网回廊", "无冠王庭", "残刃之底"]
 const BLOODSTONE_SINGLE_COUNT := 6
+# 第 1~6 层的内部阻挡物：全部按 2x2 格布置，好让主题美术整块盖上去
+const BLOCKERS := [
+	[],
+	[Rect2i(5, 3, 2, 2), Rect2i(14, 3, 2, 2), Rect2i(7, 8, 2, 2), Rect2i(12, 8, 2, 2)],
+	[Rect2i(9, 2, 2, 2), Rect2i(3, 5, 2, 2), Rect2i(16, 5, 2, 2), Rect2i(9, 8, 2, 2)],
+	[Rect2i(4, 3, 2, 2), Rect2i(15, 3, 2, 2), Rect2i(4, 7, 2, 2), Rect2i(15, 7, 2, 2)],
+	[Rect2i(4, 3, 2, 2), Rect2i(9, 3, 2, 2), Rect2i(14, 3, 2, 2),
+		Rect2i(4, 8, 2, 2), Rect2i(14, 8, 2, 2)],
+	[Rect2i(6, 3, 2, 2), Rect2i(13, 3, 2, 2), Rect2i(6, 8, 2, 2), Rect2i(13, 8, 2, 2)],
+	[Rect2i(1, 1, 2, 2), Rect2i(18, 1, 2, 2), Rect2i(1, 10, 2, 2), Rect2i(18, 10, 2, 2)],
+]
 
 class Obstacle:
 	var area: Rect2i
@@ -29,6 +40,7 @@ class Room:
 	var spawned := false
 	var pickups: Array[Dictionary] = []
 	var obstacles: Array[Obstacle] = []
+	var decor: Array[Vector2i] = []
 
 	func _init(location: Vector2i, room_kind: int) -> void:
 		cell = location
@@ -46,7 +58,11 @@ func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 	var cell := Vector2i(2, 1)
 	var occupied := {cell: 0}
 	rooms.append(Room.new(cell, Kind.START))
-	while rooms.size() < mini(9, 5 + depth):
+	# 每层在基础房数上再随机多开 1~2 间，让每局走法不一样
+	var capacity := mini(11, 5 + depth + rng.randi_range(1, 2))
+	var attempts := 0
+	while rooms.size() < capacity and attempts < 9000:
+		attempts += 1
 		var next: Vector2i = cell + DIRECTIONS[rng.randi_range(0, 3)]
 		if not Rect2i(0, 0, 5, 3).has_point(next):
 			continue
@@ -128,35 +144,45 @@ func enter(room_index: int) -> void:
 			for cell in _door_cells(direction):
 				_set_tile(cell, Tile.DOOR)
 
-	match depth:
-		0:
-			for obstacle: Obstacle in rooms[index].obstacles:
-				_fill(obstacle.area, Tile.WALL)
-		1:
-			_fill(Rect2i(5, 3, 2, 6), Tile.WALL)
-			_fill(Rect2i(14, 3, 2, 6), Tile.WALL)
-		2:
-			_fill(Rect2i(9, 2, 2, 2), Tile.WALL)
-			_fill(Rect2i(3, 5, 4, 2), Tile.WALL)
-			_fill(Rect2i(15, 5, 3, 2), Tile.WALL)
-		3:
-			for x in [4, 15]:
-				for y in [3, 7]:
-					_fill(Rect2i(x, y, 2, 2), Tile.WALL)
-		4:
-			for i in 6:
-				_set_tile(Vector2i(4 + i * 3, 3), Tile.WALL)
-				_set_tile(Vector2i(4 + i * 3, 8), Tile.WALL)
-		5:
-			for x in [6, 13]:
-				for y in [3, 8]:
-					_fill(Rect2i(x, y, 2, 2), Tile.WALL)
-		_:
-			for y in range(1, 4):
-				for x in range(1, 5 - y):
-					for mirrored_x in [x, SIZE.x - 1 - x]:
-						for mirrored_y in [y, SIZE.y - 1 - y]:
-							_set_tile(Vector2i(mirrored_x, mirrored_y), Tile.WALL)
+	var room := rooms[index]
+	if depth == 0:
+		for obstacle: Obstacle in room.obstacles:
+			_fill(obstacle.area, Tile.WALL)
+	elif depth < BLOCKERS.size():
+		room.obstacles.clear()
+		var table: Array = BLOCKERS[depth]
+		for i in table.size():
+			var area: Rect2i = table[i]
+			room.obstacles.append(Obstacle.new(area, i))
+			_fill(area, Tile.WALL)
+	else:
+		for y in range(1, 4):
+			for x in range(1, 5 - y):
+				for mirrored_x in [x, SIZE.x - 1 - x]:
+					for mirrored_y in [y, SIZE.y - 1 - y]:
+						_set_tile(Vector2i(mirrored_x, mirrored_y), Tile.WALL)
+	_ensure_decor(room)
+
+func _ensure_decor(room: Room) -> void:
+	if depth == 0 or room.decor.size() > 0:
+		return
+	var layout := RandomNumberGenerator.new()
+	layout.seed = hash([depth, room.cell, 913])
+	var wanted := layout.randi_range(5, 8)
+	var guard := 0
+	while room.decor.size() < wanted and guard < 600:
+		guard += 1
+		var cell := Vector2i(layout.randi_range(1, SIZE.x - 2), layout.randi_range(1, SIZE.y - 2))
+		if tile_at(cell) != Tile.FLOOR or room.decor.has(cell):
+			continue
+		# 留出门廊、出生点与房间中心的空地
+		if cell.y in [6, 7] and (cell.x <= 2 or cell.x >= SIZE.x - 3):
+			continue
+		if cell.x in [10, 11] and (cell.y <= 2 or cell.y >= SIZE.y - 3):
+			continue
+		if absi(cell.x - 10) <= 2 and absi(cell.y - 6) <= 1:
+			continue
+		room.decor.append(cell)
 
 func neighbor_in(direction: Vector2i) -> int:
 	var room := rooms[index]

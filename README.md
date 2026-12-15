@@ -2,13 +2,23 @@
 
 [English](README.en.md) · [Godot 工程](Godot/project.godot) · [开发记录](CHANGELOG.md) · [MIT 许可](LICENSE)
 
-一款俯视角像素动作肉鸽。带着霜月太刀深入随机地牢，在战斗房、宝藏房和商店之间选择路线，挑战各层首领。用鼠标控制出刀方向，在移动中衔接月斩、突刺、环斩和剑气。
+一款俯视角像素动作肉鸽。带着霜月太刀深入随机地牢，在战斗房、宝藏房和商店之间选择路线，挑战各层首领。用鼠标控制出刀方向，在移动中衔接月斩、突刺、环斩和剑气。桌面用键鼠，手机用虚拟摇杆和「斩」「闪」两个按钮，同一套工程还能导出 Android APK。
 
 ## 游戏截图
+
+血石地窟的近战与首领战：
 
 ![血石地窟中的太刀近战](screenshots/bloodstone-combat.png)
 
 ![血石地窟首领屠夫](screenshots/butcher.png)
+
+第 2 层到第 7 层各有一张手绘整图房间和一套主题阻挡物：
+
+![六层主题背景：蛛巢深渊、枯骨祭坛、熔铁铸庭、丝网回廊、无冠王庭、残刃之底](screenshots/themes.png)
+
+手机端的虚拟摇杆与「斩」「闪」按钮：
+
+![手机触屏操作界面](screenshots/mobile-touch.png)
 
 ## 从源码运行
 
@@ -22,26 +32,46 @@ $env:GODOT_EXE = "C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe"
 
 `test` 会先导入素材，再运行无窗口回归测试。成功时输出 `PASS startup, eight directions, walk and swing handoff, combat, hit feedback, rewards, floor progression, 13568 door checks`。
 
+## 导出 Android APK
+
+导出预设写在 [export_presets.cfg](Godot/export_presets.cfg) 的 `Android` 一节：arm64-v8a、目标 SDK 36、最低 24、横屏、包名 `com.lengrenhuilang.coldsteel`。需要 Android SDK（含 build-tools 与 platforms）和 JDK 17，签名使用本机调试密钥，不随仓库分发。
+
+```bash
+godot --headless --path Godot --import
+godot --headless --path Godot --export-debug "Android" path/to/coldsteel.apk
+```
+
+改过素材或脚本后先跑一次 `--import`，否则导出会用到旧的导入缓存。`project.godot` 里开启了 ETC2/ASTC 纹理压缩，导出完成后记得删掉同目录的 `.idsig`。
+
 ## 操作
 
-| 动作 | 输入 |
-| --- | --- |
-| 移动与瞄准 | WASD 或方向键移动，鼠标瞄准 |
-| 开始、攻击、确认 | J、空格或鼠标左键，按住可连续攻击 |
-| 选择奖励 | A / D 或左右方向键 |
-| 购买 | 靠近商品按 J |
-| 暂停与恢复 | P 或 Esc |
-| 结算后重开 | R |
+| 动作 | 键鼠 | 触屏 |
+| --- | --- | --- |
+| 移动与瞄准 | WASD 或方向键移动，鼠标瞄准 | 左下虚拟摇杆，方向即朝向 |
+| 开始、攻击、确认 | J、空格或鼠标左键，按住可连续攻击 | 右下「斩」按钮，按住连续攻击 |
+| 闪避与奔跑 | Shift | 右下「闪」按钮，按下冲刺，按住转奔跑 |
+| 选择奖励 | A / D 或左右方向键 | 左右轻触 |
+| 购买 | 靠近商品按 J | 靠近并轻触商品 |
+| 暂停与恢复 | P 或 Esc | 右上角暂停键 |
+| 结算后重开 | R | 轻触提示区 |
+
+## 地牢与层主题
+
+每层随机生成 6 到 11 间房，房间数随层数递增。第 1 层是血石地窟，之后依次为蛛巢深渊、枯骨祭坛、熔铁铸庭、丝网回廊、无冠王庭、残刃之底。
+
+每层都有一张 798 × 456 的手绘房间整图，砖墙、地砖和角落陈设画在同一张里；内部阻挡物用同主题的整块美术盖住碰撞区，地面再散落若干小件装饰。第 1 层另有一套大件障碍和一套小件障碍图集。所有内部阻挡都按 2 × 2 格布置，碰撞与美术一一对应。
 
 ## 代码导航
 
 | 位置 | 当前职责 |
 | --- | --- |
 | [Main.gd](Godot/Main.gd) | 输入、界面、场景接线及 60 Hz 模拟调度。渲染上限为 60 FPS |
-| [run.gd](Godot/run.gd) / [dungeon.gd](Godot/dungeon.gd) | 战斗、敌人、房间生成、障碍物和门的连接 |
-| [battlefield.gd](Godot/battlefield.gd) | 地图、角色、武器和特效绘制 |
+| [run.gd](Godot/run.gd) / [dungeon.gd](Godot/dungeon.gd) | 战斗、敌人、房间生成、层主题、障碍物和门的连接 |
+| [battlefield.gd](Godot/battlefield.gd) | 房间整图、主题阻挡物、角色、武器和特效绘制 |
+| [touch_controls.gd](Godot/touch_controls.gd) | 触屏虚拟摇杆与「斩」「闪」按钮，含按下判定与冷却表现 |
 | [side_run.gd](Godot/side_run.gd) / [katana_rig.gd](Godot/katana_rig.gd) | 左右跑步骨骼及肩、肘、腕、刀的攻击链 |
 | [combat_feedback.gd](Godot/combat_feedback.gd) | 火花、血滴、震屏、命中停顿和音效。参数可在 [Main.tscn](Godot/Main.tscn) 的 `CombatFeedback` 节点调节 |
+| [export_presets.cfg](Godot/export_presets.cfg) | Web 与 Android 两套导出预设，APK 版本号也在这里 |
 | [migration_smoke.gd](Godot/tests/migration_smoke.gd) | 启动、动作衔接、战斗反馈、房门和关卡推进回归测试 |
 
 当前 Godot 版本直接运行 GDScript。[旧网页版](index.html)可独立打开。第三方图集的许可随素材存放在 [Godot/tilemap](Godot/tilemap/)。

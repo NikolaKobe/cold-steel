@@ -4,6 +4,7 @@ const Run = preload("res://run.gd")
 const Dungeon = preload("res://dungeon.gd")
 const Battlefield = preload("res://battlefield.gd")
 const CombatFeedback = preload("res://combat_feedback.gd")
+const TouchControls = preload("res://touch_controls.gd")
 const SIZE := Vector2(960, 600)
 const INK := Color("#11101b")
 const TEXT := Color("#ede7f1")
@@ -18,7 +19,8 @@ const CARD_RECTS := [Rect2(173, 221, 286, 204), Rect2(501, 221, 286, 204)]
 var run := Run.new()
 var battlefield := Battlefield.new()
 var hud := Node2D.new()
-var font := SystemFont.new()
+var touch: Control = null
+var font: Font = preload("res://assets/fonts/coldsteel_font.ttf")
 @onready var combat_feedback: CombatFeedback = $CombatFeedback
 
 func _ready() -> void:
@@ -30,10 +32,10 @@ func _ready() -> void:
 	_register_keys(&"buy", [KEY_J])
 	_register_keys(&"pause", [KEY_P, KEY_ESCAPE])
 	_register_keys(&"restart", [KEY_R])
+	_register_keys(&"dash", [KEY_SHIFT])
 	var mouse := InputEventMouseButton.new()
 	mouse.button_index = MOUSE_BUTTON_LEFT
 	InputMap.action_add_event(&"confirm", mouse)
-	font.font_names = PackedStringArray(["Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC"])
 	battlefield.font = font
 	battlefield.run = run
 	battlefield.combat_feedback = combat_feedback
@@ -42,6 +44,13 @@ func _ready() -> void:
 	add_child(battlefield)
 	hud.draw.connect(_draw_hud)
 	add_child(hud)
+	if OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() \
+			or "--touch" in OS.get_cmdline_args() or "--touch" in OS.get_cmdline_user_args():
+		var layer := CanvasLayer.new()
+		layer.layer = 32
+		add_child(layer)
+		touch = TouchControls.new()
+		layer.add_child(touch)
 
 func _register_keys(action: StringName, keys: Array) -> void:
 	if InputMap.has_action(action):
@@ -56,24 +65,84 @@ func _physics_process(dt: float) -> void:
 	var movement := Input.get_vector(&"move_left", &"move_right", &"move_up", &"move_down")
 	var choice := int(Input.is_action_just_pressed(&"move_right")) - int(Input.is_action_just_pressed(&"move_left"))
 	var confirm := Input.is_action_just_pressed(&"confirm")
+	var attack := Input.is_action_pressed(&"confirm")
+	var buy := Input.is_action_just_pressed(&"buy")
+	var pause := Input.is_action_just_pressed(&"pause")
+	var restart := Input.is_action_just_pressed(&"restart")
+	var dash_pressed := Input.is_action_just_pressed(&"dash")
+	var dash_held := Input.is_action_pressed(&"dash")
 	var mouse_pos := get_local_mouse_position()
-	if run.mode == Run.Mode.REWARD and confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		confirm = false
-		for card_index in CARD_RECTS.size():
-			if CARD_RECTS[card_index].has_point(mouse_pos):
-				choice = -1 if card_index == 0 else 1
+	var aim_point := mouse_pos
+	var tap := Vector2(-1.0, -1.0)
+	if touch != null:
+		touch.ui_mode = run.mode != Run.Mode.PLAY
+		if touch.move_vec != Vector2.ZERO:
+			movement = touch.move_vec
+		if touch.attack_pressed:
+			confirm = true
+		if touch.attack_held:
+			attack = true
+		if touch.pause_pressed:
+			pause = true
+		if touch.dash_pressed:
+			dash_pressed = true
+		if touch.dash_held:
+			dash_held = true
+		touch.dash_ratio = clampf(1.0 - run.player.dash_cooldown / Run.DASH_COOLDOWN, 0.0, 1.0)
+		tap = touch.tap_pos
+		aim_point = _resolve_aim(touch.aim_vec)
+		if tap.x >= 0.0:
+			if run.mode == Run.Mode.PAUSE:
+				pause = true
+			elif run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN:
+				restart = true
+			elif run.mode == Run.Mode.TITLE:
 				confirm = true
-				break
+			elif run.mode == Run.Mode.PLAY:
+				run.buy_target = tap
+	if run.mode == Run.Mode.REWARD:
+		var hit := Vector2(-1.0, -1.0)
+		if tap.x >= 0.0:
+			hit = tap
+		elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			hit = mouse_pos
+		if hit.x >= 0.0:
+			confirm = false
+			for card_index in CARD_RECTS.size():
+				if CARD_RECTS[card_index].has_point(hit):
+					choice = -1 if card_index == 0 else 1
+					confirm = true
+					break
 	var previous_room_revision := run.room_revision
 	var simulation_dt := combat_feedback.advance(dt)
-	run.tick(simulation_dt, movement, mouse_pos, Input.is_action_pressed(&"confirm"), confirm,
-		Input.is_action_just_pressed(&"buy"), Input.is_action_just_pressed(&"pause"),
-		Input.is_action_just_pressed(&"restart"), choice)
+	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
+		dash_pressed, dash_held)
+	if touch != null:
+		touch.clear_frame()
 	var room_changed := previous_room_revision != run.room_revision
 	if room_changed:
 		combat_feedback.clear()
 	if simulation_dt > 0.0 or room_changed or run.mode != Run.Mode.PLAY:
 		battlefield.update_walk_animation(previous_room_revision)
+
+
+func _resolve_aim(dir: Vector2) -> Vector2:
+	if dir.length() > 0.05:
+		return run.player.pos + dir.normalized() * 240.0
+	var best := INF
+	var target := Vector2.ZERO
+	var found := false
+	for e in run.enemies:
+		if e.hp <= 0.0:
+			continue
+		var dist: float = run.player.pos.distance_squared_to(e.pos)
+		if dist < best:
+			best = dist
+			target = e.pos
+			found = true
+	if found:
+		return target
+	return run.player.pos + Vector2.from_angle(run.player.aim) * 240.0
 
 func _process(dt: float) -> void:
 	battlefield.position = combat_feedback.shake_offset()
@@ -108,6 +177,7 @@ func _draw_hud() -> void:
 		Vector2(480, 48), 23, TEXT)
 	_draw_minimap()
 	_draw_moves()
+	_draw_shop_hint()
 	for enemy in run.enemies:
 		if enemy.type == Run.EnemyType.BOSS and enemy.hp > 0.0:
 			var boss_bar := Rect2(279, 508, 402, 10)
@@ -123,7 +193,7 @@ func _draw_hud() -> void:
 		_center(run.banner, Vector2(480, 111), 17, CYAN)
 	match run.mode:
 		Run.Mode.PAUSE:
-			_modal("暂停", "按 P 或 Esc 继续")
+			_modal("暂停", "轻触屏幕继续" if touch != null else "按 P 或 Esc 继续")
 		Run.Mode.REWARD:
 			_draw_rewards()
 		Run.Mode.OVER, Run.Mode.WIN:
@@ -163,6 +233,30 @@ func _draw_moves() -> void:
 		_label(move.name, rect.position + Vector2(11, 22), 16, TEXT if unlocked else MUTED.darkened(0.32))
 		_label("Lv.%d" % move.level, rect.position + Vector2(79, 22), 12, CYAN if active else MUTED)
 
+func _draw_shop_hint() -> void:
+	if run.mode != Run.Mode.PLAY or run.dungeon.rooms.is_empty():
+		return
+	var best: Dictionary = {}
+	var best_distance := 140.0
+	for pickup in run.dungeon.rooms[run.dungeon.index].pickups:
+		var item: int = pickup.item
+		if item < 0:
+			continue
+		var distance := run.player.pos.distance_to(pickup.pos)
+		if distance < best_distance:
+			best_distance = distance
+			best = pickup
+	if best.is_empty():
+		return
+	var data: Dictionary = Run.ITEMS[best.item]
+	var affordable: bool = run.player.coins >= best.price
+	var text := "%s　%s　%d 金币" % [data.name, data.effect, best.price]
+	if affordable:
+		text += "　轻触购买"
+	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 38.0
+	_panel(Rect2(480.0 - width * 0.5, 464, width, 34), GOLD if affordable else EDGE)
+	_center(text, Vector2(480, 487), 16, GOLD if affordable else Color("#d97683"))
+
 func _draw_title() -> void:
 	hud.draw_rect(Rect2(Vector2.ZERO, SIZE), Color("#12101a"))
 	for i in 13:
@@ -172,15 +266,24 @@ func _draw_title() -> void:
 	_center("冷刃回廊", Vector2(480, 247), 66, TEXT)
 	_center("COLD STEEL CORRIDOR", Vector2(480, 284), 17, CYAN)
 	hud.draw_line(Vector2(349, 311), Vector2(611, 311), EDGE, 1)
-	_center("WASD 移动  ·  鼠标瞄准  ·  J / 空格 / 左键出刀", Vector2(480, 367), 17, MUTED)
-	_center("按住出刀可连招  ·  P / Esc 暂停", Vector2(480, 398), 16, MUTED)
-	_panel(Rect2(370, 442, 220, 43), GOLD)
-	_center("按 J 开始", Vector2(480, 469), 20, GOLD)
+	if touch != null:
+		_center("左下摇杆移动  ·  右下「斩」出刀  ·  「闪」闪避", Vector2(480, 367), 17, MUTED)
+		_center("按住「闪」奔跑  ·  轻触自动瞄最近的敌人", Vector2(480, 398), 16, MUTED)
+		_panel(Rect2(370, 442, 220, 43), GOLD)
+		_center("轻触开始", Vector2(480, 469), 20, GOLD)
+	else:
+		_center("WASD 移动  ·  鼠标瞄准  ·  J / 空格 / 左键出刀", Vector2(480, 367), 17, MUTED)
+		_center("Shift 闪避 / 按住奔跑  ·  P / Esc 暂停", Vector2(480, 398), 16, MUTED)
+		_panel(Rect2(370, 442, 220, 43), GOLD)
+		_center("按 J 开始", Vector2(480, 469), 20, GOLD)
 
 func _draw_rewards() -> void:
 	_overlay()
 	_center("二选一", Vector2(480, 155), 32, TEXT)
-	_center("A / D 选择  ·  J 确认  ·  也可直接点击卡片", Vector2(480, 187), 16, MUTED)
+	if touch != null:
+		_center("点击卡片即可领取", Vector2(480, 187), 16, MUTED)
+	else:
+		_center("A / D 选择  ·  J 确认  ·  也可直接点击卡片", Vector2(480, 187), 16, MUTED)
 	for i in run.offers.size():
 		var item: int = run.offers[i]
 		var rect: Rect2 = CARD_RECTS[i]
@@ -203,7 +306,10 @@ func _draw_results() -> void:
 		Vector2(480, 293), 18, TEXT)
 	var seconds := int(run.time)
 	_center("用时 %02d:%02d" % [floori(seconds / 60.0), seconds % 60], Vector2(480, 334), 18, MUTED)
-	_center("按 R 重开", Vector2(480, 395), 21, CYAN)
+	if touch != null:
+		_center("轻触屏幕重开", Vector2(480, 395), 21, CYAN)
+	else:
+		_center("按 R 重开", Vector2(480, 395), 21, CYAN)
 
 func _modal(title: String, subtitle: String) -> void:
 	_overlay()

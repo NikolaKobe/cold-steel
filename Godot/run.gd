@@ -8,10 +8,15 @@ const PLAYER_RADIUS := 13.0
 const DT := 1.0 / 60.0
 const MAX_KNOCKBACK_SPEED := 125.0
 const KNOCKBACK_DECAY := 14.0
+const DASH_SPEED := 440.0
+const DASH_DURATION := 0.16
+const DASH_COOLDOWN := 0.52
+const DASH_INVULNERABLE := 0.26
+const SPRINT_MULTIPLIER := 1.45
 # Melee contact starts once the corresponding pose is cutting rather than winding up.
 const MOVES := [
 	{"name": "月斩", "damage": 16.0, "cooldown": 0.50, "arc": 150.0, "reach": 46.0, "push": 96.0, "duration": 0.32, "contact_start": 0.29, "lunge": 96.0, "level": 1},
-	{"name": "突刺", "damage": 24.0, "cooldown": 0.58, "arc": 26.0, "reach": 84.0, "push": 130.0, "duration": 0.30, "contact_start": 0.21, "lunge": 380.0, "level": 3},
+	{"name": "突刺", "damage": 24.0, "cooldown": 0.58, "arc": 26.0, "reach": 84.0, "push": 130.0, "duration": 0.30, "contact_start": 0.21, "lunge": 250.0, "level": 3},
 	{"name": "环斩", "damage": 13.0, "cooldown": 0.70, "arc": 340.0, "reach": 50.0, "push": 76.0, "duration": 0.46, "contact_start": 0.25, "lunge": 0.0, "level": 6},
 	{"name": "剑气", "damage": 32.0, "cooldown": 1.05, "arc": 200.0, "reach": 66.0, "push": 150.0, "duration": 0.52, "contact_start": 0.31, "lunge": 70.0, "level": 9},
 ]
@@ -62,6 +67,12 @@ class Player:
 	var attack_speed := 1.0
 	var extra_waves := 0
 	var inventory: Array[int] = []
+	var dash_time := 0.0
+	var dash_cooldown := 0.0
+	var dash_dir := Vector2.DOWN
+	var sprinting := false
+	var move_dir := Vector2.DOWN
+	var dash_trail: Array[Vector2] = []
 
 class Enemy:
 	var type: EnemyType
@@ -91,6 +102,7 @@ class Shot:
 	var pos := Vector2.ZERO
 	var velocity := Vector2.ZERO
 	var life := 4.5
+	var max_life := 4.5
 	var damage := 0.0
 	var color := Color.WHITE
 	var hits: Array[Enemy] = []
@@ -111,6 +123,7 @@ var enemies: Array[Enemy] = []
 var bullets: Array[Shot] = []
 var waves: Array[Shot] = []
 var rng := RandomNumberGenerator.new()
+var buy_target := Vector2(-1.0, -1.0)
 var mode := Mode.TITLE
 var offers: Array[int] = []
 var selected := 0
@@ -151,12 +164,13 @@ func next_floor() -> void:
 	_start_floor(dungeon.depth + 1)
 
 func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
-		confirm: bool, buy: bool, pause: bool, restart: bool, choice: int) -> void:
+		confirm: bool, buy: bool, pause: bool, restart: bool, choice: int,
+		dash_pressed := false, dash_held := false) -> void:
 	movement_delta = Vector2.ZERO
 	match mode:
 		Mode.TITLE:
 			if confirm:
-				start(1337)
+				start(randi())
 			return
 		Mode.PAUSE:
 			if pause:
@@ -172,7 +186,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			return
 		Mode.OVER, Mode.WIN:
 			if restart:
-				start(int(time * 1000.0) ^ 0x5f3a)
+				start(randi())
 			return
 	if pause:
 		mode = Mode.PAUSE
@@ -197,9 +211,25 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		player.invulnerable = maxf(0.0, player.invulnerable - dt)
 		player.hurt = maxf(0.0, player.hurt - 3.0 * dt)
 		player.cooldown = maxf(0.0, player.cooldown - dt)
+		player.dash_cooldown = maxf(0.0, player.dash_cooldown - dt)
+		player.dash_time = maxf(0.0, player.dash_time - dt)
+		if dash_pressed and player.dash_cooldown <= 0.0:
+			_start_dash(movement)
+		player.sprinting = dash_held and player.dash_time <= 0.0
 		var before_movement := player.pos
-		player.pos = dungeon.move_circle(before_movement, PLAYER_RADIUS,
-			movement.normalized() * 148.0 * player.speed * dt)
+		if player.dash_time > 0.0:
+			player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS,
+				player.dash_dir * DASH_SPEED * dt)
+			player.dash_trail.append(player.pos)
+			if player.dash_trail.size() > 8:
+				player.dash_trail.pop_front()
+		else:
+			player.dash_trail.clear()
+			if movement.length() > 0.2:
+				player.move_dir = movement.normalized()
+			var stride := SPRINT_MULTIPLIER if player.sprinting else 1.0
+			player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS,
+				movement.normalized() * 148.0 * player.speed * stride * dt)
 		movement_delta = player.pos - before_movement
 		player.aim = (aim_point - player.pos).angle()
 		if attack and not swing.active and player.cooldown <= 0.0:
@@ -249,9 +279,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 				var type: EnemyType = SPAWN_POOL[rng.randi_range(0, pool_size - 1)]
 				spawn_enemy(type, _spawn_position(player.pos, 170.0))
 		Dungeon.Kind.BOSS:
-			var position := Vector2(480, 162)
-			if dungeon.blocks_circle(position, 32.0):
-				position = Vector2(480, 270)
+			var position := _boss_position(player.pos)
 			var boss := spawn_enemy(EnemyType.BOSS, position)
 			if dungeon.depth == 0:
 				boss.display_name = "屠夫"
@@ -274,6 +302,24 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 		Dungeon.Kind.REST:
 			_add_pickup(Pickup.REST, Dungeon.CENTER)
 			_set_banner("刀冢 · 休整", 1.6)
+	# 进门就给一小段无敌，避免刚落地就被贴脸
+	player.invulnerable = maxf(player.invulnerable, 0.85)
+
+func _boss_position(from: Vector2) -> Vector2:
+	# 永远挑离玩家入口最远的空地，别让 BOSS 蹲在门口
+	var best := Vector2(480, 170)
+	var best_distance := -1.0
+	for candidate: Vector2 in [
+		Vector2(480, 150), Vector2(480, 300), Vector2(480, 400),
+		Vector2(210, 170), Vector2(750, 170), Vector2(210, 400), Vector2(750, 400),
+	]:
+		if dungeon.blocks_circle(candidate, 34.0):
+			continue
+		var distance := candidate.distance_to(from)
+		if distance > best_distance:
+			best_distance = distance
+			best = candidate
+	return best
 
 func _spawn_position(avoid: Vector2, distance: float) -> Vector2:
 	for i in 120:
@@ -298,11 +344,16 @@ func _add_pickup(item: int, position: Vector2, price := 0) -> void:
 
 func _update_pickups(buy: bool) -> void:
 	var pickups = dungeon.rooms[dungeon.index].pickups
+	var tap := buy_target
+	buy_target = Vector2(-1.0, -1.0)
 	for i in range(pickups.size() - 1, -1, -1):
 		var pickup: Dictionary = pickups[i]
 		var item: int = pickup.item
 		var distance := player.pos.distance_to(pickup.pos)
-		if distance >= 34.0:
+		var near := distance < 34.0
+		# 触屏：点中物件即可交互（放宽到 175px，避免要走贴脸）
+		var tapped := tap.x >= 0.0 and tap.distance_to(pickup.pos) < 52.0 and distance < 175.0
+		if not near and not tapped:
 			continue
 		match item:
 			Pickup.GATE:
@@ -319,15 +370,15 @@ func _update_pickups(buy: bool) -> void:
 				mode = Mode.REWARD
 				return
 			Pickup.REST:
-				if distance < 30.0:
-					player.hp = minf(player.max_hp, player.hp + 1.0)
-					notice.emit(player.pos, "回复 1 点生命", Color.PALE_GREEN)
-					pickups.remove_at(i)
+				player.hp = minf(player.max_hp, player.hp + 1.0)
+				notice.emit(player.pos, "回复 1 点生命", Color.PALE_GREEN)
+				pickups.remove_at(i)
 			_:
-				if buy and player.coins >= pickup.price:
+				if (buy or tapped) and player.coins >= pickup.price:
 					player.coins -= pickup.price
 					apply_item(item)
 					pickups.remove_at(i)
+					notice.emit(pickup.pos, "%s 已装备" % ITEMS[item].name, Color.PALE_GREEN)
 					return
 
 func apply_item(item: int) -> void:
@@ -395,6 +446,19 @@ func update_swing(dt: float) -> void:
 	if progress >= 1.0:
 		swing.active = false
 
+func _start_dash(movement: Vector2) -> void:
+	if player.hp <= 0.0:
+		return
+	var direction := movement
+	if direction.length() < 0.25:
+		direction = Vector2.from_angle(player.aim)
+	player.dash_dir = direction.normalized()
+	player.dash_time = DASH_DURATION
+	player.dash_cooldown = DASH_COOLDOWN
+	player.invulnerable = maxf(player.invulnerable, DASH_INVULNERABLE)
+	player.dash_trail.clear()
+	player.dash_trail.append(player.pos)
+
 func swing_progress() -> float:
 	return clampf(swing.elapsed / MOVES[swing.move].duration, 0.0, 1.0)
 
@@ -409,6 +473,7 @@ func _make_shot(position: Vector2, angle: float, speed: float, damage: float,
 	shot.damage = damage
 	shot.color = color
 	shot.life = life
+	shot.max_life = life
 	return shot
 
 func spawn_bullet(position: Vector2, angle: float, speed: float, damage: float, color: Color) -> Shot:
@@ -433,6 +498,9 @@ func _update_bullets(dt: float) -> void:
 func update_waves(dt: float) -> void:
 	for i in range(waves.size() - 1, -1, -1):
 		var wave := waves[i]
+		var heading := wave.velocity.normalized()
+		# 剑气出手最快，随后边飞边散，收尾时几乎悬停再消失。
+		wave.velocity = wave.velocity.move_toward(heading * 420.0, 480.0 * dt)
 		if not _step_shot(wave, dt):
 			waves.remove_at(i)
 			continue

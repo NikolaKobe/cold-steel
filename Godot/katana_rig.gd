@@ -165,7 +165,7 @@ func draw_smear(canvas: Node2D, move: int, aim: float, side: float, progress: fl
 		return
 
 	var finish := minf(progress, stroke.y)
-	var begin := maxf(stroke.x, finish - (0.105 if move == 2 else 0.13))
+	var begin := maxf(stroke.x, finish - (0.22 if move == 2 else 0.13))
 	var first := attack_angle(move, aim, side, begin)
 	var last := attack_angle(move, aim, side, finish)
 	var span := absf(last - first)

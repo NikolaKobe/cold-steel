@@ -10,6 +10,30 @@ const BLOODSTONE_ROOM = preload("res://assets/bloodstone-room.png")
 const BLOODSTONE_PROPS = preload("res://assets/bloodstone-obstacles.png")
 const BLOODSTONE_SMALL_PROPS = preload("res://assets/bloodstone-small-obstacles.png")
 const PRISON_GATES = preload("res://assets/prison-gates.png")
+# 每层一张完整房间底图（含主题装饰），配一套同主题的阻挡物
+const ROOM_ART := [
+	null,
+	preload("res://assets/room-cobweb.png"),
+	preload("res://assets/room-ossuary.png"),
+	preload("res://assets/room-forge.png"),
+	preload("res://assets/room-silk.png"),
+	preload("res://assets/room-throne.png"),
+	preload("res://assets/room-blade.png"),
+]
+const ROOM_PROP := [
+	null,
+	preload("res://assets/prop-cobweb.png"),
+	preload("res://assets/prop-ossuary.png"),
+	preload("res://assets/prop-forge.png"),
+	preload("res://assets/prop-silk.png"),
+	preload("res://assets/prop-throne.png"),
+	preload("res://assets/prop-blade.png"),
+]
+# 各层石墙的砖色
+const WALL_TINT := [
+	Color("#3a1d22"), Color("#25372e"), Color("#3a332a"), Color("#2b2622"),
+	Color("#2f2740"), Color("#1f2740"), Color("#1b222b"),
+]
 const SWORDSMAN = preload("res://assets/swordsman-qwen-chibi.png")
 const SWORDSMAN_WALK = preload("res://assets/swordsman-qwen-chibi-walk.png")
 const SWORDSMAN_CELL := 72
@@ -125,39 +149,63 @@ func _refresh_side_run() -> void:
 func _draw_room() -> void:
 	if run.dungeon.rooms.is_empty():
 		return
-	var base: Color = FLOOR_COLORS[run.dungeon.depth]
+	var depth: int = run.dungeon.depth
+	var base: Color = FLOOR_COLORS[depth]
 	var tile_size := Vector2.ONE * Dungeon.TILE_SIZE
 	var bounds := Rect2(Dungeon.ORIGIN, Vector2(Dungeon.SIZE) * tile_size)
-	background.draw_rect(bounds.grow(2), base.lightened(0.24), false, 2)
-	var bloodstone := run.dungeon.depth == 0
-	if bloodstone:
+	var room: Dungeon.Room = run.dungeon.rooms[run.dungeon.index]
+	var room_art: Texture2D = null
+	var room_prop: Texture2D = null
+	if depth > 0 and depth < ROOM_ART.size():
+		room_art = ROOM_ART[depth]
+		room_prop = ROOM_PROP[depth]
+	background.draw_rect(bounds.grow(3), base.lightened(0.20), false, 3)
+	if depth == 0:
 		background.draw_texture_rect(BLOODSTONE_ROOM, bounds, false)
-		for obstacle: Dungeon.Obstacle in run.dungeon.rooms[run.dungeon.index].obstacles:
+		for obstacle: Dungeon.Obstacle in room.obstacles:
 			var area := obstacle.area
 			var prop_size := Vector2(area.size) * tile_size
 			var destination := Rect2(Dungeon.ORIGIN + Vector2(area.position) * tile_size, prop_size)
 			var atlas := BLOODSTONE_PROPS if area.size.y == 2 else BLOODSTONE_SMALL_PROPS
 			var source := Rect2(Vector2(obstacle.variant * prop_size.x * 2, 0), prop_size * 2)
 			background.draw_texture_rect_region(atlas, destination, source)
-	for y in Dungeon.SIZE.y:
-		for x in Dungeon.SIZE.x:
-			var cell := Vector2i(x, y)
-			var tile := run.dungeon.tile_at(cell)
-			if bloodstone or tile == Dungeon.Tile.DOOR:
-				continue
-			var origin := Dungeon.ORIGIN + Vector2(cell) * tile_size
-			var rect := Rect2(origin, tile_size)
-			var variation := float((x * 13 + y * 17) % 7) * 0.008
-			background.draw_rect(rect, base.lightened(variation))
-			match tile:
-				Dungeon.Tile.WALL:
-					background.draw_rect(rect.grow(-1), base.lightened(0.09))
-					background.draw_rect(Rect2(origin + Vector2(1, 1), Vector2(36, 5)), base.lightened(0.18))
-					background.draw_line(origin + Vector2(2, 33), origin + Vector2(36, 33), base.darkened(0.25), 3)
-				_:
-					background.draw_rect(rect, base.darkened(0.15), false, 1)
-					if (x * 3 + y * 11) % 9 == 0:
-						background.draw_rect(Rect2(origin + Vector2(8, 24), Vector2(6, 2)), base.lightened(0.08))
+	elif room_art != null:
+		# 手绘整图房间：墙体、地面与角落陈设都画在这一张里
+		background.draw_texture_rect(room_art, bounds, false)
+		# 地面细节：同主题的小件散落在地砖上
+		for cell: Vector2i in room.decor:
+			var center := Dungeon.ORIGIN + (Vector2(cell) + Vector2(0.5, 0.5)) * tile_size
+			var side := 46.0 + float((cell.x * 3 + cell.y * 5) % 3) * 8.0
+			_draw_ground_shadow(center, side * 0.34, side * 0.11, 0.20)
+			_draw_theme_prop(room_prop, center, side, 0.0, (cell.x + cell.y) % 2 == 0, 0.52, 0.60)
+		# 阻挡物：整块主题美术直接罩住碰撞区
+		for obstacle: Dungeon.Obstacle in room.obstacles:
+			var area := obstacle.area
+			var center := Dungeon.ORIGIN + (Vector2(area.position) + Vector2(area.size) * 0.5) * tile_size
+			var side := float(maxi(area.size.x, area.size.y)) * tile_size.x + 42.0
+			var spin := float((area.position.x * 3 + area.position.y) % 2) * PI
+			_draw_ground_shadow(center, side * 0.62, side * 0.20, 0.34)
+			_draw_theme_prop(room_prop, center, side, spin, (area.position.x * 5 + area.position.y) % 2 == 1, 1.0, 1.0)
+		# 四角再压一层极轻的暗场，让视线收到中间
+		var shade := Color(0, 0, 0, 0.12)
+		background.draw_rect(Rect2(bounds.position, Vector2(bounds.size.x, 26)), shade)
+		background.draw_rect(Rect2(Vector2(bounds.position.x, bounds.end.y - 26), Vector2(bounds.size.x, 26)), shade)
+	else:
+		for y in Dungeon.SIZE.y:
+			for x in Dungeon.SIZE.x:
+				var cell := Vector2i(x, y)
+				var tile := run.dungeon.tile_at(cell)
+				var origin := Dungeon.ORIGIN + Vector2(cell) * tile_size
+				var rect := Rect2(origin, tile_size)
+				var variation := float((x * 13 + y * 17) % 7) * 0.008
+				background.draw_rect(rect, base.lightened(variation))
+				match tile:
+					Dungeon.Tile.WALL:
+						background.draw_rect(rect.grow(-1), base.lightened(0.09))
+						background.draw_rect(Rect2(origin + Vector2(1, 1), Vector2(36, 5)), base.lightened(0.18))
+						background.draw_line(origin + Vector2(2, 33), origin + Vector2(36, 33), base.darkened(0.25), 3)
+					_:
+						background.draw_rect(rect, base.darkened(0.15), false, 1)
 	for side: Vector2i in Dungeon.DIRECTIONS:
 		if run.dungeon.neighbor_in(side) < 0:
 			continue
@@ -165,6 +213,21 @@ func _draw_room() -> void:
 		var state := int(run.dungeon.door_open)
 		var source_origin := Vector2(Dungeon.DIRECTIONS.find(side), state) * Dungeon.TILE_SIZE * 4
 		background.draw_texture_rect_region(PRISON_GATES, doorway, Rect2(source_origin, doorway.size * 2))
+
+func _draw_ground_shadow(center: Vector2, half_width: float, half_height: float, alpha: float) -> void:
+	var points := PackedVector2Array()
+	for i in 24:
+		var angle := TAU * float(i) / 24.0
+		points.append(center + Vector2(cos(angle) * half_width, sin(angle) * half_height + half_height * 1.05))
+	background.draw_colored_polygon(points, Color(0, 0, 0, alpha))
+
+func _draw_theme_prop(tex: Texture2D, center: Vector2, side: float, rotation: float, flip: bool, alpha: float, squash := 1.0) -> void:
+	if tex == null:
+		return
+	var factor := side / float(tex.get_width())
+	background.draw_set_transform(center, rotation, Vector2(-factor if flip else factor, factor * squash))
+	background.draw_texture(tex, -tex.get_size() * 0.5, Color(1, 1, 1, alpha))
+	background.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _draw() -> void:
 	if run.dungeon.rooms.is_empty():
@@ -178,11 +241,7 @@ func _draw() -> void:
 			draw_circle(bullet.pos, 8, Color(bullet.color, 0.20), true, -1, true)
 			draw_circle(bullet.pos, 5, bullet.color, true, -1, true)
 	for wave in run.waves:
-		var angle := wave.velocity.angle()
-		draw_arc(wave.pos - wave.velocity.normalized() * 15.0, 27, angle - 1.15, angle + 1.15,
-			18, Color("#497d9b"), 8, true)
-		draw_arc(wave.pos - wave.velocity.normalized() * 15.0, 28, angle - 1.0, angle + 1.0,
-			18, wave.color, 3, true)
+		_draw_wave(wave)
 	_draw_player()
 	combat_feedback.draw_impacts(self)
 	for message in messages:
@@ -190,10 +249,100 @@ func _draw() -> void:
 		var position: Vector2 = message.pos - Vector2(0, 22 + message.age * 30)
 		_caption(message.text, position, color, 16)
 
+func _draw_wave(wave: Run.Shot) -> void:
+	var speed := wave.velocity.length()
+	if speed < 1.0:
+		return
+	var dir := wave.velocity / speed
+	var angle := dir.angle()
+	var age := 1.0 - clampf(wave.life / maxf(wave.max_life, 0.001), 0.0, 1.0)
+	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * clampf(age / 0.05, 0.0, 1.0)
+	if fade <= 0.01:
+		return
+	var tint: Color = wave.color.lerp(Color("#4fd7ff"), 0.55)
+	var grow := lerpf(0.72, 1.0, ease(clampf(age * 2.6, 0.0, 1.0), 0.4))
+	var radius := 44.0 * grow
+	var span := 1.12 + 0.10 * grow
+	var center := wave.pos - dir * radius * 0.84
+	# 拖尾：三片越落越淡的残影，跟在刀气后面
+	for i in range(3, 0, -1):
+		var drift := float(i)
+		_blade_petal(center - dir * (6.0 + 7.0 * drift), radius * (1.0 - 0.05 * drift),
+			angle, span * (0.88 - 0.05 * drift), tint, fade * (0.15 / drift), 13.0 - 1.5 * drift)
+	# 外层辉光
+	_blade_petal(center, radius + 4.0, angle, span * 1.04, tint, fade * 0.22, 30.0)
+	# 主体
+	_blade_petal(center, radius, angle, span, tint, fade, 17.0)
+	# 内芯白光：只在中段，薄薄一条
+	draw_arc(center, radius - 5.0, angle - span * 0.58, angle + span * 0.58, 22,
+		Color(1.0, 1.0, 1.0, 0.60 * fade), 1.6, true)
+	# 飞散碎光
+	for i in 4:
+		var spark_angle := angle + (float(i) - 1.5) * span * 0.46 + sin(age * 11.0 + float(i)) * 0.10
+		var out := radius + sin(age * 13.0 + float(i) * 1.7) * 6.0
+		var dot := center + Vector2.from_angle(spark_angle) * out
+		draw_circle(dot, 1.4 + 0.6 * absf(sin(age * 9.0 + float(i))),
+			Color(1.0, 1.0, 1.0, 0.45 * fade), true, -1.0, true)
+	# 出鞘瞬间的爆点
+	if age < 0.10:
+		var burst := center + dir * radius
+		var strength := 1.0 - age / 0.10
+		draw_circle(burst, 7.0 * strength + 3.0, Color(tint, 0.30 * strength), true, -1.0, true)
+		draw_circle(burst, 3.0 * strength + 1.0, Color(1.0, 1.0, 1.0, 0.75 * strength), true, -1.0, true)
+
+func _blade_petal(center: Vector2, radius: float, angle: float, span: float,
+		tint: Color, strength: float, thickness: float) -> void:
+	# 沿弧拆成小三角带，内缘亮外缘透、两端收尖，边界自然羽化
+	const STEPS := 16
+	var inner := PackedVector2Array()
+	var outer := PackedVector2Array()
+	for i in STEPS + 1:
+		var t := -span + 2.0 * span * float(i) / float(STEPS)
+		var taper := sin(PI * float(i) / float(STEPS))
+		var axis := Vector2.from_angle(angle + t)
+		inner.append(center + axis * (radius - thickness * taper))
+		outer.append(center + axis * radius)
+	var core := tint.lightened(0.45)
+	for i in STEPS:
+		var n0 := float(i) / float(STEPS)
+		var n1 := float(i + 1) / float(STEPS)
+		var a0 := strength * (0.30 + 0.70 * sin(PI * n0))
+		var a1 := strength * (0.30 + 0.70 * sin(PI * n1))
+		var i0 := Color(core, a0)
+		var i1 := Color(core, a1)
+		var o0 := Color(tint, a0 * 0.14)
+		var o1 := Color(tint, a1 * 0.14)
+		draw_primitive(PackedVector2Array([inner[i], outer[i], outer[i + 1]]),
+			PackedColorArray([i0, o0, o1]),
+			PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
+		draw_primitive(PackedVector2Array([inner[i], outer[i + 1], inner[i + 1]]),
+			PackedColorArray([i0, o1, i1]),
+			PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
+
 func _draw_player() -> void:
 	var player := run.player
 	var pos := player.pos
 	draw_ellipse_shadow(pos + Vector2(0, 3), 14)
+	var trail: Array[Vector2] = run.player.dash_trail
+	for i in trail.size():
+		var shade := float(i + 1) / float(trail.size() + 1)
+		draw_circle(trail[i], 10.0 + 4.0 * shade, Color(0.60, 0.88, 1.0, 0.05 + 0.15 * shade))
+	if run.player.sprinting:
+		# 奔跑速度线：三条顺着跑动方向的流线，行尾带一点扬尘
+		var heading: Vector2 = run.player.move_dir
+		var side := heading.orthogonal()
+		for i in 3:
+			var lane := (float(i) - 1.0) * 13.0
+			var flow := fmod(run.time * 150.0 + float(i) * 23.0, 42.0)
+			var wobble := sin(run.time * 9.0 + float(i) * 2.1) * 3.5
+			var tail := pos - heading * (8.0 + flow) + side * (lane + wobble)
+			var span_len := 16.0 + 7.0 * float(i)
+			var fade_in := clampf(flow / 12.0, 0.0, 1.0)
+			draw_line(tail, tail - heading * span_len,
+				Color(0.80, 0.92, 1.0, (0.44 - 0.10 * float(i)) * fade_in), 2.2, true)
+		draw_line(pos - heading * 20.0, pos - heading * 46.0, Color(0.85, 0.95, 1.0, 0.13), 1.4, true)
+		draw_circle(pos - heading * 14.0 + side * 5.0, 2.6, Color(0.72, 0.78, 0.88, 0.22), true, -1.0, true)
+		draw_circle(pos - heading * 19.0 - side * 6.0, 1.9, Color(0.72, 0.78, 0.88, 0.15), true, -1.0, true)
 	var direction := _player_direction()
 	if player.hp <= 0.0:
 		draw_set_transform(pos + Vector2(-11, 0), PI * 0.5)
@@ -222,7 +371,42 @@ func _draw_player() -> void:
 		katana.pose(pos.round() + grip, KatanaRig.held_angle(direction))
 		_draw_armed_pose(pos, direction, frame, tint, KatanaRig.held_projection(direction))
 		return
+	if run.swing.move == 2:
+		_draw_spin_trail(pos, frame, tint)
 	_draw_attack(pos.round(), direction, frame, tint)
+	if run.swing.move == 2:
+		_draw_spin_ring(pos)
+
+func _draw_spin_ring(pos: Vector2) -> void:
+	var progress := run.swing_progress()
+	var stroke_end: float = KatanaRig.STROKES[2].y
+	if progress <= stroke_end:
+		return
+	# 环斩扫完一整圈后留下的圆环刀气，收尾时扩散淡出
+	var ring_fade := 1.0 - smoothstep(stroke_end, 1.0, progress)
+	var radius := 46.0 * (1.0 + 0.10 * (progress - stroke_end))
+	draw_arc(pos, radius, 0.0, TAU, 44, Color(0.55, 0.86, 1.0, 0.10 * ring_fade), 14.0, true)
+	draw_arc(pos, radius, 0.0, TAU, 44, Color(0.72, 0.92, 1.0, 0.42 * ring_fade), 4.5, true)
+	draw_arc(pos, radius, 0.0, TAU, 44, Color(1.0, 1.0, 1.0, 0.62 * ring_fade), 1.4, true)
+
+func _draw_spin_trail(pos: Vector2, frame: int, tint: Color) -> void:
+	var progress := run.swing_progress()
+	var side := float(run.swing.direction)
+	# 旋转气流线：绕身一圈的短弧，读感就是人甩着身体转了大半圈
+	var spin := KatanaRig.attack_angle(2, run.swing.angle, side, progress)
+	for i in 3:
+		var trail_angle := spin - 0.62 - 0.36 * float(i)
+		var radius := 25.0 + 3.4 * float(i)
+		draw_arc(pos, radius, trail_angle - 0.62, trail_angle, 14,
+			Color(0.84, 0.96, 1.0, 0.20 - 0.045 * float(i)), 2.0, true)
+	for i in range(1, 4):
+		var back := progress - 0.055 * float(i)
+		if back <= KatanaRig.STRIKE_FRAME_START:
+			break
+		var angle := KatanaRig.attack_angle(2, run.swing.angle, side, back)
+		var ghost := pos + Vector2.from_angle(angle + PI * 0.5) * 6.0 * float(i)
+		_draw_swordsman(ghost, _facing_row(angle), frame,
+			Color(tint.r, tint.g, tint.b, 0.30 / float(i)))
 
 func _draw_armed_pose(pos: Vector2, direction: int, frame: int, tint: Color, projection: Vector2) -> void:
 	if not KatanaRig.blade_in_front(direction):
@@ -277,7 +461,13 @@ func _facing_row(angle: float) -> int:
 	return posmod(roundi(angle / (TAU / 8.0)), 8)
 
 func _player_direction() -> int:
-	return _facing_row(run.swing.angle) if _show_attack_pose() else player_facing_row
+	if not _show_attack_pose():
+		return player_facing_row
+	# 环斩时人跟着刀一起旋身，而不是人站着让刀自己绕一圈
+	if run.swing.move == 2:
+		var angle := KatanaRig.attack_angle(2, run.swing.angle, float(run.swing.direction), run.swing_progress())
+		return _facing_row(angle)
+	return _facing_row(run.swing.angle)
 
 func _show_attack_pose() -> bool:
 	return run.swing.active and run.swing_progress() < KatanaRig.RETURN_TO_HELD
@@ -348,6 +538,8 @@ func _draw_pickup(pickup: Dictionary) -> void:
 	else:
 		draw_ellipse_shadow(pos, 20)
 		_draw_item_icon(item, pos + Vector2(0, bob), 42.0)
+		if item >= 0 and run.player.coins >= pickup.price:
+			draw_arc(pos + Vector2(0, bob), 25.0, 0.0, TAU, 32, Color("#edc581"), 2, true)
 	if pos.distance_to(run.player.pos) > 92:
 		return
 	var label: String
@@ -355,7 +547,7 @@ func _draw_pickup(pickup: Dictionary) -> void:
 		Run.Pickup.GATE: label = "下一层"
 		Run.Pickup.CHEST: label = "宝箱"
 		Run.Pickup.REST: label = "休整"
-		_: label = "%s  ·  %d 金币  ·  J 购买" % [Run.ITEMS[item].name, pickup.price]
+		_: label = "%s  ·  %d 金" % [Run.ITEMS[item].name, pickup.price]
 	_caption(label, pos + Vector2(0, 37), Color("#f2dfbf"), 15)
 
 func _draw_item_icon(item: int, pos: Vector2, size: float) -> void:
