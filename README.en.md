@@ -37,7 +37,7 @@ The test command imports assets and runs the headless regression suite. Look for
 
 | Location | Responsibility |
 | --- | --- |
-| [Main.gd](Godot/Main.gd) | Input, HUD, scene wiring, and 120 Hz simulation scheduling |
+| [Main.gd](Godot/Main.gd) | Input, HUD, scene wiring, and 60 Hz simulation scheduling. Rendering is capped at 60 FPS |
 | [run.gd](Godot/run.gd) / [dungeon.gd](Godot/dungeon.gd) | Combat, enemies, room generation, obstacles, and door connections |
 | [battlefield.gd](Godot/battlefield.gd) | Room, character, weapon, and effect rendering |
 | [side_run.gd](Godot/side_run.gd) / [katana_rig.gd](Godot/katana_rig.gd) | Side-facing run rig and shoulder, elbow, wrist, and blade attack chain |

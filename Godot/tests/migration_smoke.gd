@@ -35,7 +35,9 @@ func _test() -> void:
 	root.add_child(scene)
 	await process_frame
 	_check(not ClassDB.class_exists(&"CorridorCore"), "Native extension loaded")
-	_check(Engine.physics_ticks_per_second == 120, "Physics frequency changed")
+	_check(Engine.max_fps == 60 and Engine.physics_ticks_per_second == 60
+		and is_equal_approx(Run.DT, 1.0 / float(Engine.physics_ticks_per_second)),
+		"Render cap and physics step must both use 60 Hz")
 	_check(scene.run.mode == Run.Mode.TITLE, "Main scene should open on the title")
 	await _press(&"confirm")
 	_check(scene.run.mode == Run.Mode.PLAY, "Start input failed")
@@ -190,7 +192,8 @@ func _test_hit_feedback(scene: Node2D) -> void:
 	var swing_progress := run.swing_progress()
 	var enemy_position := enemy.pos
 	var previous_shake := initial_shake
-	for i in 10:
+	var frozen_steps := floori(0.090 / Run.DT)
+	for i in frozen_steps:
 		scene._physics_process(Run.DT)
 		var offset: Vector2 = feedback.shake_offset()
 		_check(offset == offset.round() and offset.dot(initial_shake) >= 0.0
@@ -200,7 +203,7 @@ func _test_hit_feedback(scene: Node2D) -> void:
 	_check(run.time == time and enemy.pos == enemy_position and run.swing_progress() == swing_progress,
 		"Hit stop must freeze combat and hold the cutting pose")
 	scene._physics_process(Run.DT)
-	var first_recovery_dt := Run.DT * 11.0 - 0.090
+	var first_recovery_dt := Run.DT * (frozen_steps + 1) - 0.090
 	_check(is_equal_approx(run.time - time, first_recovery_dt * 0.45
 		+ 0.55 * first_recovery_dt * first_recovery_dt / 0.120),
 		"Normal impact must hold for 90 ms and then resume at reduced speed")

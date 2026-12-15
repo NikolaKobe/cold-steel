@@ -5,7 +5,7 @@ signal enemy_hit(enemy: Enemy, position: Vector2, direction: Vector2, armored: b
 
 const Dungeon = preload("res://dungeon.gd")
 const PLAYER_RADIUS := 13.0
-const DT := 1.0 / 120.0
+const DT := 1.0 / 60.0
 const MAX_KNOCKBACK_SPEED := 125.0
 const KNOCKBACK_DECAY := 14.0
 # Melee contact starts once the corresponding pose is cutting rather than winding up.

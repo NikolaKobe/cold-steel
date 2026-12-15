@@ -12,6 +12,7 @@ config_version=5
 
 config/name="冷刃回廊"
 run/main_scene="res://Main.tscn"
+run/max_fps=60
 config/features=PackedStringArray("4.8")
 
 [display]
@@ -22,7 +23,7 @@ window/stretch/mode="viewport"
 
 [physics]
 
-common/physics_ticks_per_second=120
+common/physics_ticks_per_second=60
 
 [rendering]
 
