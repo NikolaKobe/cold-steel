@@ -11,6 +11,9 @@ const ORIGIN := Vector2(81, 72)
 const CENTER := Vector2(480, 300)
 const START := Vector2(480, 354.72)
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
+const INTRO_THEME := 1
+const BLOODSTONE_THEME := 0
+const BLOODSTONE_FLOORS := 3
 const BLOODSTONE_SINGLE_COUNT := 6
 
 class Obstacle:
@@ -56,9 +59,17 @@ var index := 0
 var depth := 0
 var theme := 0
 var door_open := false
-# 第 2 层往后的层主题每局重新洗牌：难度仍按层数递增，环境美术换成另一套
-var theme_order: Array[int] = [1, 0, 2, 3, 4, 5, 6]
+# 第 1 层固定蛛巢深渊，第 2 层起其余主题洗牌；其中随机到的血石地窟占 3 层（共 9 层）
+var theme_order: Array[int] = [1, 0, 0, 0, 2, 3, 4, 5, 6]
 var map_seed := 0
+
+func floor_count() -> int:
+	return maxi(theme_order.size(), BLOODSTONE_FLOORS - 1 + Data.theme_count())
+
+func has_boss() -> bool:
+	if theme_at(depth) == BLOODSTONE_THEME and depth + 1 < floor_count() and theme_at(depth + 1) == BLOODSTONE_THEME:
+		return false
+	return true
 
 func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 	depth = floor_index
@@ -98,11 +109,12 @@ func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 				queue.append(neighbor)
 		cursor += 1
 	var boss_index: int = queue.back()
-	rooms[boss_index].kind = Kind.BOSS
+	if has_boss():
+		rooms[boss_index].kind = Kind.BOSS
 
 	var pool: Array[int] = []
 	for i in range(1, rooms.size()):
-		if i != boss_index:
+		if not has_boss() or i != boss_index:
 			pool.append(i)
 	rooms[pool.pop_at(rng.randi_range(0, pool.size() - 1))].kind = Kind.TREASURE
 	if depth >= 1:
@@ -125,24 +137,26 @@ func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 	if theme == 0:
 		var layout_rng := RandomNumberGenerator.new()
 		for room in rooms:
-			layout_rng.seed = hash([rng.seed, room.cell])
+			layout_rng.seed = hash([rng.seed, depth, room.cell])
 			_place_bloodstone_obstacles(room, layout_rng)
 	enter(0)
 
 func _roll_themes(rng: RandomNumberGenerator) -> void:
-	# 第一层固定蛛巢深渊，其余主题洗牌后依次排进第 2~N 层
-	theme_order = [1]
+	# 第 1 层固定蛛巢深渊，其余主题洗牌后排进第 2 层及之后；血石地窟展开为连续 3 层
+	theme_order = [INTRO_THEME]
 	var pool: Array[int] = []
 	for i in Data.theme_count():
-		if i != 1:
+		if i != INTRO_THEME:
 			pool.append(i)
 	while not pool.is_empty():
-		theme_order.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
+		var next_theme: int = pool.pop_at(rng.randi_range(0, pool.size() - 1))
+		var repeat := BLOODSTONE_FLOORS if next_theme == BLOODSTONE_THEME else 1
+		for _i in repeat:
+			theme_order.append(next_theme)
 
 func theme_at(floor_index: int) -> int:
-	var count := Data.theme_count()
-	if theme_order.size() < count:
-		return clampi(floor_index, 0, count - 1)
+	if theme_order.is_empty():
+		return 0
 	return theme_order[clampi(floor_index, 0, theme_order.size() - 1)]
 
 func _place_bloodstone_obstacles(room: Room, rng: RandomNumberGenerator) -> void:

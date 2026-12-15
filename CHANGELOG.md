@@ -1,5 +1,18 @@
 # 开发记录
 
+## 2026-12-15 · 血石地窟改为随机池内的 3 层结构（方案 B）
+
+原因：保留第 1 层为蛛巢深渊（单层含卵囊母蛛 Boss），将其余主题（含血石地窟）放入第 2 层起的随机洗牌池；其中血石地窟扩展为连续 3 层，前 2 层仅小怪且全层肃清后生成下一层入口，第 3 层击败屠夫 Boss 后继续进入后续随机层或通关。
+
+改动范围：
+- `Godot/dungeon.gd`：新增 `INTRO_THEME := 1`、`BLOODSTONE_THEME := 0`、`BLOODSTONE_FLOORS := 3`、`floor_count()` 与 `has_boss()`；`_roll_themes()` 固定第 1 层为蛛巢深渊，其余主题洗牌排入后续层并在抽到血石地窟时连续展开 3 层（共 9 层）；血石前 2 层（`has_boss() == false`）不生成 `Kind.BOSS` 房间；血石障碍随机种子 `hash([rng.seed, depth, room.cell])` 补入 `depth`。
+- `Godot/run.gd`：`next_floor()` 改为按 `dungeon.floor_count()` 判定通关；无 Boss 层清光所有 `START`/`FIGHT` 战斗房后，在避开蜘蛛卵与阻挡物的空位生成 `Pickup.GATE`（`_remaining_combat_rooms()` / `_floor_has_gate()` / `_gate_position()`）；新增 `_boss_variant()` 使血石屠夫固定使用 `variant 0`（冲锋 AI）、蛛巢母蛛使用 `variant 1`。
+- `Godot/tests/data_system_test.gd` 与 `Godot/tests/migration_smoke.gd`：验证第 1 层蛛巢 Boss、随机池内血石连续 3 层（前 2 层无 Boss 清全层开门、第 3 层屠夫 Boss）及全 9 层通关重启流程。
+
+验证：
+- 运行 `E:\Godot\Godot_v4.8-stable_win64_console.exe --headless --path Godot --script res://tests/data_system_test.gd`：通过（`PASS data_system_test`，`exit=0`）。
+- 运行 `E:\Godot\Godot_v4.8-stable_win64_console.exe --headless --path Godot --script res://tests/migration_smoke.gd`：通过（`PASS ... 22080 door checks`，`exit=0`）。
+
 ## 2026-12-15 · 补齐配置表与碰撞材质规范文档
 
 原因：将配置表驱动与碰撞材质扩展约定固化进工程规范，避免后续开发回退到硬编码表或分散分支。
