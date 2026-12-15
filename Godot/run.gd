@@ -320,8 +320,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			var stride := SPRINT_MULTIPLIER if player.sprinting else 1.0
 			player.pos = _move_player(movement.normalized() * 148.0 * player.speed * stride * dt)
 		movement_delta = player.pos - before_movement
-		# 不再跟指针转：出手就是角色面朝的方向
-		player.aim = player.move_dir.angle()
+		player.aim = (aim_point - player.pos).angle()
 		if attack and not swing.active and player.cooldown <= 0.0:
 			if time - player.last_attack > 1.15 or MOVES[player.next_move].level > player.level:
 				player.next_move = 0
