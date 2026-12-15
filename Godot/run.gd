@@ -111,6 +111,8 @@ class Enemy:
 	var stride := 0.0
 	var spin := 0.0
 	var last_flip := 1.0
+	var avoid_time := 0.0
+	var avoid_dir := Vector2.ZERO
 
 class Shot:
 	var pos := Vector2.ZERO
@@ -742,7 +744,32 @@ func update_enemies(dt: float) -> void:
 		# 蜘蛛只会走十字方向，斜着追人时取主轴
 		if dungeon.theme == 1:
 			motion = _snap_cardinal(motion, enemy.facing)
-		enemy.pos = dungeon.move_circle(enemy.pos, enemy.radius, motion * dt)
+		# 被阻挡物卡住就侧身绕开，别原地磨墙
+		var step := motion * dt
+		if enemy.avoid_time > 0.0:
+			enemy.avoid_time -= dt
+			step = enemy.avoid_dir * enemy.speed * 1.15 * dt
+		var before := enemy.pos
+		var after := dungeon.move_circle(enemy.pos, enemy.radius, step)
+		if enemy.avoid_time <= 0.0 and motion.length() > 6.0:
+			var wanted: float = (motion * dt).length()
+			if after.distance_to(before) < wanted * 0.45 and wanted > 0.05:
+				var perp := Vector2(-motion.y, motion.x)
+				if perp.length() > 0.01:
+					perp = perp.normalized()
+					# 两边都探一下，挑一侧走得通的方向绕，别在墙角来回蹭
+					var side := Vector2.ZERO
+					for sgn: float in [1.0, -1.0]:
+						var cand: Vector2 = perp * sgn
+						if not dungeon.blocks_circle(enemy.pos + cand * 36.0, enemy.radius):
+							side = cand
+							break
+					if side == Vector2.ZERO:
+						side = perp if (enemy.pos + perp * 36.0).distance_to(player.pos) \
+							< (enemy.pos - perp * 36.0).distance_to(player.pos) else -perp
+					enemy.avoid_dir = side
+					enemy.avoid_time = 1.0
+		enemy.pos = after
 		var pace := motion.length()
 		enemy.stride = lerpf(enemy.stride, 1.0 if pace > 8.0 else 0.0, 1.0 - exp(-8.0 * dt))
 		enemy.gait += dt * (5.0 + 3.0 * enemy.stride)
