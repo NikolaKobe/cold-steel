@@ -61,6 +61,8 @@ const ITEM_ART := {
 	2: Vector2i(0, 4), 4: Vector2i(1, 4), 7: Vector2i(2, 3),
 	Run.Pickup.CHEST: Vector2i(1, 7), Run.Pickup.REST: Vector2i(5, 3)
 }
+const SPIDER_STALKER := preload("res://assets/spider-stalker.png")
+const SPIDER_BROOD := preload("res://assets/spider-broodmother.png")
 const ENEMY_COLORS := [Color("#b489da"), Color("#dc675f"), Color("#81b9d4"),
 	Color("#df725f"), Color("#a9c198"), Color("#b68ec0"), Color("#ccac82"), Color("#dbb6e4")]
 const FLOOR_COLORS := [Color("#201a2d"), Color("#172421"), Color("#27231e"),
@@ -553,7 +555,57 @@ func _draw_swordsman(pos: Vector2, direction: int, frame: int, tint: Color) -> v
 	var source := Rect2(Vector2(column, direction) * cell_size, cell_size)
 	draw_texture_rect_region(texture, destination, source, tint)
 
+func _draw_spider(enemy: Run.Enemy) -> void:
+	var boss: bool = enemy.type == Run.EnemyType.BOSS
+	var tex: Texture2D = SPIDER_BROOD if boss else SPIDER_STALKER
+	if tex == null:
+		return
+	var pos := enemy.pos
+	var r := enemy.radius
+	var dead: bool = enemy.hp <= 0.0
+	var fade := 1.0
+	if dead:
+		if combat_feedback.holds_impact_target(enemy):
+			fade = 1.0
+		else:
+			fade = clampf(enemy.death / 0.45, 0.0, 1.0)
+		if fade <= 0.02:
+			return
+	_draw_local_shadow(pos + Vector2(0.0, r * 0.44), r * 0.95, r * 0.32, 0.32 * fade)
+	if not dead:
+		if enemy.phase == 1:
+			draw_line(pos, pos + Vector2.from_angle(enemy.charge_angle) * (130.0 if r > 20.0 else 78.0),
+				Color("#d96970"), 2.0, true)
+		elif enemy.telegraph > 0.0:
+			draw_arc(pos, r + 7.0, 0.0, TAU, 22, Color("#fac086"), 2.0, true)
+	# 走一步压一下身子：上下颠、左右歪、横向轻微挤压
+	var beat := sin(enemy.gait * 10.0)
+	var lift := enemy.stride
+	var bob := beat * (3.2 if boss else 2.8) * lift
+	var tilt := sin(enemy.gait * 10.0 + 0.7) * (0.06 if boss else 0.09) * lift
+	var squash := 1.0 + 0.05 * beat * lift
+	# 爬行时身后交替扬两点尘土，不然起伏再大也像在飘
+	if lift > 0.2 and not dead:
+		for i in 2:
+			var swing := cos(enemy.gait * 10.0 + PI * float(i))
+			if swing > 0.15:
+				var puff := pos - Vector2(enemy.facing.x * 0.0, 0.0) + Vector2(
+					(3.0 + 3.5 * float(i)) * (1.0 if enemy.facing.x >= 0.0 else -1.0),
+					6.0 + 3.0 * float(i))
+				draw_circle(puff, 2.2 + 1.2 * float(i), Color(0.76, 0.80, 0.78, 0.13 * swing * lift))
+	var side := (2.85 if boss else 2.35) * r
+	side *= 1.0 - 0.45 * (1.0 - fade)
+	var mirror := -1.0 if enemy.facing.x < -0.05 else 1.0
+	var tint := Color.WHITE.lerp(ENEMY_COLORS[enemy.type], 0.42)
+	tint.a = fade
+	draw_set_transform(pos + Vector2(0.0, bob), tilt, Vector2(mirror * squash, 1.0 / squash))
+	draw_texture_rect(tex, Rect2(Vector2(-side, -side), Vector2(side, side) * 2.0), false, tint)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
 func _draw_enemy(enemy: Run.Enemy) -> void:
+	if run.dungeon.theme == 1:
+		_draw_spider(enemy)
+		return
 	var r := enemy.radius
 	var pos := enemy.pos
 	var color: Color = ENEMY_COLORS[enemy.type]

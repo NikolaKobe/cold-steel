@@ -106,6 +106,9 @@ class Enemy:
 	var shoot := 2.2
 	var teleport := 4.0
 	var split := false
+	var facing := Vector2(0.0, 1.0)
+	var gait := 0.0
+	var stride := 0.0
 
 class Shot:
 	var pos := Vector2.ZERO
@@ -318,6 +321,8 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			var boss := spawn_enemy(EnemyType.BOSS, position)
 			if dungeon.theme == 0:
 				boss.display_name = "屠夫"
+			elif dungeon.theme == 1:
+				boss.display_name = "卵囊母蛛"
 			var variant := dungeon.depth % 3
 			boss.max_hp = [230.0, 250.0, 290.0][variant] + 150.0 * dungeon.depth
 			boss.hp = boss.max_hp
@@ -731,7 +736,15 @@ func update_enemies(dt: float) -> void:
 			velocity = Vector2.from_angle(angle + 0.25 * sin(time * 6.0 + enemy.offset)) * enemy.speed
 		var steering := 1.0 - minf(enemy.knockback.length() / MAX_KNOCKBACK_SPEED, 0.88)
 		var motion := velocity * steering + enemy.impulse + enemy.knockback
+		# 蜘蛛只会走十字方向，斜着追人时取主轴
+		if dungeon.theme == 1:
+			motion = _snap_cardinal(motion, enemy.facing)
 		enemy.pos = dungeon.move_circle(enemy.pos, enemy.radius, motion * dt)
+		var pace := motion.length()
+		enemy.stride = lerpf(enemy.stride, 1.0 if pace > 8.0 else 0.0, 1.0 - exp(-8.0 * dt))
+		enemy.gait += dt * (5.0 + 3.0 * enemy.stride)
+		if pace > 1.0:
+			enemy.facing = motion / pace
 		enemy.impulse *= exp(-6.0 * dt)
 		enemy.knockback *= exp(-KNOCKBACK_DECAY * dt)
 		if enemy.contact <= 0.0 and enemy.pos.distance_to(player.pos) < enemy.radius + PLAYER_RADIUS + 1.0:
@@ -742,6 +755,27 @@ func update_enemies(dt: float) -> void:
 	for i in range(enemies.size() - 1, -1, -1):
 		if enemies[i].hp <= 0.0 and enemies[i].death <= 0.0:
 			enemies.remove_at(i)
+
+func _snap_cardinal(v: Vector2, hint: Vector2) -> Vector2:
+	var span := v.length()
+	if span < 0.001:
+		return Vector2.ZERO
+	var ax := absf(v.x)
+	var ay := absf(v.y)
+	# 斜着追人时按上一帧的主轴走，不然会在 45° 上左右打摆
+	var horizontal: bool
+	if ax > ay * 1.15:
+		horizontal = true
+	elif ay > ax * 1.15:
+		horizontal = false
+	else:
+		horizontal = absf(hint.x) >= absf(hint.y)
+	if horizontal:
+		var dir_x := v.x if ax > 0.001 else hint.x
+		return Vector2(signf(dir_x) * span, 0.0)
+	var dir_y := v.y if ay > 0.001 else hint.y
+	return Vector2(0.0, signf(dir_y) * span)
+
 
 func _queue_summons(pending: Array[Vector3], type: EnemyType, origin: Vector2, spread: float) -> void:
 	for i in 2:
