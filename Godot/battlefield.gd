@@ -173,10 +173,16 @@ func refresh(dt: float) -> void:
 
 func _refresh_side_run() -> void:
 	var active := walking and run.mode == Run.Mode.PLAY and run.player.hp > 0.0 \
-		and not _show_attack_pose() and player_facing_row in [0, 4]
+		and run.player.blink <= 0.0 and not _show_attack_pose() and player_facing_row in [0, 4]
 	if active != side_run_active:
 		side_run_active = active
-		side_run_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
+		if active:
+			side_run.visible = true
+			side_run_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		else:
+			# 关掉前先空渲一帧，否则 SubViewport 会把最后一帧奔跑画面留在屏幕上，看着像残影
+			side_run.visible = false
+			side_run_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if active:
 		var frame := 1 + floori(side_run_distance / (SideRun.FRAME_DISTANCE * WALK_FRAMES_PER_POSE))
 		var grip: Vector2 = SWORDSMAN_GRIPS[player_facing_row][frame]
@@ -503,6 +509,10 @@ func _draw_branch_fx() -> void:
 func _draw_player() -> void:
 	var player := run.player
 	var pos := player.pos
+	# 魔族闪避斩：人消失期间影子、拖尾与速度线全部断开，只留原地闪烁的残影
+	if player.blink > 0.0:
+		_draw_blink_afterimage()
+		return
 	draw_ellipse_shadow(pos + Vector2(0, 3), 14)
 	var trail: Array[Vector2] = run.player.dash_trail
 	for i in trail.size():
@@ -524,9 +534,6 @@ func _draw_player() -> void:
 		draw_line(pos - heading * 20.0, pos - heading * 46.0, Color(0.85, 0.95, 1.0, 0.13), 1.4, true)
 		draw_circle(pos - heading * 14.0 + side * 5.0, 2.6, Color(0.72, 0.78, 0.88, 0.22), true, -1.0, true)
 		draw_circle(pos - heading * 19.0 - side * 6.0, 1.9, Color(0.72, 0.78, 0.88, 0.15), true, -1.0, true)
-	# 魔族闪避斩：人先消失，什么都不留
-	if player.blink > 0.0:
-		return
 	var direction := _player_direction()
 	if player.hp <= 0.0:
 		draw_set_transform(pos + Vector2(-11, 0), PI * 0.5)
@@ -678,6 +685,22 @@ func _swordsman_frame() -> int:
 
 func _walk_frame() -> int:
 	return floori(walk_distance / WALK_DISTANCE_PER_FRAME)
+
+func _draw_blink_afterimage() -> void:
+	var player := run.player
+	if player.afterimage_time <= 0.0:
+		return
+	# 0.2 秒内一闪一闪，越到后面越淡，像人刚被抽走留下的余影
+	var flash := absf(sin(player.afterimage_time * 26.0))
+	var fade := clampf(player.afterimage_time / 0.2, 0.0, 1.0)
+	var facing := _facing_row(player.blink_dir.angle())
+	var glow := (0.10 + 0.34 * flash) * fade
+	# 脚下一点血色余光，让残影不是一片糊掉的红
+	_draw_ground_shadow(player.afterimage_pos + Vector2(0, 10), 22.0, 8.0, glow * 0.5)
+	draw_circle(player.afterimage_pos + Vector2(0, -18), 26.0 + 6.0 * flash,
+		Color(0.92, 0.26, 0.30, glow * 0.34), true, -1.0, true)
+	var tint := Color(1.0, 0.46, 0.52, (0.20 + 0.62 * flash) * fade)
+	_draw_swordsman(player.afterimage_pos, facing, 0, tint)
 
 func _draw_swordsman(pos: Vector2, direction: int, frame: int, tint: Color) -> void:
 	var cell_size := Vector2.ONE * SWORDSMAN_CELL

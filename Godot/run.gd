@@ -94,6 +94,9 @@ class Player:
 	var blink := 0.0
 	var blink_dir := Vector2.DOWN
 	var blink_trail: Array[Vector2] = []
+	var afterimage_time := 0.0
+	var afterimage_pos := Vector2.ZERO
+	var input_lock := 0.0
 	var blade_glow := 0.0
 	var eye_glow := 0.0
 	var slash_time := 0.0
@@ -241,6 +244,14 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		return
 
 	time += dt
+	# 魔族闪避：从按下到动作结束前 0.1 秒，锁住移动、攻击、闪避与蓄力
+	if player.input_lock > 0.0:
+		player.input_lock = maxf(0.0, player.input_lock - dt)
+		movement = Vector2.ZERO
+		attack = false
+		dash_pressed = false
+		dash_held = false
+		charge_held = false
 	combo_time = maxf(0.0, combo_time - dt)
 	if combo_time == 0.0:
 		combo = 0
@@ -302,6 +313,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		var before_movement := player.pos
 		if was_dashing and player.dash_time <= 0.0:
 			_on_dash_end()
+		player.afterimage_time = maxf(0.0, player.afterimage_time - dt)
 		if player.blink > 0.0:
 			player.blink = maxf(0.0, player.blink - dt)
 			if player.blink <= 0.0:
@@ -633,6 +645,8 @@ func _on_dash_end() -> void:
 		player.blink = 0.5
 		player.blink_dir = player.dash_dir
 		player.blink_trail.clear()
+		player.afterimage_time = 0.2
+		player.afterimage_pos = player.pos
 
 func _blink_strike() -> void:
 	var reach: float = 96.0 * (1.5 if player.level >= 15 else 1.0)
@@ -687,6 +701,8 @@ func _start_dash(movement: Vector2) -> void:
 	player.dash_dir = direction.normalized()
 	player.dash_time = DASH_DURATION
 	player.dash_cooldown = DASH_COOLDOWN
+	if player.branch == BRANCH_DEMON:
+		player.input_lock = DASH_DURATION + 0.5 - 0.1
 	player.invulnerable = maxf(player.invulnerable, DASH_INVULNERABLE)
 	player.dash_trail.clear()
 	player.dash_trail.append(player.pos)
