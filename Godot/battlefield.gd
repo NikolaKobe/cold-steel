@@ -73,6 +73,21 @@ const ENEMY_COLORS := [Color("#b489da"), Color("#dc675f"), Color("#81b9d4"),
 	Color("#df725f"), Color("#a9c198"), Color("#b68ec0"), Color("#ccac82"), Color("#dbb6e4")]
 const FLOOR_COLORS := [Color("#201a2d"), Color("#172421"), Color("#27231e"),
 	Color("#281c1a"), Color("#18232f"), Color("#211b30"), Color("#151d2b")]
+# 每层的铺地节奏（砖宽、砖高），与底图叠在一起形成各自的材质感
+const FLOOR_GRID := [
+	Vector2(38, 38), Vector2(38, 38), Vector2(76, 76), Vector2(76, 38),
+	Vector2(19, 19), Vector2(38, 76), Vector2(38, 38),
+]
+# 每层的环境色叠加，拉开层与层之间的冷暖差
+const ROOM_TINT := [
+	Color(0.48, 0.12, 0.14, 0.10),
+	Color(0.10, 0.36, 0.26, 0.18),
+	Color(0.38, 0.30, 0.16, 0.11),
+	Color(0.46, 0.22, 0.08, 0.15),
+	Color(0.30, 0.14, 0.42, 0.17),
+	Color(0.10, 0.18, 0.48, 0.17),
+	Color(0.18, 0.22, 0.26, 0.11),
+]
 
 var run: Run
 var combat_feedback: CombatFeedback
@@ -174,6 +189,9 @@ func _draw_room() -> void:
 	background.draw_rect(bounds.grow(3), base.lightened(0.20), false, 3)
 	if theme == 0:
 		background.draw_texture_rect(BLOODSTONE_ROOM, bounds, false)
+		_draw_theme_floor(0, bounds)
+		background.draw_rect(bounds, ROOM_TINT[theme])
+		_draw_room_kind(room, theme, bounds)
 		for obstacle: Dungeon.Obstacle in room.obstacles:
 			var area := obstacle.area
 			var prop_size := Vector2(area.size) * tile_size
@@ -184,6 +202,10 @@ func _draw_room() -> void:
 	elif room_art != null:
 		# 手绘整图房间：墙体、地面与角落陈设都画在这一张里
 		background.draw_texture_rect(room_art, bounds, false)
+		# 铺出自己的砖型与材质细节，避免每层只是换了个配色
+		_draw_theme_floor(theme, bounds)
+		background.draw_rect(bounds, ROOM_TINT[theme])
+		_draw_room_kind(room, theme, bounds)
 		# 地面细节：同主题的小件散落在地砖上
 		for cell: Vector2i in room.decor:
 			var center := Dungeon.ORIGIN + (Vector2(cell) + Vector2(0.5, 0.5)) * tile_size
@@ -226,6 +248,86 @@ func _draw_room() -> void:
 		var state := int(run.dungeon.door_open)
 		var source_origin := Vector2(Dungeon.DIRECTIONS.find(side), state) * Dungeon.TILE_SIZE * 4
 		background.draw_texture_rect_region(PRISON_GATES, doorway, Rect2(source_origin, doorway.size * 2))
+
+func _draw_theme_floor(theme: int, bounds: Rect2) -> void:
+	var step: Vector2 = FLOOR_GRID[theme]
+	var seam := Color(0, 0, 0, 0.30)
+	if theme == 5:
+		seam = Color(0.74, 0.60, 0.28, 0.32)
+	elif theme == 3:
+		seam = Color(0, 0, 0, 0.42)
+	var line_x := bounds.position.x + step.x
+	while line_x < bounds.end.x - 2.0:
+		background.draw_line(Vector2(line_x, bounds.position.y), Vector2(line_x, bounds.end.y), seam, 1.0)
+		line_x += step.x
+	var line_y := bounds.position.y + step.y
+	while line_y < bounds.end.y - 2.0:
+		background.draw_line(Vector2(bounds.position.x, line_y), Vector2(bounds.end.x, line_y), seam, 1.0)
+		line_y += step.y
+	match theme:
+		0:  # 血石地窟：渗出来的旧血渍
+			for i in 18:
+				var p := _floor_spot(bounds, theme, i, 2)
+				background.draw_circle(p, 7.0 + float(i % 4) * 3.0, Color(0.42, 0.08, 0.10, 0.20), true, -1.0, true)
+		1:  # 蛛巢深渊：砖缝间爬着断丝
+			for i in 30:
+				var p := _floor_spot(bounds, theme, i, 3)
+				background.draw_line(p, p + Vector2(30, 7), Color(0.80, 0.86, 0.82, 0.15), 1.0)
+		2:  # 枯骨祭坛：骨白色裂纹
+			for i in 20:
+				var p := _floor_spot(bounds, theme, i, 5)
+				var cracks := PackedVector2Array([p, p + Vector2(12, -8), p + Vector2(26, 3), p + Vector2(36, -5)])
+				background.draw_polyline(cracks, Color(0.88, 0.82, 0.66, 0.20), 1.3)
+		3:  # 熔铁铸庭：铆钉与炉渣缝
+			for i in 44:
+				var p := _floor_spot(bounds, theme, i, 4)
+				background.draw_circle(p, 2.3, Color(0.66, 0.46, 0.28, 0.44), true, -1.0, true)
+			for i in 10:
+				var p := _floor_spot(bounds, theme, i, 9)
+				background.draw_line(p, p + Vector2(0, 30), Color(0.90, 0.48, 0.16, 0.22), 2.0)
+		4:  # 丝网回廊：斜织的细网
+			for i in 26:
+				var p := _floor_spot(bounds, theme, i, 6)
+				background.draw_line(p, p + Vector2(24, 17), Color(0.82, 0.74, 0.94, 0.13), 1.0)
+		5:  # 无冠王庭：大理石长条上的金线反光
+			for i in 14:
+				var p := _floor_spot(bounds, theme, i, 7)
+				background.draw_line(p, p + Vector2(34, 0), Color(0.94, 0.82, 0.46, 0.15), 1.0)
+		6:  # 残刃之底：地面上深色刮痕
+			for i in 28:
+				var p := _floor_spot(bounds, theme, i, 8)
+				background.draw_line(p, p + Vector2(20.0 + float(i % 5) * 7.0, 10), Color(0.05, 0.07, 0.09, 0.36), 1.5)
+
+func _floor_spot(bounds: Rect2, theme: int, i: int, salt: int) -> Vector2:
+	# 确定性伪随机，保证换层重绘时细节位置不抖
+	var h: int = (i * 73856093 + theme * 19349663 + salt * 83492791) & 0x7fffffff
+	var gx := float(h % 23) / 23.0
+	var gy := float((h / 23) % 17) / 17.0
+	return bounds.position + Vector2(gx * (bounds.size.x - 40.0), gy * (bounds.size.y - 40.0))
+
+func _draw_room_kind(room: Dungeon.Room, theme: int, bounds: Rect2) -> void:
+	var center := bounds.position + bounds.size * 0.5
+	match room.kind:
+		Dungeon.Kind.BOSS:
+			for ring in 3:
+				var radius := 104.0 - float(ring) * 15.0
+				background.draw_arc(center, radius, 0.0, TAU, 72, Color(0.90, 0.72, 0.34, 0.16), 2.0, true)
+			for i in 8:
+				var angle := TAU * float(i) / 8.0
+				var tip := center + Vector2(cos(angle), sin(angle)) * 118.0
+				var side := Vector2(-sin(angle), cos(angle)) * 9.0
+				background.draw_line(center + Vector2(cos(angle), sin(angle)) * 96.0, tip, Color(0.90, 0.72, 0.34, 0.20), 2.0)
+				background.draw_line(tip, tip + side, Color(0.90, 0.72, 0.34, 0.16), 2.0)
+		Dungeon.Kind.TREASURE:
+			background.draw_circle(center, 78.0, Color(0.98, 0.86, 0.46, 0.08), true, -1.0, true)
+			background.draw_arc(center, 78.0, 0.0, TAU, 48, Color(0.98, 0.86, 0.46, 0.18), 2.0, true)
+		Dungeon.Kind.SHOP:
+			for row in 3:
+				var y := center.y - 52.0 + float(row) * 52.0
+				background.draw_line(Vector2(bounds.position.x + 96.0, y), Vector2(bounds.end.x - 96.0, y), Color(0.52, 0.40, 0.26, 0.28), 3.0)
+		Dungeon.Kind.REST:
+			background.draw_circle(center, 62.0, Color(1.0, 0.62, 0.24, 0.09), true, -1.0, true)
+			background.draw_arc(center, 62.0, 0.0, TAU, 48, Color(1.0, 0.70, 0.32, 0.20), 2.0, true)
 
 func _draw_ground_shadow(center: Vector2, half_width: float, half_height: float, alpha: float) -> void:
 	var points := PackedVector2Array()
