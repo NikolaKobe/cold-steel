@@ -17,6 +17,7 @@ const CHARGE_RADIUS := 38.0
 
 var move_vec := Vector2.ZERO
 var aim_vec := Vector2.ZERO
+var charge_aim_vec := Vector2.ZERO
 var attack_held := false
 var attack_pressed := false
 var pause_pressed := false
@@ -114,6 +115,7 @@ func _handle_touch(index: int, pos: Vector2, pressed: bool) -> void:
 		if index == _charge_finger:
 			_charge_finger = -1
 			charge_held = false
+			charge_aim_vec = Vector2.ZERO
 
 
 func _handle_drag(index: int, pos: Vector2) -> void:
@@ -121,6 +123,8 @@ func _handle_drag(index: int, pos: Vector2) -> void:
 		_update_move(pos)
 	elif index == _aim_finger:
 		_update_aim(pos)
+	elif index == _charge_finger:
+		_update_charge_aim(pos)
 
 
 func _update_move(pos: Vector2) -> void:
@@ -130,6 +134,13 @@ func _update_move(pos: Vector2) -> void:
 		move_vec = Vector2.ZERO
 	else:
 		move_vec = clamped
+
+
+func _update_charge_aim(pos: Vector2) -> void:
+	# 按住「蓄」也能当摇杆使：从按钮往外拖，剑气就朝那个方向
+	var offset := pos - CHARGE_CENTER
+	if offset.length() > 22.0:
+		charge_aim_vec = offset.normalized()
 
 
 func _update_aim(pos: Vector2) -> void:
@@ -187,6 +198,11 @@ func _draw() -> void:
 		if charge_ratio > 0.001:
 			draw_arc(CHARGE_CENTER, CHARGE_RADIUS - 5.0, -PI * 0.5, -PI * 0.5 + TAU * charge_ratio, 44,
 				Color(0.90, 0.97, 1.0, 0.85), 3.0, true)
+		if charge_aim_vec != Vector2.ZERO:
+			draw_line(CHARGE_CENTER, CHARGE_CENTER + charge_aim_vec * CHARGE_RADIUS * 1.55,
+				Color(0.70, 0.94, 1.0, 0.80), 3.0, true)
+			draw_circle(CHARGE_CENTER + charge_aim_vec * CHARGE_RADIUS * 1.55, 4.0,
+				Color(0.82, 0.97, 1.0, 0.92))
 		if charge_ratio >= 0.999:
 			draw_arc(CHARGE_CENTER, CHARGE_RADIUS + 3.0, -PI * 0.5, PI * 1.5, 44,
 				Color(1.0, 1.0, 1.0, 0.70), 2.0, true)

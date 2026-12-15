@@ -224,13 +224,12 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		player.cooldown = maxf(0.0, player.cooldown - dt)
 		player.dash_cooldown = maxf(0.0, player.dash_cooldown - dt)
 		player.dash_time = maxf(0.0, player.dash_time - dt)
-		# 蓄力：九级解锁，按住时站定；满一秒后松手放出加宽剑气，按住太久则自动放出
+		# 蓄力：九级解锁，按住时照常走动、照常转瞄准；满一秒后松手放出加宽剑气，按住太久则自动放出
 		var can_charge: bool = player.level >= MOVES[3].level and not swing.active \
 			and player.cooldown <= 0.0 and player.dash_time <= 0.0
 		if charge_held and can_charge:
 			player.charging = true
 			player.charge_time = minf(player.charge_time + dt, CHARGE_OVERHOLD)
-			movement = Vector2.ZERO
 			if player.charge_time >= CHARGE_OVERHOLD:
 				player.charging = false
 				player.charge_time = 0.0

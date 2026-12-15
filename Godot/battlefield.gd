@@ -342,6 +342,20 @@ func _draw_charge() -> void:
 		var inner := pos + Vector2.from_angle(angle) * (46.0 - 24.0 * ratio)
 		draw_line(inner, inner + Vector2.from_angle(angle + 1.2) * (10.0 + 8.0 * ratio),
 			Color(tint, 0.22 + 0.35 * ratio), 2.0, true)
+	# 瞄准指示：剑气会朝这边出去，满蓄时更实
+	var aim_dir := Vector2.from_angle(run.player.aim)
+	var reach := 34.0 + 24.0 * ratio
+	var head := pos + aim_dir * reach
+	draw_line(pos + aim_dir * 17.0, head, Color(tint, 0.22 + 0.42 * ratio), 1.8 + 1.1 * ratio, true)
+	var wing := aim_dir.orthogonal() * (4.0 + 2.6 * ratio)
+	draw_colored_polygon(PackedVector2Array([head + aim_dir * (7.0 + 5.0 * ratio), head + wing, head - wing]),
+		Color(tint, 0.28 + 0.46 * ratio))
+	# 边走边蓄时脚后扬一点浮尘，别让它看着像在原地
+	if walking:
+		for i in 2:
+			var back := pos - run.player.move_dir * (10.0 + 10.0 * float(i)) + Vector2(0.0, 6.0 + 2.0 * float(i))
+			var fade := 0.5 + 0.5 * sin(run.time * 11.0 + float(i) * 2.2)
+			draw_circle(back, 3.4 - 1.0 * float(i), Color(0.74, 0.88, 0.94, 0.09 + 0.07 * fade))
 	# 头顶蓄力条
 	var bar := Rect2(pos + Vector2(-31.0, -46.0), Vector2(62.0, 6.0))
 	draw_rect(bar.grow(2.0), Color(0.03, 0.04, 0.07, 0.85))
@@ -402,8 +416,12 @@ func _draw_player() -> void:
 	var tint := _player_tint()
 	if not _show_attack_pose():
 		var grip: Vector2 = SWORDSMAN_GRIPS[direction][frame]
-		katana.pose(pos.round() + grip, KatanaRig.held_angle(direction))
-		_draw_armed_pose(pos, direction, frame, tint, KatanaRig.held_projection(direction))
+		# 边走边蓄时脚下轻磕一像素，别让举刀姿势看起来在滑行
+		var bob := 0.0
+		if run.player.charging and walking:
+			bob = -1.0 if fmod(walk_distance, 14.0) < 7.0 else 0.0
+		katana.pose(pos.round() + grip + Vector2(0.0, bob), KatanaRig.held_angle(direction))
+		_draw_armed_pose(pos + Vector2(0.0, bob), direction, frame, tint, KatanaRig.held_projection(direction))
 		return
 	if run.swing.move == 2:
 		_draw_spin_trail(pos, frame, tint)
@@ -495,6 +513,9 @@ func _facing_row(angle: float) -> int:
 	return posmod(roundi(angle / (TAU / 8.0)), 8)
 
 func _player_direction() -> int:
+	# 蓄力时举刀不动，但身子跟着瞄准走，方便边走边调剑气方向
+	if run.player.charging:
+		return _facing_row(run.player.aim)
 	if not _show_attack_pose():
 		return player_facing_row
 	# 环斩时人跟着刀一起旋身，而不是人站着让刀自己绕一圈
@@ -508,6 +529,9 @@ func _show_attack_pose() -> bool:
 
 func _swordsman_frame() -> int:
 	if run.player.charging:
+		# 站着蓄力才摆举刀姿势；边走边蓄照常走，不然看着像原地滑行
+		if walking:
+			return 1 + floori(walk_distance / (WALK_FRAMES_PER_POSE * WALK_DISTANCE_PER_FRAME))
 		return 5
 	if _show_attack_pose():
 		var progress := run.swing_progress()

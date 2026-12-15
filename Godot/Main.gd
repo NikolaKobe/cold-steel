@@ -98,9 +98,17 @@ func _physics_process(dt: float) -> void:
 			charge_held = true
 		tap = touch.tap_pos
 		var aim_dir: Vector2 = touch.aim_vec
+		if aim_dir == Vector2.ZERO:
+			aim_dir = touch.charge_aim_vec
 		if aim_dir == Vector2.ZERO and run.player.charging:
+			# 蓄力时摇杆往哪推，剑气就朝哪放
 			aim_dir = touch.move_vec
-		aim_point = _resolve_aim(aim_dir)
+		if run.player.charging:
+			# 蓄力时方向只听玩家的，别被最近敌人拽走
+			aim_point = run.player.pos + Vector2.from_angle(run.player.aim) * 240.0 \
+				if aim_dir == Vector2.ZERO else _resolve_aim(aim_dir)
+		else:
+			aim_point = _resolve_aim(aim_dir)
 		if tap.x >= 0.0:
 			if run.mode == Run.Mode.PAUSE:
 				pause = true
