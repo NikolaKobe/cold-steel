@@ -90,6 +90,7 @@ class Player:
 	var charge_speed := 1.0
 	var buff_time := 0.0
 	var buff_cd := 0.0
+	var charge_was_held := false
 	var blink := 0.0
 	var blink_dir := Vector2.DOWN
 	var blink_trail: Array[Vector2] = []
@@ -287,8 +288,11 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			elif player.charging:
 				player.charging = false
 				player.charge_time = 0.0
-				if player.branch == BRANCH_DEMON and player.buff_time > 0.0:
-					player.buff_cd = 30.0
+		# 血怒的 30 秒 CD 从蓄力键松开那一刻开始算
+		if player.branch == BRANCH_DEMON and player.charge_was_held and not charge_held \
+				and player.buff_time > 0.0 and player.buff_cd <= 0.0:
+			player.buff_cd = 30.0
+		player.charge_was_held = charge_held
 		if player.charging:
 			dash_pressed = false
 			attack = false

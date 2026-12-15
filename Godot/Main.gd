@@ -93,12 +93,18 @@ func _physics_process(dt: float) -> void:
 			dash_held = true
 		touch.dash_ratio = clampf(1.0 - run.player.dash_cooldown / Run.DASH_COOLDOWN, 0.0, 1.0)
 		touch.charge_unlocked = run.player.level >= Run.MOVES[3].level
+		touch.demon_mode = run.player.branch == Run.BRANCH_DEMON
 		if run.player.branch == Run.BRANCH_DEMON:
-			# 魔族的蓄力键改成血怒：冷却中显示恢复进度
-			touch.charge_ratio = 1.0 if run.player.buff_time > 0.0 \
-				else clampf(1.0 - run.player.buff_cd / 30.0, 0.0, 1.0)
+			# 魔族的蓄力键改成血怒：冷却条按 30 秒 CD 走，血怒生效时按钮保持满亮
+			if run.player.buff_cd > 0.0:
+				touch.charge_ratio = clampf(1.0 - run.player.buff_cd / 30.0, 0.0, 1.0)
+				touch.charge_ready = false
+			else:
+				touch.charge_ratio = 1.0 if run.player.buff_time > 0.0 else 0.0
+				touch.charge_ready = run.player.buff_time > 0.0
 		else:
 			touch.charge_ratio = clampf(run.player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
+			touch.charge_ready = run.player.charge_time >= Run.CHARGE_TIME
 		if touch.charge_held:
 			charge_held = true
 		tap = touch.tap_pos

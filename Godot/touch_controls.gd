@@ -28,6 +28,8 @@ var charge_held := false
 var charge_pressed := false
 var charge_unlocked := false
 var charge_ratio := 0.0
+var charge_ready := false
+var demon_mode := false
 var tap_pos := Vector2(-1.0, -1.0)
 var ui_mode := false
 
@@ -193,8 +195,10 @@ func _draw() -> void:
 	if charge_unlocked:
 		var glow := 0.20 + 0.55 * charge_ratio
 		var charge_alpha := (0.34 if charge_held else 0.16) + 0.20 * charge_ratio
-		draw_circle(CHARGE_CENTER, CHARGE_RADIUS, Color(0.62, 0.91, 0.93, charge_alpha))
-		draw_arc(CHARGE_CENTER, CHARGE_RADIUS, 0.0, TAU, 48, Color(0.62, 0.91, 0.93, glow + 0.25), 2.0, true)
+		# 血怒生效时按钮整圈发亮，冷却中只剩一条细进度弧
+		var ring: Color = Color(0.62, 0.91, 0.93) if not charge_ready else Color(1.0, 0.55, 0.48)
+		draw_circle(CHARGE_CENTER, CHARGE_RADIUS, Color(ring.r, ring.g, ring.b, charge_alpha))
+		draw_arc(CHARGE_CENTER, CHARGE_RADIUS, 0.0, TAU, 48, Color(ring.r, ring.g, ring.b, glow + 0.25), 2.0, true)
 		if charge_ratio > 0.001:
 			draw_arc(CHARGE_CENTER, CHARGE_RADIUS - 5.0, -PI * 0.5, -PI * 0.5 + TAU * charge_ratio, 44,
 				Color(0.90, 0.97, 1.0, 0.85), 3.0, true)
@@ -206,7 +210,7 @@ func _draw() -> void:
 		if charge_ratio >= 0.999:
 			draw_arc(CHARGE_CENTER, CHARGE_RADIUS + 3.0, -PI * 0.5, PI * 1.5, 44,
 				Color(1.0, 1.0, 1.0, 0.70), 2.0, true)
-		var charge_label := "蓄"
+		var charge_label := "血" if demon_mode else "蓄"
 		var charge_size := FONT.get_string_size(charge_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 26)
 		draw_string(FONT, CHARGE_CENTER + Vector2(-charge_size.x * 0.5, charge_size.y * 0.34), charge_label,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(0.90, 0.97, 1.0, 0.40 + 0.45 * charge_ratio))
