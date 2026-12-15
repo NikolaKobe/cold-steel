@@ -479,7 +479,8 @@ func update_swing(dt: float) -> void:
 			if bullet.life > 0.0 and _in_swing(bullet.pos, 6.0, reach, half_arc):
 				bullet.life = 0
 		for enemy in enemies:
-			if enemy.hp <= 0.0 or enemy in swing.hits or not _in_swing(enemy.pos, enemy.radius, reach, half_arc):
+			if enemy.hp <= 0.0 or enemy in swing.hits \
+					or not _in_swing(enemy.pos, _hurt_radius(enemy), reach, half_arc):
 				continue
 			swing.hits.append(enemy)
 			var crit := rng.randf() < player.crit
@@ -601,7 +602,7 @@ func update_waves(dt: float) -> void:
 				bullet.life = 0.0
 		for enemy in enemies:
 			if enemy.hp > 0.0 and enemy not in wave.hits \
-					and enemy.pos.distance_to(wave.pos) <= 28.0 * sqrt(wave.width) + enemy.radius:
+					and enemy.pos.distance_to(wave.pos) <= 28.0 * sqrt(wave.width) + _hurt_radius(enemy):
 				wave.hits.append(enemy)
 				damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false)
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
@@ -755,6 +756,13 @@ func update_enemies(dt: float) -> void:
 	for i in range(enemies.size() - 1, -1, -1):
 		if enemies[i].hp <= 0.0 and enemies[i].death <= 0.0:
 			enemies.remove_at(i)
+
+func _hurt_radius(enemy: Enemy) -> float:
+	# 蜘蛛贴图比碰撞圈大得多，判定跟着视觉走，别让刀尖明明砍到腿却打空
+	if dungeon.theme == 1:
+		return enemy.radius * (1.9 if enemy.type == EnemyType.BOSS else 1.7)
+	return enemy.radius
+
 
 func _snap_cardinal(v: Vector2, hint: Vector2) -> Vector2:
 	var span := v.length()

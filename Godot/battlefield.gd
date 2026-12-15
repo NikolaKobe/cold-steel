@@ -62,9 +62,13 @@ const ITEM_ART := {
 	Run.Pickup.CHEST: Vector2i(1, 7), Run.Pickup.REST: Vector2i(5, 3)
 }
 const SPIDER_STALKER := [
-	preload("res://assets/spider-stalker.png"), preload("res://assets/spider-stalker-walk.png")]
+	preload("res://assets/spider-stalker.png"), preload("res://assets/spider-stalker-walk.png"),
+	preload("res://assets/spider-stalker-walk2.png")]
 const SPIDER_BROOD := [
-	preload("res://assets/spider-broodmother.png"), preload("res://assets/spider-brood-walk.png")]
+	preload("res://assets/spider-broodmother.png"), preload("res://assets/spider-brood-walk.png"),
+	preload("res://assets/spider-brood-walk2.png")]
+# 一个步态周期里三帧各自的身体高度，脚抬起来那帧身子略沉，撑地那帧略升
+const SPIDER_BOB := [0.0, -1.05, 0.72]
 const ENEMY_COLORS := [Color("#b489da"), Color("#dc675f"), Color("#81b9d4"),
 	Color("#df725f"), Color("#a9c198"), Color("#b68ec0"), Color("#ccac82"), Color("#dbb6e4")]
 const FLOOR_COLORS := [Color("#201a2d"), Color("#172421"), Color("#27231e"),
@@ -560,10 +564,10 @@ func _draw_swordsman(pos: Vector2, direction: int, frame: int, tint: Color) -> v
 func _draw_spider(enemy: Run.Enemy) -> void:
 	var boss: bool = enemy.type == Run.EnemyType.BOSS
 	var frames: Array = SPIDER_BROOD if boss else SPIDER_STALKER
-	# 两帧交替：迈一步换一次，停下来回到第一帧
+	# 三帧走一个 cycle：换腿、抬脚、落地，停下来回到第一帧
 	var frame := 0
 	if enemy.stride > 0.12:
-		frame = int(enemy.gait * 0.3) % frames.size()
+		frame = int(enemy.gait * 1.25) % frames.size()
 	var tex: Texture2D = frames[frame]
 	if tex == null:
 		return
@@ -594,7 +598,7 @@ func _draw_spider(enemy: Run.Enemy) -> void:
 	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
 	var mirror := -1.0 if heading.x < -0.15 else 1.0
 	var lean := clampf(heading.x * mirror, -1.0, 1.0) * 0.06
-	var bob := sin(enemy.gait * 2.0) * 0.8 * enemy.stride
+	var bob: float = SPIDER_BOB[frame] * enemy.stride * (side / 66.0)
 	draw_set_transform(pos + Vector2(0.0, bob), lean, Vector2(mirror, 1.0))
 	var tint := Color.WHITE.lerp(ENEMY_COLORS[enemy.type], 0.22 if boss else 0.60)
 	# 地砖本身偏暗，纯黑蜘蛛会糊进背景，整体提一点亮度再走
