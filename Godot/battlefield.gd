@@ -257,6 +257,7 @@ func _draw() -> void:
 	for wave in run.waves:
 		_draw_wave(wave)
 	_draw_player()
+	_draw_branch_fx()
 	if run.player.charging:
 		_draw_charge()
 	combat_feedback.draw_impacts(self)
@@ -275,7 +276,8 @@ func _draw_wave(wave: Run.Shot) -> void:
 	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * clampf(age / 0.05, 0.0, 1.0)
 	if fade <= 0.01:
 		return
-	var tint: Color = wave.color.lerp(Color("#4fd7ff"), 0.55)
+	var blood: bool = run.player.branch != 0
+	var tint: Color = wave.color if blood else wave.color.lerp(Color("#4fd7ff"), 0.55)
 	var grow := lerpf(0.72, 1.0, ease(clampf(age * 2.6, 0.0, 1.0), 0.4))
 	var radius := 44.0 * grow * wave.width
 	var span := 1.12 + 0.10 * grow
@@ -375,6 +377,40 @@ func _draw_charge() -> void:
 	if ratio >= 0.999:
 		draw_rect(bar.grow(3.0), Color(1, 1, 1, 0.60), false, 1.5)
 
+func _draw_branch_fx() -> void:
+	var player := run.player
+	if player.hp <= 0.0 or player.branch == 0:
+		return
+	var pos := player.pos
+	var aura: Color = Color("#f2d489") if player.branch == Run.BRANCH_DRAGON else Color("#e8645c")
+	var breath := 0.55 + 0.45 * sin(run.time * 3.4)
+	draw_circle(pos + Vector2(0, -4), 15.0 + 9.0 * player.blade_glow,
+		Color(aura.r, aura.g, aura.b, (0.05 + 0.13 * player.blade_glow) * breath), true, -1.0, true)
+	if player.eye_glow > 0.02:
+		var look := Vector2.from_angle(player.aim)
+		var across := look.orthogonal()
+		var eye_center := pos + look * 4.0 + Vector2(0, -8)
+		var eye_alpha := 0.35 + 0.6 * player.eye_glow
+		for sgn: float in [-1.0, 1.0]:
+			var eye: Vector2 = eye_center + across * 3.0 * sgn
+			draw_circle(eye, 6.0, Color(1.0, 0.20, 0.16, 0.22 * eye_alpha), true, -1.0, true)
+			draw_circle(eye, 2.2, Color(1.0, 0.42, 0.32, eye_alpha), true, -1.0, true)
+	if player.blink > 0.0:
+		var pulse := absf(sin(run.time * 34.0))
+		draw_arc(pos, 15.0 + 5.0 * pulse, 0.0, TAU, 22, Color(1.0, 0.52, 0.44, 0.55), 2.0, true)
+	# 刀光跟着血脉变色：龙族偏金，魔族偏猩红，等级越高越浓
+	if run.swing.active:
+		var p: float = run.swing_progress()
+		if p > 0.10 and p < 0.55:
+			var tint: Color = Color("#f2d489") if player.branch == Run.BRANCH_DRAGON else Color("#ee5b4e")
+			var strength := (1.0 - smoothstep(0.30, 0.55, p)) * (0.34 + 0.46 * player.blade_glow)
+			var aim: float = run.swing.angle
+			var swept := lerpf(-0.85, 0.85, clampf((p - 0.10) / 0.40, 0.0, 1.0))
+			draw_arc(pos + Vector2(0, -2), 40.0, aim + swept - 0.62, aim + swept + 0.30, 16,
+				Color(tint.r, tint.g, tint.b, strength * 0.80), 6.5, true)
+			draw_arc(pos + Vector2(0, -2), 33.0, aim + swept - 0.50, aim + swept + 0.22, 14,
+				Color(1.0, 0.98, 0.92, strength * 0.42), 2.6, true)
+
 func _draw_player() -> void:
 	var player := run.player
 	var pos := player.pos
@@ -399,6 +435,12 @@ func _draw_player() -> void:
 		draw_line(pos - heading * 20.0, pos - heading * 46.0, Color(0.85, 0.95, 1.0, 0.13), 1.4, true)
 		draw_circle(pos - heading * 14.0 + side * 5.0, 2.6, Color(0.72, 0.78, 0.88, 0.22), true, -1.0, true)
 		draw_circle(pos - heading * 19.0 - side * 6.0, 1.9, Color(0.72, 0.78, 0.88, 0.15), true, -1.0, true)
+	# 魔族闪避斩：人先没了，只留一圈血光在闪
+	if player.blink > 0.0:
+		var pulse := absf(sin(run.time * 34.0))
+		draw_circle(pos, 13.0 + 3.0 * pulse, Color(0.98, 0.42, 0.38, 0.10 + 0.16 * pulse), true, -1.0, true)
+		draw_arc(pos, 15.0 + 5.0 * pulse, 0.0, TAU, 22, Color(1.0, 0.52, 0.44, 0.55), 2.0, true)
+		return
 	var direction := _player_direction()
 	if player.hp <= 0.0:
 		draw_set_transform(pos + Vector2(-11, 0), PI * 0.5)
@@ -497,7 +539,7 @@ func _draw_attack(pos: Vector2, direction: int, frame: int, tint: Color) -> void
 	projection = projection.lerp(KatanaRig.held_projection(player_facing_row), return_weight)
 	projection.y = maxf(absf(projection.y), 0.34) * (-1.0 if projection.y < 0.0 else 1.0)
 	katana.pose_attack(shoulder, windup, recovery, move, aim, side, progress, angle)
-	katana.draw_smear(self, move, aim, side, progress)
+	katana.draw_smear(self, move, aim, side, progress, run.blade_tint())
 	if frame != 6:
 		_draw_armed_pose(pos, direction, frame, tint, projection)
 		return

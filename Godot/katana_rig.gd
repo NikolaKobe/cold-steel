@@ -150,7 +150,8 @@ static func attack_angle(move: int, aim: float, side: float, progress: float) ->
 		offset = lerpf(sweep.y, settled, smoothstep(stroke.y + 0.05, 1.0, progress))
 	return aim + side * offset
 
-func draw_smear(canvas: Node2D, move: int, aim: float, side: float, progress: float) -> void:
+func draw_smear(canvas: Node2D, move: int, aim: float, side: float, progress: float,
+		tint_override := Color(0.0, 0.0, 0.0, 0.0)) -> void:
 	var stroke := STROKES[move]
 	var fade := 1.0 - smoothstep(stroke.y, stroke.y + 0.14, progress)
 	if progress <= stroke.x or fade <= 0.0:
@@ -174,6 +175,8 @@ func draw_smear(canvas: Node2D, move: int, aim: float, side: float, progress: fl
 	var opacity := fade * smoothstep(0.04, 0.49, span)
 	var outer := BLADE_LENGTH + (4.0 if move == 3 else 1.0)
 	var tint := Color(0.57, 1.0, 0.84, opacity) if move == 3 else Color(0.9, 0.98, 1.0, opacity)
+	if tint_override.a > 0.0:
+		tint = Color(tint_override.r, tint_override.g, tint_override.b, opacity)
 	var colors := PackedColorArray([tint])
 	# Project one texture onto short quads following the swept blade.
 	var count := ceili(span / 0.13)

@@ -15,6 +15,9 @@ const DASH_INVULNERABLE := 0.26
 const SPRINT_MULTIPLIER := 1.45
 # 九级解锁的蓄力：站定一秒后放出加宽剑气
 const CHARGE_TIME := 1.0
+const MAX_LEVEL := 20
+const BRANCH_DRAGON := 1
+const BRANCH_DEMON := 2
 const CHARGE_WIDTH := 1.65
 const CHARGE_DAMAGE := 1.45
 const CHARGE_OVERHOLD := 1.8
@@ -47,7 +50,7 @@ const SPAWN_POOL := [EnemyType.CORPSE, EnemyType.WISP, EnemyType.CORPSE, EnemyTy
 	EnemyType.CASTER, EnemyType.CHARGER, EnemyType.SPLITTER, EnemyType.GUARDIAN,
 	EnemyType.CHARGER, EnemyType.GUARDIAN]
 
-enum Mode { TITLE, PLAY, PAUSE, REWARD, OVER, WIN }
+enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI }
 enum Pickup { GATE = -3, CHEST = -2, REST = -1 }
 
@@ -82,6 +85,16 @@ class Player:
 	var sprinting := false
 	var move_dir := Vector2.DOWN
 	var dash_trail: Array[Vector2] = []
+	var branch := 0
+	var branch_level := 10
+	var charge_speed := 1.0
+	var buff_time := 0.0
+	var buff_cd := 0.0
+	var blink := 0.0
+	var blink_dir := Vector2.DOWN
+	var blink_trail: Array[Vector2] = []
+	var blade_glow := 0.0
+	var eye_glow := 0.0
 
 class Enemy:
 	var type: EnemyType
@@ -115,6 +128,7 @@ class Enemy:
 	var avoid_dir := Vector2.ZERO
 
 class Shot:
+	var pierce := false
 	var pos := Vector2.ZERO
 	var velocity := Vector2.ZERO
 	var life := 4.5
@@ -133,6 +147,7 @@ class Swing:
 	var direction := -1
 	var fired := false
 	var charged := false
+	var boost := false
 	var hits: Array[Enemy] = []
 	var egg_hits: Array = []
 
@@ -147,6 +162,7 @@ var buy_target := Vector2(-1.0, -1.0)
 var mode := Mode.TITLE
 var offers: Array[int] = []
 var selected := 0
+var branch_pick := 0
 var kills := 0
 var combo := 0
 var combo_time := 0.0
@@ -196,6 +212,12 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			if pause:
 				mode = Mode.PLAY
 			return
+		Mode.BRANCH:
+			if choice != 0:
+				branch_pick = 0 if choice < 0 else 1
+			if confirm:
+				_take_branch(branch_pick + 1)
+			return
 		Mode.REWARD:
 			if choice != 0:
 				selected = 0 if choice < 0 else 1
@@ -232,20 +254,28 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		player.hurt = maxf(0.0, player.hurt - 3.0 * dt)
 		player.cooldown = maxf(0.0, player.cooldown - dt)
 		player.dash_cooldown = maxf(0.0, player.dash_cooldown - dt)
+		var was_dashing := player.dash_time > 0.0
 		player.dash_time = maxf(0.0, player.dash_time - dt)
 		# 蓄力：九级解锁，按住时照常走动、照常转瞄准；满一秒后松手放出加宽剑气，按住太久则自动放出
+		var demon_ready: bool = player.branch != BRANCH_DEMON \
+			or (player.buff_cd <= 0.0 and player.buff_time <= 0.0)
 		var can_charge: bool = player.level >= MOVES[3].level and not swing.active \
-			and player.cooldown <= 0.0 and player.dash_time <= 0.0
+			and player.cooldown <= 0.0 and player.dash_time <= 0.0 and demon_ready
 		if charge_held and can_charge:
 			player.charging = true
-			player.charge_time = minf(player.charge_time + dt, CHARGE_OVERHOLD)
-			if player.charge_time >= CHARGE_OVERHOLD:
+			player.charge_time = minf(player.charge_time + dt * player.charge_speed, CHARGE_OVERHOLD)
+			if player.branch == BRANCH_DEMON and player.charge_time >= CHARGE_TIME:
+				# 魔族：蓄满吃血怒，不放剑气
+				player.charging = false
+				player.charge_time = 0.0
+				_start_demon_rage()
+			elif player.charge_time >= CHARGE_OVERHOLD:
 				player.charging = false
 				player.charge_time = 0.0
 				start_swing(3)
 				swing.charged = true
 		else:
-			if player.charging and player.charge_time >= CHARGE_TIME:
+			if player.charging and player.charge_time >= CHARGE_TIME and player.branch != BRANCH_DEMON:
 				# 蓄满后松手就放；一直按着则在超时后自动放出
 				player.charging = false
 				player.charge_time = 0.0
@@ -254,6 +284,8 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			elif player.charging:
 				player.charging = false
 				player.charge_time = 0.0
+				if player.branch == BRANCH_DEMON and player.buff_time > 0.0:
+					player.buff_cd = 30.0
 		if player.charging:
 			dash_pressed = false
 			attack = false
@@ -261,6 +293,16 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			_start_dash(movement)
 		player.sprinting = dash_held and player.dash_time <= 0.0 and not player.charging
 		var before_movement := player.pos
+		if was_dashing and player.dash_time <= 0.0:
+			_on_dash_end()
+		if player.blink > 0.0:
+			player.blink = maxf(0.0, player.blink - dt)
+			if player.blink <= 0.0:
+				_blink_strike()
+		if player.buff_time > 0.0:
+			player.buff_time = maxf(0.0, player.buff_time - dt)
+			player.hp = maxf(0.12, player.hp - 0.055 * dt)
+		player.buff_cd = maxf(0.0, player.buff_cd - dt)
 		if player.dash_time > 0.0:
 			player.pos = _move_player(player.dash_dir * DASH_SPEED * dt)
 			player.dash_trail.append(player.pos)
@@ -453,8 +495,14 @@ func apply_item(item: int) -> void:
 	notice.emit(player.pos, "获得 " + ITEMS[item].name, Color.PALE_GREEN)
 
 func start_swing(move: int) -> void:
+	# 魔族的第四下不走剑气，换成更大更快的环斩
+	var effective := move
+	var demon_finisher: bool = player.branch == BRANCH_DEMON and move == 3
+	if demon_finisher:
+		effective = 2
 	swing.active = true
-	swing.move = move
+	swing.boost = demon_finisher
+	swing.move = effective
 	swing.angle = player.aim
 	swing.elapsed = 0.0
 	swing.direction *= -1
@@ -462,8 +510,12 @@ func start_swing(move: int) -> void:
 	swing.charged = false
 	swing.hits.clear()
 	swing.egg_hits.clear()
-	player.cooldown = MOVES[move].cooldown / player.attack_speed
+	var haste: float = 1.5 if player.buff_time > 0.0 else 1.0
+	player.cooldown = MOVES[effective].cooldown / (player.attack_speed * haste) * (0.72 if demon_finisher else 1.0)
 	player.next_move = (move + 1) % MOVES.size()
+	# 龙族砍掉突刺；魔族第四下换成范围更大更快的环斩，不再放剑气
+	if player.branch == BRANCH_DRAGON and player.next_move == 1:
+		player.next_move = 2
 	player.last_attack = time
 
 func _in_swing(position: Vector2, radius: float, reach: float, half_arc: float) -> bool:
@@ -476,7 +528,7 @@ func update_swing(dt: float) -> void:
 	var move: Dictionary = MOVES[swing.move]
 	swing.elapsed += dt
 	var progress := swing_progress()
-	var reach: float = move.reach * player.reach
+	var reach: float = move.reach * player.reach * (1.42 if swing.boost else 1.0)
 	var half_arc := deg_to_rad(move.arc) * 0.5
 	if progress >= move.contact_start and progress < 0.9:
 		for bullet in bullets:
@@ -506,9 +558,18 @@ func update_swing(dt: float) -> void:
 		if rng.randf() < player.crit:
 			damage *= 2.0
 		var wave := _make_shot(player.pos + Vector2.from_angle(angle) * 28.0,
-			angle, 580.0, damage, Color.PALE_TURQUOISE, 1.15)
+			angle, 580.0, damage, wave_color(), 1.15)
 		wave.width = width
+		# 龙族的剑气连墙都能穿过去
+		wave.pierce = player.branch == BRANCH_DRAGON
 		waves.append(wave)
+		if player.branch == BRANCH_DRAGON and player.level >= 15:
+			# 十五级后每一发后面都跟一发更宽的
+			var second := _make_shot(player.pos + Vector2.from_angle(angle) * 38.0,
+				angle, 600.0, damage * 0.92, wave.color, 1.15)
+			second.width = width * 1.2
+			second.pierce = true
+			waves.append(second)
 	if progress >= 1.0:
 		swing.active = false
 
@@ -542,6 +603,52 @@ func _move_player(motion: Vector2) -> Vector2:
 	if not _egg_blocks(slide):
 		return slide
 	return player.pos
+
+func _start_demon_rage() -> void:
+	player.buff_time = 20.0
+	notice.emit(player.pos, "血怒", Color(1.0, 0.42, 0.36))
+	_set_banner("血怒 · 攻速 +50%", 1.8)
+
+func _on_dash_end() -> void:
+	if player.branch == BRANCH_DRAGON:
+		# 龙族：闪避收尾直接甩一发剑气
+		player.aim = player.dash_dir.angle()
+		start_swing(3)
+		swing.charged = true
+	elif player.branch == BRANCH_DEMON:
+		# 魔族：人先在原地消失半秒，再在前方身位现身斩出
+		player.blink = 0.5
+		player.blink_dir = player.dash_dir
+		player.blink_trail.clear()
+
+func _blink_strike() -> void:
+	var reach: float = 96.0 * (1.5 if player.level >= 15 else 1.0)
+	var from := player.pos
+	player.pos = _move_player(player.blink_dir * reach)
+	var to := player.pos
+	player.blink_trail.assign([from, to])
+	var span := (to - from).length()
+	if span < 4.0:
+		return
+	for enemy in enemies:
+		if enemy.hp <= 0.0:
+			continue
+		if _segment_distance(enemy.pos, from, to) <= _hurt_radius(enemy) + 18.0:
+			damage_enemy(enemy, 30.0 * _damage_multiplier(),
+				(to - from).normalized() * 70.0, false)
+	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
+		if egg.broken:
+			continue
+		if _segment_distance(egg.pos, from, to) <= egg.radius + 18.0:
+			_damage_egg(egg)
+	notice.emit(to, "闪现", Color(0.96, 0.44, 0.42))
+
+func _segment_distance(point: Vector2, a: Vector2, b: Vector2) -> float:
+	var span := b - a
+	if span.length_squared() < 0.01:
+		return point.distance_to(a)
+	var t := clampf((point - a).dot(span) / span.length_squared(), 0.0, 1.0)
+	return point.distance_to(a + span * t)
 
 func _start_dash(movement: Vector2) -> void:
 	if player.hp <= 0.0:
@@ -581,7 +688,7 @@ func spawn_bullet(position: Vector2, angle: float, speed: float, damage: float, 
 func _step_shot(shot: Shot, dt: float) -> bool:
 	shot.life -= dt
 	shot.pos += shot.velocity * dt
-	return shot.life > 0.0 and not dungeon.solid(dungeon.cell_at(shot.pos))
+	return shot.life > 0.0 and (shot.pierce or not dungeon.solid(dungeon.cell_at(shot.pos)))
 
 func _update_bullets(dt: float) -> void:
 	for i in range(bullets.size() - 1, -1, -1):
@@ -626,6 +733,8 @@ func hurt_player(damage: float) -> void:
 	notice.emit(player.pos, "-%s" % str(snappedf(damage, 0.01)), Color.LIGHT_CORAL)
 
 func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool) -> void:
+	if player.buff_time > 0.0:
+		player.hp = minf(player.max_hp, player.hp + 0.09)
 	if enemy.hp <= 0.0 or damage <= 0.0:
 		return
 	enemy.hp -= damage
@@ -660,16 +769,64 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool) -> voi
 
 func _gain_xp(amount: float) -> void:
 	player.xp += amount
-	while player.xp >= player.xp_need and player.level < 9:
+	while player.xp >= player.xp_need and player.level < MAX_LEVEL:
 		player.xp -= player.xp_need
 		player.level += 1
-		player.xp_need = roundf(player.xp_need * 1.18)
+		# 九级以后放缓曲线，二十级不至于刷到天荒地老
+		player.xp_need = roundf(player.xp_need * (1.11 if player.level >= 10 else 1.18))
 		notice.emit(player.pos, "等级 %d" % player.level, Color.KHAKI)
 		for move: Dictionary in MOVES:
 			if move.level == player.level:
 				_set_banner("解锁 · " + move.name, 2.4)
-	if player.level == 9:
+		if player.level == 10 and player.branch == 0:
+			branch_pick = 0
+			mode = Mode.BRANCH
+			return
+		_apply_branch_growth()
+	if player.level >= MAX_LEVEL:
 		player.xp = player.xp_need
+
+func _take_branch(choice: int) -> void:
+	player.branch = choice
+	player.branch_level = 10
+	player.buff_time = 0.0
+	player.buff_cd = 0.0
+	_apply_branch_growth()
+	mode = Mode.PLAY
+	_set_banner("血脉觉醒 · " + ("龙族血脉" if choice == BRANCH_DRAGON else "魔族后裔"), 2.6)
+	notice.emit(player.pos, "血脉觉醒", Color(1.0, 0.86, 0.52))
+
+# 十级之后每升一级按血脉长一点：龙族蓄力更快、剑气更宽；魔族更快
+func _apply_branch_growth() -> void:
+	if player.branch == 0:
+		return
+	while player.branch_level < player.level:
+		player.branch_level += 1
+		if player.branch == BRANCH_DRAGON:
+			player.charge_speed += 0.02
+			player.wave_width += 0.06
+		elif player.branch == BRANCH_DEMON:
+			player.attack_speed += 0.03
+	_update_branch_visual()
+
+func _update_branch_visual() -> void:
+	var t := clampf(float(player.level - 10) / 10.0, 0.0, 1.0)
+	player.blade_glow = t if player.branch != 0 else 0.0
+	player.eye_glow = t if player.branch == BRANCH_DEMON else 0.0
+
+func blade_tint() -> Color:
+	if player.branch == BRANCH_DRAGON:
+		return Color(0.90, 0.78, 0.45).lerp(Color(1.0, 0.93, 0.62), player.blade_glow)
+	if player.branch == BRANCH_DEMON:
+		return Color(0.86, 0.40, 0.38).lerp(Color(1.0, 0.46, 0.34), player.blade_glow)
+	return Color(0.0, 0.0, 0.0, 0.0)
+
+func wave_color() -> Color:
+	if player.branch == BRANCH_DRAGON:
+		return Color(0.96, 0.84, 0.52).lerp(Color(1.0, 0.95, 0.66), player.blade_glow)
+	if player.branch == BRANCH_DEMON:
+		return Color(0.86, 0.36, 0.34).lerp(Color(1.0, 0.42, 0.30), player.blade_glow)
+	return Color.PALE_TURQUOISE
 
 func _set_banner(message: String, duration: float) -> void:
 	banner = message

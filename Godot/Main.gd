@@ -93,7 +93,12 @@ func _physics_process(dt: float) -> void:
 			dash_held = true
 		touch.dash_ratio = clampf(1.0 - run.player.dash_cooldown / Run.DASH_COOLDOWN, 0.0, 1.0)
 		touch.charge_unlocked = run.player.level >= Run.MOVES[3].level
-		touch.charge_ratio = clampf(run.player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
+		if run.player.branch == Run.BRANCH_DEMON:
+			# 魔族的蓄力键改成血怒：冷却中显示恢复进度
+			touch.charge_ratio = 1.0 if run.player.buff_time > 0.0 \
+				else clampf(1.0 - run.player.buff_cd / 30.0, 0.0, 1.0)
+		else:
+			touch.charge_ratio = clampf(run.player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
 		if touch.charge_held:
 			charge_held = true
 		tap = touch.tap_pos
@@ -118,6 +123,19 @@ func _physics_process(dt: float) -> void:
 				confirm = true
 			elif run.mode == Run.Mode.PLAY:
 				run.buy_target = tap
+	if run.mode == Run.Mode.BRANCH:
+		var hit2 := Vector2(-1.0, -1.0)
+		if tap.x >= 0.0:
+			hit2 = tap
+		elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			hit2 = mouse_pos
+		if hit2.x >= 0.0:
+			confirm = false
+			for card_index in CARD_RECTS.size():
+				if CARD_RECTS[card_index].has_point(hit2):
+					choice = -1 if card_index == 0 else 1
+					confirm = true
+					break
 	if run.mode == Run.Mode.REWARD:
 		var hit := Vector2(-1.0, -1.0)
 		if tap.x >= 0.0:
@@ -215,6 +233,8 @@ func _draw_hud() -> void:
 			_modal("暂停", "轻触屏幕继续" if touch != null else "按 P 或 Esc 继续")
 		Run.Mode.REWARD:
 			_draw_rewards()
+		Run.Mode.BRANCH:
+			_draw_branch()
 		Run.Mode.OVER, Run.Mode.WIN:
 			_draw_results()
 
@@ -248,8 +268,21 @@ func _draw_moves() -> void:
 		var rect := Rect2(219 + i * 133, 550, 124, 33)
 		var unlocked: bool = run.player.level >= move.level
 		var active := unlocked and run.swing.active and run.swing.move == i
+		# 龙族不练突刺，魔族第四下改成血环斩，这里跟着换名字
+		var name: String = move.name
+		var sealed := false
+		match i:
+			1:
+				if run.player.branch == Run.BRANCH_DRAGON:
+					name = "龙息"
+					sealed = false
+			3:
+				if run.player.branch == Run.BRANCH_DEMON:
+					name = "血环斩"
+				if run.player.branch == Run.BRANCH_DRAGON:
+					name = "龙吟剑气"
 		_panel(rect, CYAN if active else EDGE)
-		_label(move.name, rect.position + Vector2(11, 22), 16, TEXT if unlocked else MUTED.darkened(0.32))
+		_label(name, rect.position + Vector2(11, 22), 16, TEXT if unlocked and not sealed else MUTED.darkened(0.32))
 		_label("Lv.%d" % move.level, rect.position + Vector2(79, 22), 12, CYAN if active else MUTED)
 
 func _draw_shop_hint() -> void:
@@ -316,6 +349,31 @@ func _draw_rewards() -> void:
 			_center(Run.ITEMS[item].name.substr(0, 1), Vector2(center.x, 291), 25, CYAN)
 		_center(Run.ITEMS[item].name, Vector2(center.x, 354), 26, TEXT)
 		_center(Run.ITEMS[item].effect, Vector2(center.x, 389), 17, CYAN if selected else MUTED)
+
+const BRANCH_CARDS := [
+	{"name": "龙族血脉", "line1": "剑气贯穿万物", "line2": "蓄力更快 · 剑气更宽",
+		"line3": "十五级起双发剑气", "color": Color("#e8c06a")},
+	{"name": "魔族后裔", "line1": "蓄力化为血怒", "line2": "攻速 +50% · 击中回血",
+		"line3": "十五级起闪避更远", "color": Color("#d1605c")}]
+
+func _draw_branch() -> void:
+	_overlay()
+	_center("血脉觉醒 · 十级", Vector2(480, 132), 32, TEXT)
+	_center("选择一条走到二十级的路，选完不可更改", Vector2(480, 168), 17, MUTED)
+	for i in 2:
+		var card: Dictionary = BRANCH_CARDS[i]
+		var rect: Rect2 = CARD_RECTS[i]
+		var center := rect.get_center()
+		var selected := i == run.branch_pick
+		var accent: Color = card.color
+		_panel(rect, accent if selected else EDGE)
+		hud.draw_circle(Vector2(center.x, 272), 30, Color(accent.r, accent.g, accent.b, 0.22))
+		hud.draw_arc(Vector2(center.x, 272), 30, 0.0, TAU, 32, accent, 2.0, true)
+		_center(card.name.substr(0, 1), Vector2(center.x, 283), 30, accent)
+		_center(card.name, Vector2(center.x, 330), 28, accent if selected else TEXT)
+		_center(card.line1, Vector2(center.x, 362), 16, MUTED)
+		_center(card.line2, Vector2(center.x, 385), 16, MUTED)
+		_center(card.line3, Vector2(center.x, 407), 15, Color(accent.r, accent.g, accent.b, 0.75))
 
 func _draw_results() -> void:
 	_overlay()
