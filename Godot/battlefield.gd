@@ -61,8 +61,10 @@ const ITEM_ART := {
 	2: Vector2i(0, 4), 4: Vector2i(1, 4), 7: Vector2i(2, 3),
 	Run.Pickup.CHEST: Vector2i(1, 7), Run.Pickup.REST: Vector2i(5, 3)
 }
-const SPIDER_STALKER := preload("res://assets/spider-stalker-body.png")
-const SPIDER_BROOD := preload("res://assets/spider-brood-body.png")
+const SPIDER_STALKER := [
+	preload("res://assets/spider-stalker.png"), preload("res://assets/spider-stalker-walk.png")]
+const SPIDER_BROOD := [
+	preload("res://assets/spider-broodmother.png"), preload("res://assets/spider-brood-walk.png")]
 const ENEMY_COLORS := [Color("#b489da"), Color("#dc675f"), Color("#81b9d4"),
 	Color("#df725f"), Color("#a9c198"), Color("#b68ec0"), Color("#ccac82"), Color("#dbb6e4")]
 const FLOOR_COLORS := [Color("#201a2d"), Color("#172421"), Color("#27231e"),
@@ -557,7 +559,12 @@ func _draw_swordsman(pos: Vector2, direction: int, frame: int, tint: Color) -> v
 
 func _draw_spider(enemy: Run.Enemy) -> void:
 	var boss: bool = enemy.type == Run.EnemyType.BOSS
-	var tex: Texture2D = SPIDER_BROOD if boss else SPIDER_STALKER
+	var frames: Array = SPIDER_BROOD if boss else SPIDER_STALKER
+	# 两帧交替：迈一步换一次，停下来回到第一帧
+	var frame := 0
+	if enemy.stride > 0.12:
+		frame = int(enemy.gait * 0.3) % frames.size()
+	var tex: Texture2D = frames[frame]
 	if tex == null:
 		return
 	var pos := enemy.pos
@@ -580,45 +587,34 @@ func _draw_spider(enemy: Run.Enemy) -> void:
 				Color("#d96970"), 2.0, true)
 		elif enemy.telegraph > 0.0:
 			draw_arc(pos, r + 7.0, 0.0, TAU, 22, Color("#fac086"), 2.0, true)
-	# 整只蜘蛛按朝向转身，腿和身体都在这个局部坐标系里（头朝上 = -Y）
+	# 保留贴图原本的 45° 斜俯视，只按左右镜像，走动时身体极轻地晃，不做整圈转向
 	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
-	draw_set_transform(pos, heading.angle() + PI * 0.5, Vector2.ONE)
+	var mirror := -1.0 if heading.x < -0.15 else 1.0
+	var lean := clampf(heading.x * mirror, -1.0, 1.0) * 0.06
+	var bob := sin(enemy.gait * 2.0) * 0.8 * enemy.stride
+	draw_set_transform(pos + Vector2(0.0, bob), lean, Vector2(mirror, 1.0))
 	var tint := Color.WHITE.lerp(ENEMY_COLORS[enemy.type], 0.42)
 	tint.a = fade
-	_spider_legs(side, enemy.gait, enemy.stride, tint, fade, boss)
-	var body_w := side * (0.88 if boss else 0.80)
-	var body_h := side * (1.14 if boss else 1.26)
-	draw_texture_rect(tex, Rect2(-Vector2(body_w, body_h) * 0.5, Vector2(body_w, body_h)), false, tint)
+	var body := side * (2.05 if boss else 1.95)
+	draw_texture_rect(tex, Rect2(-Vector2(body, body) * 0.5, Vector2(body, body)), false, tint)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# 六只脚：贴图自带腿，这里只在地上补一层随步态前后挪的脚掌影，走动时看得出来在迈步
+	if enemy.stride > 0.1:
+		_spider_footfalls(pos, side, enemy.gait, enemy.stride, fade)
 
-
-func _spider_legs(side: float, gait: float, stride: float, tint: Color, fade: float, boss: bool) -> void:
-	# 六条腿分三对，前后交替抬落（左前/右中/左后 一组，其余一组）
-	var ink := Color(0.05, 0.05, 0.06, 0.55 * fade)
-	var bone := Color(0.11, 0.10, 0.09, fade).lerp(Color(tint.r, tint.g, tint.b, fade), 0.20)
+func _spider_footfalls(pos: Vector2, side: float, gait: float, stride: float, fade: float) -> void:
 	for i in 6:
 		var lateral := -1.0 if i < 3 else 1.0
 		var slot := i % 3
-		var base_y := (float(slot) - 1.0) * side * 0.20
-		var hip := Vector2(lateral * side * 0.42, base_y * 1.15)
 		var group := (slot + (0 if lateral < 0.0 else 1)) % 2
 		var phase := gait + PI * float(group)
-		var swing := cos(phase) * stride * side * 0.18
-		var lift := maxf(0.0, sin(phase)) * stride
-		var reach := side * (0.80 - 0.07 * lift)
-		var tip := Vector2(lateral * reach, (float(slot) - 1.0) * side * 0.52 - swing)
-		# 膝在外侧拐一下，腿才像折起来的蜘蛛腿而不是一根直棍
-		var knee := Vector2(lateral * side * 0.62, base_y * 1.9 - side * 0.12 + swing * 0.28)
-		var ankle := Vector2(lateral * side * (0.72 - 0.03 * lift), (float(slot) - 1.0) * side * 0.46 - swing * 0.8)
-		var width := maxf(2.0, side * 0.062)
-		draw_line(hip, knee, ink, width * 1.9, true)
-		draw_line(knee, ankle, ink, width * 1.55, true)
-		draw_line(ankle, tip, ink, width * 1.15, true)
-		draw_line(hip, knee, bone, width * 1.15, true)
-		draw_line(knee, ankle, bone, width * 0.95, true)
-		draw_line(ankle, tip, bone, width * 0.6, true)
-		draw_circle(knee, width * 0.72, Color(bone.r, bone.g, bone.b, fade).lightened(0.14))
-		draw_circle(ankle, width * 0.5, Color(bone.r, bone.g, bone.b, fade).lightened(0.06))
+		var lift := maxf(0.0, sin(phase))
+		var nearness := (float(slot) - 1.0) * 0.5 + 0.5
+		var step := cos(phase) * stride * side * 0.10
+		var foot := pos + Vector2(lateral * side * (0.40 + 0.20 * nearness),
+			(float(slot) - 1.0) * side * 0.40 - step + side * 0.10)
+		var alpha := (0.30 - 0.16 * lift) * fade * (0.6 + 0.4 * nearness)
+		draw_circle(foot, side * 0.055 * (1.0 - 0.35 * lift), Color(0.03, 0.04, 0.04, alpha))
 
 func _draw_enemy(enemy: Run.Enemy) -> void:
 	if run.dungeon.theme == 1:
