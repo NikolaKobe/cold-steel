@@ -35,6 +35,8 @@ const ITEMS := [
 	{"name": "踏雪靴", "effect": "移速 +12%", "price": 10},
 	{"name": "霜纹符", "effect": "剑气宽度 +18%", "price": 18},
 ]
+# 剑气没解锁前不该刷出这些词条，免得买到空加成
+const WAVE_ITEMS := [7]
 const ENEMY_STATS := [
 	Vector4(8, 9, 108, 0.5), Vector4(14, 30, 46, 0.75), Vector4(12, 20, 46, 0.5),
 	Vector4(32, 230, 66, 1), Vector4(12, 16, 58, 0.5), Vector4(16, 26, 52, 0.5),
@@ -328,8 +330,9 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			_add_pickup(Pickup.CHEST, Dungeon.CENTER)
 			_set_banner("宝箱", 1.6)
 		Dungeon.Kind.SHOP:
+			var pool := _item_pool()
 			for i in 3:
-				var item := rng.randi_range(0, ITEMS.size() - 1)
+				var item: int = pool[rng.randi_range(0, pool.size() - 1)]
 				_add_pickup(item, Dungeon.CENTER + Vector2((i - 1) * 90, -20), ITEMS[item].price)
 			_set_banner("行商", 1.6)
 		Dungeon.Kind.REST:
@@ -337,6 +340,16 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			_set_banner("刀冢 · 休整", 1.6)
 	# 进门就给一小段无敌，避免刚落地就被贴脸
 	player.invulnerable = maxf(player.invulnerable, 0.85)
+
+func _item_pool() -> Array[int]:
+	var pool: Array[int] = []
+	var wave_ready: bool = player.level >= MOVES[3].level
+	for i in ITEMS.size():
+		if i in WAVE_ITEMS and not wave_ready:
+			continue
+		pool.append(i)
+	return pool
+
 
 func _boss_position(from: Vector2) -> Vector2:
 	# 永远挑离玩家入口最远的空地，别让 BOSS 蹲在门口
@@ -393,10 +406,11 @@ func _update_pickups(buy: bool) -> void:
 				next_floor()
 				return
 			Pickup.CHEST:
-				var first := rng.randi_range(0, ITEMS.size() - 1)
-				var second := rng.randi_range(0, ITEMS.size() - 1)
-				if first == second:
-					second = (first + 1) % ITEMS.size()
+				var pool := _item_pool()
+				var first: int = pool[rng.randi_range(0, pool.size() - 1)]
+				var second: int = pool[rng.randi_range(0, pool.size() - 1)]
+				if first == second and pool.size() > 1:
+					second = pool[(pool.find(first) + 1) % pool.size()]
 				offers.assign([first, second])
 				selected = 0
 				pickups.remove_at(i)
