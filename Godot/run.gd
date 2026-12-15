@@ -315,6 +315,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		else:
 			player.dash_trail.clear()
 			if movement.length() > 0.2:
+				movement = _snap_octant(movement)
 				player.move_dir = movement.normalized()
 			var stride := SPRINT_MULTIPLIER if player.sprinting else 1.0
 			player.pos = _move_player(movement.normalized() * 148.0 * player.speed * stride * dt)
@@ -932,6 +933,8 @@ func update_enemies(dt: float) -> void:
 		# 蜘蛛只会走十字方向，斜着追人时取主轴
 		if dungeon.theme == 1:
 			motion = _snap_cardinal(motion, enemy.facing)
+		else:
+			motion = _snap_octant(motion)
 		# 被阻挡物卡住就侧身绕开，别原地磨墙
 		var step := motion * dt
 		if enemy.avoid_time > 0.0:
@@ -980,6 +983,13 @@ func _hurt_radius(enemy: Enemy) -> float:
 		return enemy.radius * (1.9 if enemy.type == EnemyType.BOSS else 1.7)
 	return enemy.radius
 
+
+# 非蛛巢的敌人按八向走，避免斜着贴墙滑得难看
+func _snap_octant(v: Vector2) -> Vector2:
+	if v.length() < 0.01:
+		return v
+	var step := PI / 4.0
+	return Vector2.from_angle(roundf(v.angle() / step) * step) * v.length()
 
 func _snap_cardinal(v: Vector2, hint: Vector2) -> Vector2:
 	var span := v.length()

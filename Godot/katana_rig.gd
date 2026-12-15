@@ -161,8 +161,10 @@ func draw_smear(canvas: Node2D, move: int, aim: float, side: float, progress: fl
 	if move == 1:
 		var strength := smoothstep(stroke.x, stroke.x + 0.09, progress) * fade
 		canvas.draw_set_transform(pivot, attack_angle(move, aim, side, progress))
-		canvas.draw_texture_rect(THRUST_SMEAR, Rect2(12.0, -12.0, 54.0, 24.0), false,
-			Color(1.0, 1.0, 1.0, strength))
+		var thrust_tint := Color(1.0, 1.0, 1.0, strength)
+		if tint_override.a > 0.0:
+			thrust_tint = Color(tint_override.r, tint_override.g, tint_override.b, strength)
+		canvas.draw_texture_rect(THRUST_SMEAR, Rect2(12.0, -12.0, 54.0, 24.0), false, thrust_tint)
 		canvas.draw_set_transform(Vector2.ZERO)
 		return
 

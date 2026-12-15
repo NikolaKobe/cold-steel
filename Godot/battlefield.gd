@@ -283,18 +283,16 @@ func _draw_wave(wave: Run.Shot) -> void:
 	var span := 1.12 + 0.10 * grow
 	var girth := clampf(0.80 + 0.20 * wave.width, 0.8, 1.5)
 	var center := wave.pos - dir * radius * 0.84
-	# 拖尾：三片越落越淡的残影，跟在刀气后面
-	for i in range(3, 0, -1):
-		var drift := float(i)
-		_blade_petal(center - dir * (6.0 + 7.0 * drift), radius * (1.0 - 0.05 * drift),
-			angle, span * (0.88 - 0.05 * drift), tint, fade * (0.15 / drift), 13.0 - 1.5 * drift)
+	# 拖尾只留一片，靠透明度做残影
+	_blade_petal(center - dir * 13.0, radius * 0.95, angle, span * 0.88, tint,
+		fade * 0.13, 12.0)
 	# 外层辉光
 	_blade_petal(center, radius + 4.0, angle, span * 1.04, tint, fade * 0.22, 30.0 * girth)
 	# 主体
 	_blade_petal(center, radius, angle, span, tint, fade, 17.0 * girth)
-	# 内芯白光：只在中段，薄薄一条
-	draw_arc(center, radius - 5.0, angle - span * 0.58, angle + span * 0.58, 22,
-		Color(1.0, 1.0, 1.0, 0.60 * fade), 1.6, true)
+	# 内芯亮线：跟着血脉走色，不再刷白
+	draw_arc(center, radius - 5.0, angle - span * 0.58, angle + span * 0.58, 18,
+		Color(tint.r, tint.g, tint.b, 0.55 * fade).lightened(0.25), 1.6, true)
 	# 飞散碎光
 	for i in 4:
 		var spark_angle := angle + (float(i) - 1.5) * span * 0.46 + sin(age * 11.0 + float(i)) * 0.10
@@ -311,22 +309,22 @@ func _draw_wave(wave: Run.Shot) -> void:
 
 func _blade_petal(center: Vector2, radius: float, angle: float, span: float,
 		tint: Color, strength: float, thickness: float) -> void:
-	# 沿弧拆成小三角带，内缘亮外缘透、两端收尖，边界自然羽化
-	const STEPS := 16
+	# 沿弧拆成三角带：内缘亮、外缘透、两端收尖。段数压到 8，够圆也不费
+	const STEPS := 8
 	var inner := PackedVector2Array()
 	var outer := PackedVector2Array()
+	var shade := PackedFloat32Array()
 	for i in STEPS + 1:
 		var t := -span + 2.0 * span * float(i) / float(STEPS)
 		var taper := sin(PI * float(i) / float(STEPS))
 		var axis := Vector2.from_angle(angle + t)
 		inner.append(center + axis * (radius - thickness * taper))
 		outer.append(center + axis * radius)
+		shade.append(0.30 + 0.70 * sin(PI * float(i) / float(STEPS)))
 	var core := tint.lightened(0.45)
 	for i in STEPS:
-		var n0 := float(i) / float(STEPS)
-		var n1 := float(i + 1) / float(STEPS)
-		var a0 := strength * (0.30 + 0.70 * sin(PI * n0))
-		var a1 := strength * (0.30 + 0.70 * sin(PI * n1))
+		var a0 := strength * shade[i]
+		var a1 := strength * shade[i + 1]
 		var i0 := Color(core, a0)
 		var i1 := Color(core, a1)
 		var o0 := Color(tint, a0 * 0.14)
@@ -441,7 +439,7 @@ func _draw_branch_fx() -> void:
 			draw_arc(pos + Vector2(0, -2), 40.0, aim + swept - 0.62, aim + swept + 0.30, 16,
 				Color(tint.r, tint.g, tint.b, strength * 0.80), 6.5, true)
 			draw_arc(pos + Vector2(0, -2), 33.0, aim + swept - 0.50, aim + swept + 0.22, 14,
-				Color(1.0, 0.98, 0.92, strength * 0.42), 2.6, true)
+				Color(tint.r, tint.g, tint.b, strength * 0.55).lightened(0.22), 2.6, true)
 
 func _draw_player() -> void:
 	var player := run.player
