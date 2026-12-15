@@ -10,7 +10,7 @@ const MAX_KNOCKBACK_SPEED := 125.0
 const KNOCKBACK_DECAY := 14.0
 const DASH_SPEED := 440.0
 const DASH_DURATION := 0.16
-const DASH_COOLDOWN := 0.52
+const DASH_COOLDOWN := 2.0
 const DASH_INVULNERABLE := 0.26
 const SPRINT_MULTIPLIER := 1.45
 # 九级解锁的蓄力：站定一秒后放出加宽剑气
@@ -95,6 +95,9 @@ class Player:
 	var blink_trail: Array[Vector2] = []
 	var blade_glow := 0.0
 	var eye_glow := 0.0
+	var slash_time := 0.0
+	var slash_from := Vector2.ZERO
+	var slash_to := Vector2.ZERO
 
 class Enemy:
 	var type: EnemyType
@@ -303,6 +306,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			player.buff_time = maxf(0.0, player.buff_time - dt)
 			player.hp = maxf(0.12, player.hp - 0.055 * dt)
 		player.buff_cd = maxf(0.0, player.buff_cd - dt)
+		player.slash_time = maxf(0.0, player.slash_time - dt)
 		if player.dash_time > 0.0:
 			player.pos = _move_player(player.dash_dir * DASH_SPEED * dt)
 			player.dash_trail.append(player.pos)
@@ -630,18 +634,25 @@ func _blink_strike() -> void:
 	var span := (to - from).length()
 	if span < 4.0:
 		return
+	var struck := false
 	for enemy in enemies:
 		if enemy.hp <= 0.0:
 			continue
 		if _segment_distance(enemy.pos, from, to) <= _hurt_radius(enemy) + 18.0:
 			damage_enemy(enemy, 30.0 * _damage_multiplier(),
 				(to - from).normalized() * 70.0, false)
+			struck = true
 	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 		if egg.broken:
 			continue
 		if _segment_distance(egg.pos, from, to) <= egg.radius + 18.0:
 			_damage_egg(egg)
-	notice.emit(to, "闪现", Color(0.96, 0.44, 0.42))
+			struck = true
+	# 砍中了才留一道斩痕，没中就直接现身
+	if struck:
+		player.slash_from = from
+		player.slash_to = to
+		player.slash_time = 0.34
 
 func _segment_distance(point: Vector2, a: Vector2, b: Vector2) -> float:
 	var span := b - a
@@ -813,6 +824,13 @@ func _update_branch_visual() -> void:
 	var t := clampf(float(player.level - 10) / 10.0, 0.0, 1.0)
 	player.blade_glow = t if player.branch != 0 else 0.0
 	player.eye_glow = t if player.branch == BRANCH_DEMON else 0.0
+
+func blade_skin() -> Color:
+	if player.branch == BRANCH_DRAGON:
+		return Color(1.0, 0.78, 0.30).lerp(Color(1.0, 0.90, 0.46), player.blade_glow)
+	if player.branch == BRANCH_DEMON:
+		return Color(1.0, 0.62, 0.56).lerp(Color(1.0, 0.46, 0.38), player.blade_glow)
+	return Color(1.0, 1.0, 1.0, 1.0)
 
 func blade_tint() -> Color:
 	if player.branch == BRANCH_DRAGON:

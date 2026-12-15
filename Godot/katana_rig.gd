@@ -99,11 +99,12 @@ static func held_projection(direction: int) -> Vector2:
 static func blade_in_front(direction: int) -> bool:
 	return direction < 5
 
-func draw_blade(canvas: Node2D, projection: Vector2, part: BladePart = BladePart.WHOLE) -> void:
+func draw_blade(canvas: Node2D, projection: Vector2, part: BladePart = BladePart.WHOLE,
+		tint := Color(1.0, 1.0, 1.0, 1.0)) -> void:
 	canvas.draw_set_transform(canvas.to_local(blade.global_position),
 		blade.global_rotation - canvas.global_rotation, projection)
 	if part == BladePart.WHOLE:
-		canvas.draw_texture(BLADE, -GRIP_PIVOT)
+		canvas.draw_texture_rect(BLADE, Rect2(-GRIP_PIVOT, BLADE.get_size()), false, tint)
 	else:
 		var source := Rect2(Vector2.ZERO, BLADE.get_size())
 		if part == BladePart.HANDLE:
@@ -111,7 +112,7 @@ func draw_blade(canvas: Node2D, projection: Vector2, part: BladePart = BladePart
 		else:
 			source.position.x = GUARD_START_X
 			source.size.x -= GUARD_START_X
-		canvas.draw_texture_rect_region(BLADE, Rect2(source.position - GRIP_PIVOT, source.size), source)
+		canvas.draw_texture_rect_region(BLADE, Rect2(source.position - GRIP_PIVOT, source.size), source, tint)
 	canvas.draw_set_transform(Vector2.ZERO)
 
 func draw_arm(canvas: Node2D, tint: Color) -> void:

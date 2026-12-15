@@ -395,9 +395,29 @@ func _draw_branch_fx() -> void:
 			var eye: Vector2 = eye_center + across * 3.0 * sgn
 			draw_circle(eye, 6.0, Color(1.0, 0.20, 0.16, 0.22 * eye_alpha), true, -1.0, true)
 			draw_circle(eye, 2.2, Color(1.0, 0.42, 0.32, eye_alpha), true, -1.0, true)
-	if player.blink > 0.0:
-		var pulse := absf(sin(run.time * 34.0))
-		draw_arc(pos, 15.0 + 5.0 * pulse, 0.0, TAU, 22, Color(1.0, 0.52, 0.44, 0.55), 2.0, true)
+	# 血怒剩余时间：脚下一条细条
+	if player.buff_time > 0.0:
+		var bar_w := 34.0
+		var frac := clampf(player.buff_time / 20.0, 0.0, 1.0)
+		var bar := Rect2(pos + Vector2(-bar_w * 0.5, 15), Vector2(bar_w, 4))
+		draw_rect(bar, Color(0.06, 0.05, 0.07, 0.72))
+		draw_rect(Rect2(bar.position, Vector2(bar_w * frac, 4)), Color(0.95, 0.36, 0.30, 0.92))
+		draw_rect(bar, Color(0.95, 0.42, 0.36, 0.35), false, 1.0)
+	# 闪避斩砍到人：留一道斩痕
+	if player.slash_time > 0.0:
+		var t: float = clampf(player.slash_time / 0.34, 0.0, 1.0)
+		var dir: Vector2 = (player.slash_to - player.slash_from).normalized()
+		var perp := dir.orthogonal()
+		draw_line(player.slash_from + dir * 6.0, player.slash_to,
+			Color(1.0, 0.86, 0.80, 0.55 * t), 7.0, true)
+		draw_line(player.slash_from + dir * 6.0, player.slash_to,
+			Color(1.0, 0.98, 0.94, 0.75 * t), 2.6, true)
+		for i in 3:
+			var spread := 24.0 + 20.0 * float(i)
+			draw_line(player.slash_to - perp * spread * t, player.slash_to + perp * spread * t,
+				Color(1.0, 0.72, 0.62, 0.42 * t * (1.0 - 0.28 * float(i))), 3.0, true)
+		draw_arc(player.slash_to, 10.0 + 26.0 * (1.0 - t), 0.0, TAU, 22,
+			Color(1.0, 0.66, 0.56, 0.45 * t), 3.0, true)
 	# 刀光跟着血脉变色：龙族偏金，魔族偏猩红，等级越高越浓
 	if run.swing.active:
 		var p: float = run.swing_progress()
@@ -435,11 +455,8 @@ func _draw_player() -> void:
 		draw_line(pos - heading * 20.0, pos - heading * 46.0, Color(0.85, 0.95, 1.0, 0.13), 1.4, true)
 		draw_circle(pos - heading * 14.0 + side * 5.0, 2.6, Color(0.72, 0.78, 0.88, 0.22), true, -1.0, true)
 		draw_circle(pos - heading * 19.0 - side * 6.0, 1.9, Color(0.72, 0.78, 0.88, 0.15), true, -1.0, true)
-	# 魔族闪避斩：人先没了，只留一圈血光在闪
+	# 魔族闪避斩：人先消失，什么都不留
 	if player.blink > 0.0:
-		var pulse := absf(sin(run.time * 34.0))
-		draw_circle(pos, 13.0 + 3.0 * pulse, Color(0.98, 0.42, 0.38, 0.10 + 0.16 * pulse), true, -1.0, true)
-		draw_arc(pos, 15.0 + 5.0 * pulse, 0.0, TAU, 22, Color(1.0, 0.52, 0.44, 0.55), 2.0, true)
 		return
 	var direction := _player_direction()
 	if player.hp <= 0.0:
@@ -455,12 +472,12 @@ func _draw_player() -> void:
 		var grip := center + side_run.grip_offset() * Vector2(mirror, 1.0)
 		katana.pose(grip, KatanaRig.held_angle(direction))
 		var projection := KatanaRig.held_projection(direction)
-		katana.draw_blade(self, projection, KatanaRig.BladePart.HANDLE)
+		katana.draw_blade(self, projection, KatanaRig.BladePart.HANDLE, run.blade_skin())
 		draw_set_transform(center, 0.0, Vector2(mirror, 1.0))
 		draw_texture_rect(side_run_view.get_texture(),
 			Rect2(-side_run.position * 2.0, Vector2(side_run_view.size) * 2.0), false, _player_tint())
 		draw_set_transform(Vector2.ZERO)
-		katana.draw_blade(self, projection, KatanaRig.BladePart.GUARD_AND_EDGE)
+		katana.draw_blade(self, projection, KatanaRig.BladePart.GUARD_AND_EDGE, run.blade_skin())
 		return
 	var frame := _swordsman_frame()
 	var tint := _player_tint()
@@ -512,13 +529,13 @@ func _draw_spin_trail(pos: Vector2, frame: int, tint: Color) -> void:
 
 func _draw_armed_pose(pos: Vector2, direction: int, frame: int, tint: Color, projection: Vector2) -> void:
 	if not KatanaRig.blade_in_front(direction):
-		katana.draw_blade(self, projection)
+		katana.draw_blade(self, projection, KatanaRig.BladePart.WHOLE, run.blade_skin())
 		_draw_swordsman(pos, direction, frame, tint)
 		return
 	# The hand covers the handle while the guard and edge pass in front of the body.
-	katana.draw_blade(self, projection, KatanaRig.BladePart.HANDLE)
+	katana.draw_blade(self, projection, KatanaRig.BladePart.HANDLE, run.blade_skin())
 	_draw_swordsman(pos, direction, frame, tint)
-	katana.draw_blade(self, projection, KatanaRig.BladePart.GUARD_AND_EDGE)
+	katana.draw_blade(self, projection, KatanaRig.BladePart.GUARD_AND_EDGE, run.blade_skin())
 
 func _draw_attack(pos: Vector2, direction: int, frame: int, tint: Color) -> void:
 	var side := float(run.swing.direction)
@@ -545,7 +562,7 @@ func _draw_attack(pos: Vector2, direction: int, frame: int, tint: Color) -> void
 		return
 	var weapon_behind := not KatanaRig.blade_in_front(direction)
 	if weapon_behind:
-		katana.draw_blade(self, projection)
+		katana.draw_blade(self, projection, KatanaRig.BladePart.WHOLE, run.blade_skin())
 		katana.draw_arm(self, tint)
 		katana.draw_fist(self, direction, tint)
 	draw_texture_rect_region(KatanaRig.STRIKE,
@@ -553,7 +570,7 @@ func _draw_attack(pos: Vector2, direction: int, frame: int, tint: Color) -> void
 		Rect2(0, direction * SWORDSMAN_CELL, SWORDSMAN_CELL, SWORDSMAN_CELL), tint)
 	if not weapon_behind:
 		katana.draw_arm(self, tint)
-		katana.draw_blade(self, projection)
+		katana.draw_blade(self, projection, KatanaRig.BladePart.WHOLE, run.blade_skin())
 		katana.draw_fist(self, direction, tint)
 
 func _player_tint() -> Color:
