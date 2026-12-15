@@ -2,6 +2,7 @@ extends Node2D
 
 const Run = preload("res://run.gd")
 const Dungeon = preload("res://dungeon.gd")
+const Data = preload("res://data_registry.gd")
 const Battlefield = preload("res://battlefield.gd")
 const CombatFeedback = preload("res://combat_feedback.gd")
 const TouchControls = preload("res://touch_controls.gd")
@@ -41,7 +42,7 @@ func _ready() -> void:
 	battlefield.run = run
 	battlefield.combat_feedback = combat_feedback
 	run.knockback_scale = combat_feedback.knockback_scale
-	run.enemy_hit.connect(combat_feedback.on_enemy_hit)
+	run.material_hit.connect(combat_feedback.on_material_hit)
 	add_child(battlefield)
 	hud.draw.connect(_draw_hud)
 	add_child(hud)
@@ -92,7 +93,7 @@ func _physics_process(dt: float) -> void:
 		if touch.dash_held:
 			dash_held = true
 		touch.dash_ratio = clampf(1.0 - run.player.dash_cooldown / Run.DASH_COOLDOWN, 0.0, 1.0)
-		touch.charge_unlocked = run.player.level >= Run.MOVES[3].level
+		touch.charge_unlocked = run.player.level >= Data.move(3).level
 		touch.demon_mode = run.player.branch == Run.BRANCH_DEMON
 		if run.player.branch == Run.BRANCH_DEMON:
 			# 魔族的蓄力键改成血怒：冷却条按 30 秒 CD 走，血怒生效时按钮保持满亮
@@ -216,7 +217,7 @@ func _draw_hud() -> void:
 	if xp.size.x > 0:
 		hud.draw_rect(xp, CYAN)
 	_center("第 %d 层 · %s" % [run.dungeon.depth + 1,
-		Dungeon.THEMES[run.dungeon.theme_at(run.dungeon.depth)]],
+		Data.theme_name(run.dungeon.theme_at(run.dungeon.depth))],
 		Vector2(480, 48), 23, TEXT)
 	_draw_minimap()
 	_draw_moves()
@@ -269,8 +270,9 @@ func _draw_minimap() -> void:
 			hud.draw_rect(rect.grow(2), TEXT, false, 1)
 
 func _draw_moves() -> void:
-	for i in Run.MOVES.size():
-		var move: Dictionary = Run.MOVES[i]
+	var moves := Data.moves()
+	for i in moves.size():
+		var move: Dictionary = moves[i]
 		var rect := Rect2(219 + i * 133, 550, 124, 33)
 		var unlocked: bool = run.player.level >= move.level
 		var active := unlocked and run.swing.active and run.swing.move == i
@@ -306,7 +308,7 @@ func _draw_shop_hint() -> void:
 			best = pickup
 	if best.is_empty():
 		return
-	var data: Dictionary = Run.ITEMS[best.item]
+	var data: Dictionary = Data.item(best.item)
 	var affordable: bool = run.player.coins >= best.price
 	var text := "%s　%s　%d 金币" % [data.name, data.effect, best.price]
 	if affordable:
@@ -348,13 +350,13 @@ func _draw_rewards() -> void:
 		var center := rect.get_center()
 		var selected := i == run.selected
 		_panel(rect, CYAN if selected else EDGE)
-		if Battlefield.ITEM_ART.has(item):
-			_draw_atlas_icon(Battlefield.ITEM_ART[item], Vector2(center.x, 283), 65)
+		if Data.has_item_art(item):
+			_draw_atlas_icon(Data.item_art_cell(item), Vector2(center.x, 283), 65)
 		else:
 			hud.draw_circle(Vector2(center.x, 283), 26, EDGE)
-			_center(Run.ITEMS[item].name.substr(0, 1), Vector2(center.x, 291), 25, CYAN)
-		_center(Run.ITEMS[item].name, Vector2(center.x, 354), 26, TEXT)
-		_center(Run.ITEMS[item].effect, Vector2(center.x, 389), 17, CYAN if selected else MUTED)
+			_center(Data.item(item).name.substr(0, 1), Vector2(center.x, 291), 25, CYAN)
+		_center(Data.item(item).name, Vector2(center.x, 354), 26, TEXT)
+		_center(Data.item(item).effect, Vector2(center.x, 389), 17, CYAN if selected else MUTED)
 
 const BRANCH_CARDS := [
 	{"name": "龙族血脉", "line1": "剑气贯穿万物", "line2": "蓄力更快 · 剑气更宽",

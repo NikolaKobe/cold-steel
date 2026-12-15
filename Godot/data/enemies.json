@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "depth_scaling": {
+    "hp_per_depth": 0.38,
+    "speed_per_depth": 0.045,
+    "damage_per_depth": 0.12,
+    "damage_cap": 1.5
+  },
+  "enemies": [
+    {
+      "id": "wisp",
+      "name": "幽火",
+      "radius": 8.0,
+      "hp": 9.0,
+      "speed": 108.0,
+      "damage": 0.5,
+      "xp": 3,
+      "color": "#b489da",
+      "armored": false,
+      "hit_material": "flesh",
+      "push_factor": 1.0,
+      "sides": 5,
+      "ai": "wisp"
+    },
+    {
+      "id": "charger",
+      "name": "重甲冲锋",
+      "radius": 14.0,
+      "hp": 30.0,
+      "speed": 46.0,
+      "damage": 0.75,
+      "xp": 5,
+      "color": "#dc675f",
+      "armored": true,
+      "hit_material": "metal",
+      "push_factor": 0.45,
+      "sides": 4,
+      "ai": "charger"
+    },
+    {
+      "id": "caster",
+      "name": "术士",
+      "radius": 12.0,
+      "hp": 20.0,
+      "speed": 46.0,
+      "damage": 0.5,
+      "xp": 5,
+      "color": "#81b9d4",
+      "armored": false,
+      "hit_material": "flesh",
+      "push_factor": 1.0,
+      "sides": 6,
+      "ai": "caster"
+    },
+    {
+      "id": "boss",
+      "name": "守卫",
+      "radius": 32.0,
+      "hp": 230.0,
+      "speed": 66.0,
+      "damage": 1.0,
+      "xp": 40,
+      "color": "#df725f",
+      "armored": false,
+      "hit_material": "flesh",
+      "push_factor": 0.14,
+      "sides": 8,
+      "ai": "boss"
+    },
+    {
+      "id": "corpse",
+      "name": "行尸",
+      "radius": 12.0,
+      "hp": 16.0,
+      "speed": 58.0,
+      "damage": 0.5,
+      "xp": 4,
+      "color": "#a9c198",
+      "armored": false,
+      "hit_material": "flesh",
+      "push_factor": 1.0,
+      "sides": 5,
+      "ai": "chaser"
+    },
+    {
+      "id": "splitter",
+      "name": "分裂体",
+      "radius": 16.0,
+      "hp": 26.0,
+      "speed": 52.0,
+      "damage": 0.5,
+      "xp": 3,
+      "color": "#b68ec0",
+      "armored": false,
+      "hit_material": "flesh",
+      "push_factor": 1.0,
+      "sides": 6,
+      "ai": "chaser",
+      "split_spawn": {
+        "enemy_id": "mini",
+        "spread": 18.0
+      }
+    },
+    {
+      "id": "guardian",
+      "name": "铁卫",
+      "radius": 21.0,
+      "hp": 58.0,
+      "speed": 36.0,
+      "damage": 1.0,
+      "xp": 7,
+      "color": "#ccac82",
+      "armored": true,
+      "hit_material": "metal",
+      "push_factor": 0.45,
+      "sides": 4,
+      "ai": "guardian"
+    },
+    {
+      "id": "mini",
+      "name": "幼体",
+      "radius": 8.0,
+      "hp": 8.0,
+      "speed": 92.0,
+      "damage": 0.4,
+      "xp": 1,
+      "color": "#dbb6e4",
+      "armored": false,
+      "hit_material": "flesh",
+      "push_factor": 1.0,
+      "sides": 5,
+      "ai": "chaser"
+    }
+  ],
+  "spawn_pool": [
+    "corpse", "wisp", "corpse", "wisp",
+    "caster", "charger", "splitter", "guardian",
+    "charger", "guardian"
+  ],
+  "boss_variants": [
+    {
+      "hp_base": 230.0,
+      "hp_per_depth": 150.0,
+      "speed": 66.0,
+      "summon_enemy_id": "wisp",
+      "summon_spread": 70.0,
+      "summon_cd": 5.2,
+      "summon_rage_cd": 3.4,
+      "summon_notice": "召唤"
+    },
+    {
+      "hp_base": 250.0,
+      "hp_per_depth": 150.0,
+      "speed": 54.0,
+      "summon_enemy_id": "mini",
+      "summon_spread": 50.0,
+      "summon_cd": 5.4,
+      "summon_rage_cd": 3.6,
+      "summon_notice": "孵化"
+    },
+    {
+      "hp_base": 290.0,
+      "hp_per_depth": 150.0,
+      "speed": 52.0,
+      "summon_enemy_id": "corpse",
+      "summon_spread": 60.0,
+      "summon_cd": 6.0,
+      "summon_rage_cd": 4.0,
+      "summon_notice": "唤骨"
+    }
+  ]
+}

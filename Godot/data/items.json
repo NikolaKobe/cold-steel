@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "lifesteal_ring",
+      "name": "吸血指环",
+      "effect": "命中吸血 +5%",
+      "price": 12,
+      "color": "#de7a81",
+      "modifiers": [
+        { "stat": "lifesteal", "op": "add", "value": 0.05 }
+      ]
+    },
+    {
+      "id": "long_bracer",
+      "name": "长臂护腕",
+      "effect": "攻击距离 +16%",
+      "price": 12,
+      "color": "#d1a477",
+      "modifiers": [
+        { "stat": "reach", "op": "add", "value": 0.16 }
+      ]
+    },
+    {
+      "id": "frost_jade",
+      "name": "霜纹玉",
+      "effect": "伤害 +15%",
+      "price": 14,
+      "color": "#87ceeb",
+      "art_cell": [0, 4],
+      "modifiers": [
+        { "stat": "damage", "op": "add", "value": 0.15 }
+      ]
+    },
+    {
+      "id": "iron_heart",
+      "name": "铁护心",
+      "effect": "生命上限 +1 并回满",
+      "price": 16,
+      "color": "#de7a81",
+      "modifiers": [
+        { "stat": "max_hp", "op": "add_cap_heal", "value": 1.0, "cap": 10.0 }
+      ]
+    },
+    {
+      "id": "wrath_eye",
+      "name": "暴虐之瞳",
+      "effect": "暴击率 +8%",
+      "price": 12,
+      "color": "#ee82ee",
+      "art_cell": [1, 4],
+      "modifiers": [
+        { "stat": "crit", "op": "add", "value": 0.08 }
+      ]
+    },
+    {
+      "id": "swift_heart",
+      "name": "迅捷之心",
+      "effect": "攻速 +12%",
+      "price": 13,
+      "color": "#99c898",
+      "modifiers": [
+        { "stat": "attack_speed", "op": "add", "value": 0.12 }
+      ]
+    },
+    {
+      "id": "snow_boots",
+      "name": "踏雪靴",
+      "effect": "移速 +12%",
+      "price": 10,
+      "color": "#a6cee2",
+      "modifiers": [
+        { "stat": "speed", "op": "add", "value": 0.12 }
+      ]
+    },
+    {
+      "id": "frost_talisman",
+      "name": "霜纹符",
+      "effect": "剑气宽度 +18%",
+      "price": 18,
+      "color": "#66e0f2",
+      "art_cell": [2, 3],
+      "requires_move": "wave",
+      "modifiers": [
+        { "stat": "wave_width", "op": "add", "value": 0.18 }
+      ]
+    }
+  ]
+}
