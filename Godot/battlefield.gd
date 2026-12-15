@@ -471,28 +471,32 @@ func _draw_branch_fx() -> void:
 		var t: float = clampf(player.slash_time / 0.34, 0.0, 1.0)
 		var dir: Vector2 = (player.slash_to - player.slash_from).normalized()
 		var perp := dir.orthogonal()
-		var head := player.slash_from + dir * 12.0
+		# 从消失点一直拉到落点，起点不再缩进
+		var head := player.slash_from
+		var tail := player.slash_to + dir * 8.0
 		var grow := 1.0 - t
 		# 纺锤形刀痕：两头收尖、中段最宽，比平行线像挥出来的
-		var waist := head.lerp(player.slash_to, 0.52)
-		var bulge := 13.0 * (0.55 + 0.45 * t)
+		var waist := head.lerp(tail, 0.5)
+		var bulge := 9.0 + minf(0.10 * head.distance_to(tail), 14.0) * (0.55 + 0.45 * t)
 		var husk := PackedVector2Array([
-			head + perp * 1.2, waist + perp * bulge, player.slash_to + perp * 0.6,
-			waist - perp * bulge, head - perp * 1.2])
-		draw_colored_polygon(husk, Color(1.0, 0.40, 0.32, 0.42 * t))
+			head + perp * 1.0, waist + perp * bulge, tail + perp * 0.4,
+			waist - perp * bulge, head - perp * 1.0])
+		draw_colored_polygon(husk, Color(0.86, 0.20, 0.18, 0.40 * t))
 		var core := PackedVector2Array([
-			head + perp * 0.6, waist + perp * bulge * 0.42, player.slash_to,
-			waist - perp * bulge * 0.42, head - perp * 0.6])
-		draw_colored_polygon(core, Color(1.0, 0.72, 0.62, 0.62 * t))
-		draw_line(head, player.slash_to, Color(1.0, 0.99, 0.95, 0.95 * t), 2.8, true)
+			head + perp * 0.5, waist + perp * bulge * 0.40, tail,
+			waist - perp * bulge * 0.40, head - perp * 0.5])
+		draw_colored_polygon(core, Color(1.0, 0.38, 0.30, 0.58 * t))
+		draw_line(head, tail, Color(1.0, 0.52, 0.40, 0.92 * t), 2.6, true)
+		# 起始点也点一下，明确这道痕是从哪儿拉过来的
+		draw_arc(head, 6.0 + 10.0 * grow, 0.0, TAU, 16, Color(1.0, 0.34, 0.26, 0.48 * t), 2.4, true)
 		# 落点：十字爆闪 + 向外扩散的环
 		draw_line(player.slash_to - perp * (26.0 + 34.0 * grow),
 			player.slash_to + perp * (26.0 + 34.0 * grow),
-			Color(1.0, 1.0, 0.96, 0.70 * t), 3.4 * t + 1.0, true)
+			Color(1.0, 0.46, 0.36, 0.72 * t), 3.4 * t + 1.0, true)
 		draw_arc(player.slash_to, 9.0 + 34.0 * grow, 0.0, TAU, 26,
-			Color(1.0, 0.70, 0.60, 0.55 * t), 3.6, true)
+			Color(1.0, 0.42, 0.32, 0.58 * t), 3.6, true)
 		draw_arc(player.slash_to, 4.0 + 16.0 * grow, 0.0, TAU, 20,
-			Color(1.0, 0.92, 0.85, 0.75 * t), 2.0, true)
+			Color(1.0, 0.66, 0.52, 0.78 * t), 2.0, true)
 	# 刀光跟着血脉变色：龙族偏金，魔族偏猩红，等级越高越浓
 	if run.swing.active:
 		var p: float = run.swing_progress()
@@ -580,20 +584,24 @@ func _draw_spin_ring(pos: Vector2) -> void:
 	# 环斩扫完一整圈后留下的圆环刀气，收尾时扩散淡出
 	var ring_fade := 1.0 - smoothstep(stroke_end, 1.0, progress)
 	var radius := 46.0 * (1.0 + 0.10 * (progress - stroke_end))
-	draw_arc(pos, radius, 0.0, TAU, 44, Color(0.55, 0.86, 1.0, 0.10 * ring_fade), 14.0, true)
-	draw_arc(pos, radius, 0.0, TAU, 44, Color(0.72, 0.92, 1.0, 0.42 * ring_fade), 4.5, true)
-	draw_arc(pos, radius, 0.0, TAU, 44, Color(1.0, 1.0, 1.0, 0.62 * ring_fade), 1.4, true)
+	var glow: Color = run.wave_color()
+	var deep := Color(glow.r * 0.72, glow.g * 0.62, glow.b * 0.62)
+	var core := Color(minf(1.0, glow.r * 1.12 + 0.06), minf(1.0, glow.g * 1.06 + 0.04), minf(1.0, glow.b * 1.02))
+	draw_arc(pos, radius, 0.0, TAU, 44, Color(deep.r, deep.g, deep.b, 0.10 * ring_fade), 14.0, true)
+	draw_arc(pos, radius, 0.0, TAU, 44, Color(glow.r, glow.g, glow.b, 0.42 * ring_fade), 4.5, true)
+	draw_arc(pos, radius, 0.0, TAU, 44, Color(core.r, core.g, core.b, 0.62 * ring_fade), 1.4, true)
 
 func _draw_spin_trail(pos: Vector2, frame: int, tint: Color) -> void:
 	var progress := run.swing_progress()
 	var side := float(run.swing.direction)
 	# 旋转气流线：绕身一圈的短弧，读感就是人甩着身体转了大半圈
 	var spin := KatanaRig.attack_angle(2, run.swing.angle, side, progress)
+	var swirl: Color = run.wave_color()
 	for i in 3:
 		var trail_angle := spin - 0.62 - 0.36 * float(i)
 		var radius := 25.0 + 3.4 * float(i)
 		draw_arc(pos, radius, trail_angle - 0.62, trail_angle, 14,
-			Color(0.84, 0.96, 1.0, 0.20 - 0.045 * float(i)), 2.0, true)
+			Color(swirl.r, swirl.g, swirl.b, 0.20 - 0.045 * float(i)), 2.0, true)
 	for i in range(1, 4):
 		var back := progress - 0.055 * float(i)
 		if back <= KatanaRig.STRIKE_FRAME_START:
