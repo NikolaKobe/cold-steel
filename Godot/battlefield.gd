@@ -593,7 +593,8 @@ func _draw_spider(enemy: Run.Enemy) -> void:
 			draw_arc(pos, r + 7.0, 0.0, TAU, 22, Color("#fac086"), 2.0, true)
 	# 头朝移动方向：贴图原本头朝下（+Y），转到 facing 上，转向用插值免得瞬跳
 	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
-	var target_spin := heading.angle() - PI * 0.5
+	# 只有左右走才转头；上下走回到贴图原本的朝向（头朝下）
+	var target_spin := -signf(heading.x) * PI * 0.5
 	enemy.spin = lerp_angle(enemy.spin, target_spin, 0.20)
 	var bob: float = SPIDER_BOB[frame] * enemy.stride * (side / 66.0)
 	draw_set_transform(pos + Vector2(0.0, bob), enemy.spin, Vector2.ONE)
