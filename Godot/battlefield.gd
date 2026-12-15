@@ -580,7 +580,10 @@ func _draw_spider(enemy: Run.Enemy) -> void:
 			return
 	var side := (2.9 if boss else 2.35) * r
 	side *= 1.0 - 0.45 * (1.0 - fade)
-	_draw_local_shadow(pos + Vector2(0.0, r * 0.5), side * 0.42, side * 0.15, 0.30 * fade)
+	_draw_local_shadow(pos + Vector2(0.0, r * 0.5), side * 0.42, side * 0.15, 0.42 * fade)
+	# 暗底上托一层淡暖光，让深色蜘蛛从地砖里浮出来
+	draw_circle(pos + Vector2(0.0, r * 0.42), side * 0.66,
+		Color(0.98, 0.92, 0.74, 0.055 * fade), true, -1.0, true)
 	if not dead:
 		if enemy.phase == 1:
 			draw_line(pos, pos + Vector2.from_angle(enemy.charge_angle) * (130.0 if r > 20.0 else 78.0),
@@ -593,10 +596,19 @@ func _draw_spider(enemy: Run.Enemy) -> void:
 	var lean := clampf(heading.x * mirror, -1.0, 1.0) * 0.06
 	var bob := sin(enemy.gait * 2.0) * 0.8 * enemy.stride
 	draw_set_transform(pos + Vector2(0.0, bob), lean, Vector2(mirror, 1.0))
-	var tint := Color.WHITE.lerp(ENEMY_COLORS[enemy.type], 0.42)
-	tint.a = fade
+	var tint := Color.WHITE.lerp(ENEMY_COLORS[enemy.type], 0.22 if boss else 0.60)
+	# 地砖本身偏暗，纯黑蜘蛛会糊进背景，整体提一点亮度再走
+	var boost := 1.10 if boss else 1.38
+	tint = Color(tint.r * boost, tint.g * (boost - 0.04), tint.b * (boost - 0.14), fade)
 	var body := side * (2.05 if boss else 1.95)
-	draw_texture_rect(tex, Rect2(-Vector2(body, body) * 0.5, Vector2(body, body)), false, tint)
+	var box := Rect2(-Vector2(body, body) * 0.5, Vector2(body, body))
+	# 淡描边：四正四斜各错开 1~2 px，把轮廓从地砖上衬出来
+	var halo := Color(0.93, 0.99, 0.95, 0.44 * fade)
+	var step_px := maxf(1.8, side * 0.062)
+	for direction in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1),
+			Vector2(0.7, 0.7), Vector2(-0.7, 0.7), Vector2(0.7, -0.7), Vector2(-0.7, -0.7)]:
+		draw_texture_rect(tex, Rect2(box.position + direction * step_px, box.size), false, halo)
+	draw_texture_rect(tex, box, false, tint)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# 六只脚：贴图自带腿，这里只在地上补一层随步态前后挪的脚掌影，走动时看得出来在迈步
 	if enemy.stride > 0.1:
