@@ -33,6 +33,7 @@ func _ready() -> void:
 	_register_keys(&"pause", [KEY_P, KEY_ESCAPE])
 	_register_keys(&"restart", [KEY_R])
 	_register_keys(&"dash", [KEY_SHIFT])
+	_register_keys(&"charge", [KEY_K])
 	var mouse := InputEventMouseButton.new()
 	mouse.button_index = MOUSE_BUTTON_LEFT
 	InputMap.action_add_event(&"confirm", mouse)
@@ -71,6 +72,8 @@ func _physics_process(dt: float) -> void:
 	var restart := Input.is_action_just_pressed(&"restart")
 	var dash_pressed := Input.is_action_just_pressed(&"dash")
 	var dash_held := Input.is_action_pressed(&"dash")
+	var charge_held := Input.is_action_pressed(&"charge") \
+		or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	var mouse_pos := get_local_mouse_position()
 	var aim_point := mouse_pos
 	var tap := Vector2(-1.0, -1.0)
@@ -89,8 +92,15 @@ func _physics_process(dt: float) -> void:
 		if touch.dash_held:
 			dash_held = true
 		touch.dash_ratio = clampf(1.0 - run.player.dash_cooldown / Run.DASH_COOLDOWN, 0.0, 1.0)
+		touch.charge_unlocked = run.player.level >= Run.MOVES[3].level
+		touch.charge_ratio = clampf(run.player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
+		if touch.charge_held:
+			charge_held = true
 		tap = touch.tap_pos
-		aim_point = _resolve_aim(touch.aim_vec)
+		var aim_dir: Vector2 = touch.aim_vec
+		if aim_dir == Vector2.ZERO and run.player.charging:
+			aim_dir = touch.move_vec
+		aim_point = _resolve_aim(aim_dir)
 		if tap.x >= 0.0:
 			if run.mode == Run.Mode.PAUSE:
 				pause = true
@@ -116,7 +126,7 @@ func _physics_process(dt: float) -> void:
 	var previous_room_revision := run.room_revision
 	var simulation_dt := combat_feedback.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
-		dash_pressed, dash_held)
+		dash_pressed, dash_held, charge_held)
 	if touch != null:
 		touch.clear_frame()
 	var room_changed := previous_room_revision != run.room_revision
@@ -173,7 +183,8 @@ func _draw_hud() -> void:
 	xp.size.x *= p.xp / p.xp_need
 	if xp.size.x > 0:
 		hud.draw_rect(xp, CYAN)
-	_center("第 %d 层 · %s" % [run.dungeon.depth + 1, Dungeon.THEMES[run.dungeon.depth]],
+	_center("第 %d 层 · %s" % [run.dungeon.depth + 1,
+		Dungeon.THEMES[run.dungeon.theme_at(run.dungeon.depth)]],
 		Vector2(480, 48), 23, TEXT)
 	_draw_minimap()
 	_draw_moves()

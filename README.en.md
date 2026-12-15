@@ -50,6 +50,7 @@ Run `--import` after changing any asset, otherwise the export reuses a stale imp
 | Move and aim | WASD or arrow keys to move, mouse to aim | Stick at the lower left, its direction is also the facing |
 | Start, attack, confirm | J, Space, or left click. Hold to repeat attacks | Slash button at the lower right, hold to keep attacking |
 | Dash and sprint | Shift | Dash button: tap to dash, hold to sprint |
+| Charged wave | Hold K or right mouse (from level 9) | Hold the Charge button, release at full to fire a wider wave |
 | Select reward | A / D or left / right arrows | Tap left or right |
 | Buy | J near an item | Tap an item while standing near it |
 | Pause or resume | P or Esc | Pause button at the top right |
@@ -57,7 +58,7 @@ Run `--import` after changing any asset, otherwise the export reuses a stale imp
 
 ## Dungeon and floor themes
 
-Each floor generates 6 to 11 rooms, growing with depth. Floor 1 is the Bloodstone Cavern, followed by the Spider Nest, Ossuary Altar, Molten Forge, Silk Gallery, Uncrowned Court, and the Broken Blade Depths.
+Each floor generates 6 to 11 rooms, growing with depth. Floor 1 is always the Bloodstone Cavern; floors 2 to 7 shuffle the Spider Nest, Ossuary Altar, Molten Forge, Silk Gallery, Uncrowned Court, and Broken Blade Depths, so every run looks different. Difficulty still scales with the floor number, only the setting changes.
 
 Every floor has one 798 x 456 hand-painted room image that already contains the brick walls, floor slabs, and corner clutter. Interior obstacles are single pieces of themed art laid over their collision area, and a handful of small props are scattered on the floor. Floor 1 also keeps its own large and small obstacle atlases. All interior blockers sit on a 2 x 2 tile grid so art and collision stay aligned.
 

@@ -12,6 +12,8 @@ const PAUSE_CENTER := Vector2(918.0, 88.0)
 const PAUSE_RADIUS := 24.0
 const DASH_CENTER := Vector2(714.0, 498.0)
 const DASH_RADIUS := 44.0
+const CHARGE_CENTER := Vector2(836.0, 342.0)
+const CHARGE_RADIUS := 38.0
 
 var move_vec := Vector2.ZERO
 var aim_vec := Vector2.ZERO
@@ -21,12 +23,17 @@ var pause_pressed := false
 var dash_held := false
 var dash_pressed := false
 var dash_ratio := 1.0
+var charge_held := false
+var charge_pressed := false
+var charge_unlocked := false
+var charge_ratio := 0.0
 var tap_pos := Vector2(-1.0, -1.0)
 var ui_mode := false
 
 var _move_finger := -1
 var _aim_finger := -1
 var _dash_finger := -1
+var _charge_finger := -1
 var _knob := Vector2.ZERO
 
 
@@ -41,6 +48,7 @@ func clear_frame() -> void:
 	attack_pressed = false
 	pause_pressed = false
 	dash_pressed = false
+	charge_pressed = false
 	tap_pos = Vector2(-1.0, -1.0)
 
 
@@ -79,6 +87,10 @@ func _handle_touch(index: int, pos: Vector2, pressed: bool) -> void:
 			_update_aim(pos)
 		elif pos.distance_to(PAUSE_CENTER) <= PAUSE_RADIUS * 1.70:
 			pause_pressed = true
+		elif charge_unlocked and pos.distance_to(CHARGE_CENTER) <= CHARGE_RADIUS * 1.32:
+			_charge_finger = index
+			charge_held = true
+			charge_pressed = true
 		elif pos.distance_to(DASH_CENTER) <= DASH_RADIUS * 1.28:
 			_dash_finger = index
 			dash_held = true
@@ -99,6 +111,9 @@ func _handle_touch(index: int, pos: Vector2, pressed: bool) -> void:
 		if index == _dash_finger:
 			_dash_finger = -1
 			dash_held = false
+		if index == _charge_finger:
+			_charge_finger = -1
+			charge_held = false
 
 
 func _handle_drag(index: int, pos: Vector2) -> void:
@@ -162,6 +177,23 @@ func _draw() -> void:
 	var dash_size := FONT.get_string_size(dash_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 26)
 	draw_string(FONT, DASH_CENTER + Vector2(-dash_size.x * 0.5, dash_size.y * 0.34), dash_label,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(0.90, 0.97, 1.0, 0.36 + 0.38 * heat))
+
+	# 蓄力（九级解锁）：按住蓄力，圆环读进度
+	if charge_unlocked:
+		var glow := 0.20 + 0.55 * charge_ratio
+		var charge_alpha := (0.34 if charge_held else 0.16) + 0.20 * charge_ratio
+		draw_circle(CHARGE_CENTER, CHARGE_RADIUS, Color(0.62, 0.91, 0.93, charge_alpha))
+		draw_arc(CHARGE_CENTER, CHARGE_RADIUS, 0.0, TAU, 48, Color(0.62, 0.91, 0.93, glow + 0.25), 2.0, true)
+		if charge_ratio > 0.001:
+			draw_arc(CHARGE_CENTER, CHARGE_RADIUS - 5.0, -PI * 0.5, -PI * 0.5 + TAU * charge_ratio, 44,
+				Color(0.90, 0.97, 1.0, 0.85), 3.0, true)
+		if charge_ratio >= 0.999:
+			draw_arc(CHARGE_CENTER, CHARGE_RADIUS + 3.0, -PI * 0.5, PI * 1.5, 44,
+				Color(1.0, 1.0, 1.0, 0.70), 2.0, true)
+		var charge_label := "蓄"
+		var charge_size := FONT.get_string_size(charge_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 26)
+		draw_string(FONT, CHARGE_CENTER + Vector2(-charge_size.x * 0.5, charge_size.y * 0.34), charge_label,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(0.90, 0.97, 1.0, 0.40 + 0.45 * charge_ratio))
 
 	# 暂停
 	draw_circle(PAUSE_CENTER, PAUSE_RADIUS, Color(0.05, 0.04, 0.08, 0.42))

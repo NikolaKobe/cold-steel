@@ -13,6 +13,11 @@ const DASH_DURATION := 0.16
 const DASH_COOLDOWN := 0.52
 const DASH_INVULNERABLE := 0.26
 const SPRINT_MULTIPLIER := 1.45
+# 九级解锁的蓄力：站定一秒后放出加宽剑气
+const CHARGE_TIME := 1.0
+const CHARGE_WIDTH := 1.65
+const CHARGE_DAMAGE := 1.45
+const CHARGE_OVERHOLD := 1.8
 # Melee contact starts once the corresponding pose is cutting rather than winding up.
 const MOVES := [
 	{"name": "月斩", "damage": 16.0, "cooldown": 0.50, "arc": 150.0, "reach": 46.0, "push": 96.0, "duration": 0.32, "contact_start": 0.29, "lunge": 96.0, "level": 1},
@@ -28,7 +33,7 @@ const ITEMS := [
 	{"name": "暴虐之瞳", "effect": "暴击率 +8%", "price": 12},
 	{"name": "迅捷之心", "effect": "攻速 +12%", "price": 13},
 	{"name": "踏雪靴", "effect": "移速 +12%", "price": 10},
-	{"name": "霜纹符", "effect": "剑气额外弹 +1", "price": 18},
+	{"name": "霜纹符", "effect": "剑气宽度 +18%", "price": 18},
 ]
 const ENEMY_STATS := [
 	Vector4(8, 9, 108, 0.5), Vector4(14, 30, 46, 0.75), Vector4(12, 20, 46, 0.5),
@@ -65,7 +70,9 @@ class Player:
 	var speed := 1.0
 	var crit := 0.1
 	var attack_speed := 1.0
-	var extra_waves := 0
+	var wave_width := 1.0
+	var charging := false
+	var charge_time := 0.0
 	var inventory: Array[int] = []
 	var dash_time := 0.0
 	var dash_cooldown := 0.0
@@ -105,6 +112,7 @@ class Shot:
 	var max_life := 4.5
 	var damage := 0.0
 	var color := Color.WHITE
+	var width := 1.0
 	var hits: Array[Enemy] = []
 
 class Swing:
@@ -114,6 +122,7 @@ class Swing:
 	var elapsed := 0.0
 	var direction := -1
 	var fired := false
+	var charged := false
 	var hits: Array[Enemy] = []
 
 var dungeon := Dungeon.new()
@@ -153,7 +162,7 @@ func start(seed_value: int) -> void:
 func _start_floor(depth: int) -> void:
 	dungeon.generate(depth, rng)
 	_enter_room(0, Dungeon.START)
-	_set_banner("第 %d 层 · %s" % [depth + 1, Dungeon.THEMES[depth]], 2.6)
+	_set_banner("第 %d 层 · %s" % [depth + 1, Dungeon.THEMES[dungeon.theme]], 2.6)
 
 func next_floor() -> void:
 	if dungeon.depth + 1 >= Dungeon.THEMES.size():
@@ -165,7 +174,7 @@ func next_floor() -> void:
 
 func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		confirm: bool, buy: bool, pause: bool, restart: bool, choice: int,
-		dash_pressed := false, dash_held := false) -> void:
+		dash_pressed := false, dash_held := false, charge_held := false) -> void:
 	movement_delta = Vector2.ZERO
 	match mode:
 		Mode.TITLE:
@@ -213,9 +222,34 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		player.cooldown = maxf(0.0, player.cooldown - dt)
 		player.dash_cooldown = maxf(0.0, player.dash_cooldown - dt)
 		player.dash_time = maxf(0.0, player.dash_time - dt)
+		# 蓄力：九级解锁，按住时站定；满一秒后松手放出加宽剑气，按住太久则自动放出
+		var can_charge: bool = player.level >= MOVES[3].level and not swing.active \
+			and player.cooldown <= 0.0 and player.dash_time <= 0.0
+		if charge_held and can_charge:
+			player.charging = true
+			player.charge_time = minf(player.charge_time + dt, CHARGE_OVERHOLD)
+			movement = Vector2.ZERO
+			if player.charge_time >= CHARGE_OVERHOLD:
+				player.charging = false
+				player.charge_time = 0.0
+				start_swing(3)
+				swing.charged = true
+		else:
+			if player.charging and player.charge_time >= CHARGE_TIME:
+				# 蓄满后松手就放；一直按着则在超时后自动放出
+				player.charging = false
+				player.charge_time = 0.0
+				start_swing(3)
+				swing.charged = true
+			elif player.charging:
+				player.charging = false
+				player.charge_time = 0.0
+		if player.charging:
+			dash_pressed = false
+			attack = false
 		if dash_pressed and player.dash_cooldown <= 0.0:
 			_start_dash(movement)
-		player.sprinting = dash_held and player.dash_time <= 0.0
+		player.sprinting = dash_held and player.dash_time <= 0.0 and not player.charging
 		var before_movement := player.pos
 		if player.dash_time > 0.0:
 			player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS,
@@ -393,7 +427,7 @@ func apply_item(item: int) -> void:
 		4: player.crit += 0.08
 		5: player.attack_speed += 0.12
 		6: player.speed += 0.12
-		7: player.extra_waves += 1
+		7: player.wave_width += 0.18
 	notice.emit(player.pos, "获得 " + ITEMS[item].name, Color.PALE_GREEN)
 
 func start_swing(move: int) -> void:
@@ -403,6 +437,7 @@ func start_swing(move: int) -> void:
 	swing.elapsed = 0.0
 	swing.direction *= -1
 	swing.fired = false
+	swing.charged = false
 	swing.hits.clear()
 	player.cooldown = MOVES[move].cooldown / player.attack_speed
 	player.next_move = (move + 1) % MOVES.size()
@@ -436,13 +471,15 @@ func update_swing(dt: float) -> void:
 		player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(swing.angle) * step)
 	if swing.move == 3 and not swing.fired and progress > 0.30:
 		swing.fired = true
-		for i in range(player.extra_waves + 1):
-			var angle := swing.angle + 0.17 * float((i + 1) >> 1) * (1.0 if i % 2 else -1.0)
-			var damage: float = MOVES[3].damage * _damage_multiplier() * 1.15
-			if rng.randf() < player.crit:
-				damage *= 2.0
-			waves.append(_make_shot(player.pos + Vector2.from_angle(angle) * 28.0,
-				angle, 580.0, damage, Color.PALE_TURQUOISE, 1.15))
+		var angle := swing.angle
+		var width: float = player.wave_width * (CHARGE_WIDTH if swing.charged else 1.0)
+		var damage: float = MOVES[3].damage * _damage_multiplier() * (CHARGE_DAMAGE if swing.charged else 1.15)
+		if rng.randf() < player.crit:
+			damage *= 2.0
+		var wave := _make_shot(player.pos + Vector2.from_angle(angle) * 28.0,
+			angle, 580.0, damage, Color.PALE_TURQUOISE, 1.15)
+		wave.width = width
+		waves.append(wave)
 	if progress >= 1.0:
 		swing.active = false
 
@@ -508,7 +545,8 @@ func update_waves(dt: float) -> void:
 			if bullet.pos.distance_to(wave.pos) < 26.0:
 				bullet.life = 0.0
 		for enemy in enemies:
-			if enemy.hp > 0.0 and enemy not in wave.hits and enemy.pos.distance_to(wave.pos) <= 28.0 + enemy.radius:
+			if enemy.hp > 0.0 and enemy not in wave.hits \
+					and enemy.pos.distance_to(wave.pos) <= 28.0 * sqrt(wave.width) + enemy.radius:
 				wave.hits.append(enemy)
 				damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false)
 

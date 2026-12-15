@@ -50,10 +50,16 @@ var rooms: Array[Room] = []
 var tiles := PackedByteArray()
 var index := 0
 var depth := 0
+var theme := 0
 var door_open := false
+# 第 2 层往后的层主题每局重新洗牌：难度仍按层数递增，环境美术换成另一套
+var theme_order: Array[int] = [0, 1, 2, 3, 4, 5, 6]
 
 func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 	depth = floor_index
+	if depth == 0:
+		_roll_themes(rng)
+	theme = theme_at(depth)
 	rooms.clear()
 	var cell := Vector2i(2, 1)
 	var occupied := {cell: 0}
@@ -108,6 +114,18 @@ func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 			_place_bloodstone_obstacles(room, layout_rng)
 	enter(0)
 
+func _roll_themes(rng: RandomNumberGenerator) -> void:
+	# 第一层固定血石地窟，其余六个主题洗牌后依次排进第 2~7 层
+	theme_order = [0]
+	var pool: Array[int] = [1, 2, 3, 4, 5, 6]
+	while not pool.is_empty():
+		theme_order.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
+
+func theme_at(floor_index: int) -> int:
+	if theme_order.size() < THEMES.size():
+		return clampi(floor_index, 0, THEMES.size() - 1)
+	return theme_order[clampi(floor_index, 0, theme_order.size() - 1)]
+
 func _place_bloodstone_obstacles(room: Room, rng: RandomNumberGenerator) -> void:
 	var singles := range(BLOODSTONE_SINGLE_COUNT)
 	var large_variants := range(4)
@@ -145,12 +163,12 @@ func enter(room_index: int) -> void:
 				_set_tile(cell, Tile.DOOR)
 
 	var room := rooms[index]
-	if depth == 0:
+	if theme == 0:
 		for obstacle: Obstacle in room.obstacles:
 			_fill(obstacle.area, Tile.WALL)
-	elif depth < BLOCKERS.size():
+	elif theme < BLOCKERS.size():
 		room.obstacles.clear()
-		var table: Array = BLOCKERS[depth]
+		var table: Array = BLOCKERS[theme]
 		for i in table.size():
 			var area: Rect2i = table[i]
 			room.obstacles.append(Obstacle.new(area, i))
@@ -164,7 +182,7 @@ func enter(room_index: int) -> void:
 	_ensure_decor(room)
 
 func _ensure_decor(room: Room) -> void:
-	if depth == 0 or room.decor.size() > 0:
+	if theme == 0 or room.decor.size() > 0:
 		return
 	var layout := RandomNumberGenerator.new()
 	layout.seed = hash([depth, room.cell, 913])

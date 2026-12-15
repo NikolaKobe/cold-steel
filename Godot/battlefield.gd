@@ -150,17 +150,18 @@ func _draw_room() -> void:
 	if run.dungeon.rooms.is_empty():
 		return
 	var depth: int = run.dungeon.depth
-	var base: Color = FLOOR_COLORS[depth]
+	var theme: int = run.dungeon.theme_at(depth)
+	var base: Color = FLOOR_COLORS[theme]
 	var tile_size := Vector2.ONE * Dungeon.TILE_SIZE
 	var bounds := Rect2(Dungeon.ORIGIN, Vector2(Dungeon.SIZE) * tile_size)
 	var room: Dungeon.Room = run.dungeon.rooms[run.dungeon.index]
 	var room_art: Texture2D = null
 	var room_prop: Texture2D = null
-	if depth > 0 and depth < ROOM_ART.size():
-		room_art = ROOM_ART[depth]
-		room_prop = ROOM_PROP[depth]
+	if theme > 0 and theme < ROOM_ART.size():
+		room_art = ROOM_ART[theme]
+		room_prop = ROOM_PROP[theme]
 	background.draw_rect(bounds.grow(3), base.lightened(0.20), false, 3)
-	if depth == 0:
+	if theme == 0:
 		background.draw_texture_rect(BLOODSTONE_ROOM, bounds, false)
 		for obstacle: Dungeon.Obstacle in room.obstacles:
 			var area := obstacle.area
@@ -243,6 +244,8 @@ func _draw() -> void:
 	for wave in run.waves:
 		_draw_wave(wave)
 	_draw_player()
+	if run.player.charging:
+		_draw_charge()
 	combat_feedback.draw_impacts(self)
 	for message in messages:
 		var color := Color(message.color, 1.0 - message.age / 0.8)
@@ -261,8 +264,9 @@ func _draw_wave(wave: Run.Shot) -> void:
 		return
 	var tint: Color = wave.color.lerp(Color("#4fd7ff"), 0.55)
 	var grow := lerpf(0.72, 1.0, ease(clampf(age * 2.6, 0.0, 1.0), 0.4))
-	var radius := 44.0 * grow
+	var radius := 44.0 * grow * wave.width
 	var span := 1.12 + 0.10 * grow
+	var girth := clampf(0.80 + 0.20 * wave.width, 0.8, 1.5)
 	var center := wave.pos - dir * radius * 0.84
 	# 拖尾：三片越落越淡的残影，跟在刀气后面
 	for i in range(3, 0, -1):
@@ -270,9 +274,9 @@ func _draw_wave(wave: Run.Shot) -> void:
 		_blade_petal(center - dir * (6.0 + 7.0 * drift), radius * (1.0 - 0.05 * drift),
 			angle, span * (0.88 - 0.05 * drift), tint, fade * (0.15 / drift), 13.0 - 1.5 * drift)
 	# 外层辉光
-	_blade_petal(center, radius + 4.0, angle, span * 1.04, tint, fade * 0.22, 30.0)
+	_blade_petal(center, radius + 4.0, angle, span * 1.04, tint, fade * 0.22, 30.0 * girth)
 	# 主体
-	_blade_petal(center, radius, angle, span, tint, fade, 17.0)
+	_blade_petal(center, radius, angle, span, tint, fade, 17.0 * girth)
 	# 内芯白光：只在中段，薄薄一条
 	draw_arc(center, radius - 5.0, angle - span * 0.58, angle + span * 0.58, 22,
 		Color(1.0, 1.0, 1.0, 0.60 * fade), 1.6, true)
@@ -318,6 +322,31 @@ func _blade_petal(center: Vector2, radius: float, angle: float, span: float,
 		draw_primitive(PackedVector2Array([inner[i], outer[i + 1], inner[i + 1]]),
 			PackedColorArray([i0, o1, i1]),
 			PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
+
+func _draw_charge() -> void:
+	var pos := run.player.pos
+	var ratio := clampf(run.player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
+	var tint := Color("#7fe7ff")
+	# 收拢的光环：越接近满蓄越收紧越亮
+	for i in 3:
+		var radius := lerpf(54.0 - 9.0 * float(i), 18.0, ratio)
+		draw_arc(pos, radius, 0.0, TAU, 40, Color(tint, 0.10 + 0.18 * ratio), 2.0, true)
+	var spin := fmod(run.time * 5.0, TAU)
+	for i in 6:
+		var angle := spin + TAU * float(i) / 6.0
+		var inner := pos + Vector2.from_angle(angle) * (46.0 - 24.0 * ratio)
+		draw_line(inner, inner + Vector2.from_angle(angle + 1.2) * (10.0 + 8.0 * ratio),
+			Color(tint, 0.22 + 0.35 * ratio), 2.0, true)
+	# 头顶蓄力条
+	var bar := Rect2(pos + Vector2(-31.0, -46.0), Vector2(62.0, 6.0))
+	draw_rect(bar.grow(2.0), Color(0.03, 0.04, 0.07, 0.85))
+	draw_rect(bar, Color(0.14, 0.20, 0.26, 0.92))
+	var filled := bar
+	filled.size.x = bar.size.x * ratio
+	if filled.size.x > 0.0:
+		draw_rect(filled, tint.lerp(Color.WHITE, ratio * 0.75))
+	if ratio >= 0.999:
+		draw_rect(bar.grow(3.0), Color(1, 1, 1, 0.60), false, 1.5)
 
 func _draw_player() -> void:
 	var player := run.player
@@ -473,6 +502,8 @@ func _show_attack_pose() -> bool:
 	return run.swing.active and run.swing_progress() < KatanaRig.RETURN_TO_HELD
 
 func _swordsman_frame() -> int:
+	if run.player.charging:
+		return 5
 	if _show_attack_pose():
 		var progress := run.swing_progress()
 		if progress < KatanaRig.STRIKE_FRAME_START:
