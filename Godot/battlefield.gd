@@ -125,6 +125,9 @@ func refresh(dt: float) -> void:
 	if open_doors != run.dungeon.door_open:
 		open_doors = run.dungeon.door_open
 		background.queue_redraw()
+	for egg: Dungeon.Egg in run.dungeon.rooms[run.dungeon.index].eggs:
+		egg.flash = maxf(0.0, egg.flash - dt)
+		egg.break_time = maxf(0.0, egg.break_time - dt)
 	if run.mode in [Run.Mode.PLAY, Run.Mode.OVER, Run.Mode.WIN]:
 		for i in range(messages.size() - 1, -1, -1):
 			messages[i].age += dt
@@ -179,14 +182,15 @@ func _draw_room() -> void:
 			var side := 46.0 + float((cell.x * 3 + cell.y * 5) % 3) * 8.0
 			_draw_ground_shadow(center, side * 0.34, side * 0.11, 0.20)
 			_draw_theme_prop(room_prop, center, side, 0.0, (cell.x + cell.y) % 2 == 0, 0.52, 0.60)
-		# 阻挡物：整块主题美术直接罩住碰撞区
-		for obstacle: Dungeon.Obstacle in room.obstacles:
-			var area := obstacle.area
-			var center := Dungeon.ORIGIN + (Vector2(area.position) + Vector2(area.size) * 0.5) * tile_size
-			var side := float(maxi(area.size.x, area.size.y)) * tile_size.x + 42.0
-			var spin := float((area.position.x * 3 + area.position.y) % 2) * PI
-			_draw_ground_shadow(center, side * 0.62, side * 0.20, 0.34)
-			_draw_theme_prop(room_prop, center, side, spin, (area.position.x * 5 + area.position.y) % 2 == 1, 1.0, 1.0)
+		# 蛛巢的阻挡物本身就是大蜘蛛卵，交给 _draw_eggs 统一绘制
+		if theme != 1:
+			for obstacle: Dungeon.Obstacle in room.obstacles:
+				var area := obstacle.area
+				var center := Dungeon.ORIGIN + (Vector2(area.position) + Vector2(area.size) * 0.5) * tile_size
+				var side := float(maxi(area.size.x, area.size.y)) * tile_size.x + 42.0
+				var spin := float((area.position.x * 3 + area.position.y) % 2) * PI
+				_draw_ground_shadow(center, side * 0.62, side * 0.20, 0.34)
+				_draw_theme_prop(room_prop, center, side, spin, (area.position.x * 5 + area.position.y) % 2 == 1, 1.0, 1.0)
 		# 四角再压一层极轻的暗场，让视线收到中间
 		var shade := Color(0, 0, 0, 0.12)
 		background.draw_rect(Rect2(bounds.position, Vector2(bounds.size.x, 26)), shade)
@@ -233,6 +237,7 @@ func _draw_theme_prop(tex: Texture2D, center: Vector2, side: float, rotation: fl
 func _draw() -> void:
 	if run.dungeon.rooms.is_empty():
 		return
+	_draw_eggs()
 	for pickup: Dictionary in run.dungeon.rooms[run.dungeon.index].pickups:
 		_draw_pickup(pickup)
 	for enemy in run.enemies:
@@ -558,6 +563,67 @@ func draw_ellipse_shadow(pos: Vector2, radius: float) -> void:
 	draw_set_transform(pos + Vector2(0, radius * 0.45), 0.0, Vector2(1.0, 0.46))
 	draw_circle(Vector2.ZERO, radius, Color(0.03, 0.02, 0.05, 0.7))
 	draw_set_transform(Vector2.ZERO)
+
+func _draw_eggs() -> void:
+	var tex: Texture2D = ROOM_PROP[1]
+	if tex == null:
+		return
+	for egg: Dungeon.Egg in run.dungeon.rooms[run.dungeon.index].eggs:
+		if egg.broken:
+			if egg.break_time > 0.0:
+				# 打碎：扩散的体液环 + 溅出的卵壳
+				var t := 1.0 - egg.break_time / 0.5
+				var fade := 1.0 - t
+				draw_circle(egg.pos, egg.side * (0.30 + 0.40 * t),
+					Color(0.52, 0.70, 0.50, 0.24 * fade), true, -1.0, true)
+				draw_arc(egg.pos, egg.side * (0.34 + 0.42 * t), 0.0, TAU, 24,
+					Color(0.72, 0.84, 0.66, 0.35 * fade), 2.0, true)
+				for i in 7:
+					var angle := TAU * float(i) / 7.0 + t * 1.6
+					var splash := egg.pos + Vector2.from_angle(angle) * egg.side * (0.26 + 0.52 * t)
+					draw_circle(splash, 2.6 * fade + 0.6,
+						Color(0.93, 0.94, 0.86, 0.60 * fade), true, -1.0, true)
+			continue
+		var big: bool = egg.area.size.x > 0
+		var near: bool = egg.pos.distance_to(run.player.pos) < 150.0
+		_draw_local_shadow(egg.pos, egg.side * 0.34, egg.side * 0.12, 0.26)
+		if not big:
+			# 小卵给一圈极淡的活性光，大卵只当环境物，靠裂纹和白闪表态
+			var pulse := 0.5 + 0.5 * sin(run.time * 3.0 + egg.pos.x * 0.05)
+			draw_arc(egg.pos, egg.side * 0.40, 0.0, TAU, 26,
+				Color(0.70, 0.92, 0.62, 0.07 + 0.07 * pulse), 1.3, true)
+		var factor := egg.side / float(tex.get_width())
+		draw_set_transform(egg.pos, egg.spin, Vector2(factor, factor))
+		draw_texture(tex, -tex.get_size() * 0.5)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		# 每挨一刀补一道裂纹
+		var cracks: int = 4 - egg.hp
+		for i in cracks:
+			var angle := egg.spin + TAU * float(i) / 4.0 + 0.6
+			var start := egg.pos + Vector2.from_angle(angle) * egg.side * 0.10
+			var mid := egg.pos + Vector2.from_angle(angle + 0.5) * egg.side * 0.22
+			var tail := egg.pos + Vector2.from_angle(angle - 0.2) * egg.side * 0.34
+			draw_line(start, mid, Color(0.12, 0.14, 0.13, 0.55), 1.4, true)
+			draw_line(mid, tail, Color(0.12, 0.14, 0.13, 0.45), 1.2, true)
+		if egg.flash > 0.0:
+			draw_circle(egg.pos, egg.side * 0.33,
+				Color(1.0, 1.0, 1.0, 0.30 * egg.flash / 0.16), true, -1.0, true)
+		# 剩余耐久：靠近了才亮四颗小点，免得住满一层全是标记
+		if near or egg.hp < 4:
+			var dot_y := egg.pos.y - egg.side * 0.36
+			for i in 4:
+				var dot := Vector2(egg.pos.x + (float(i) - 1.5) * 7.0, dot_y)
+				if i < egg.hp:
+					draw_circle(dot, 2.1, Color(0.96, 0.99, 0.90, 0.85), true, -1.0, true)
+				else:
+					draw_circle(dot, 1.7, Color(0.20, 0.26, 0.22, 0.45), true, -1.0, true)
+
+func _draw_local_shadow(center: Vector2, half_width: float, half_height: float, alpha: float) -> void:
+	var points := PackedVector2Array()
+	for i in 24:
+		var angle := TAU * float(i) / 24.0
+		points.append(center + Vector2(cos(angle) * half_width, sin(angle) * half_height + half_height * 1.05))
+	draw_colored_polygon(points, Color(0, 0, 0, alpha))
 
 func _draw_pickup(pickup: Dictionary) -> void:
 	var pos: Vector2 = pickup.pos

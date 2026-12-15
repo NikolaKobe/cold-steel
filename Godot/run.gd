@@ -114,6 +114,7 @@ class Shot:
 	var color := Color.WHITE
 	var width := 1.0
 	var hits: Array[Enemy] = []
+	var egg_hits: Array = []
 
 class Swing:
 	var active := false
@@ -124,6 +125,7 @@ class Swing:
 	var fired := false
 	var charged := false
 	var hits: Array[Enemy] = []
+	var egg_hits: Array = []
 
 var dungeon := Dungeon.new()
 var player := Player.new()
@@ -252,8 +254,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		player.sprinting = dash_held and player.dash_time <= 0.0 and not player.charging
 		var before_movement := player.pos
 		if player.dash_time > 0.0:
-			player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS,
-				player.dash_dir * DASH_SPEED * dt)
+			player.pos = _move_player(player.dash_dir * DASH_SPEED * dt)
 			player.dash_trail.append(player.pos)
 			if player.dash_trail.size() > 8:
 				player.dash_trail.pop_front()
@@ -262,8 +263,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			if movement.length() > 0.2:
 				player.move_dir = movement.normalized()
 			var stride := SPRINT_MULTIPLIER if player.sprinting else 1.0
-			player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS,
-				movement.normalized() * 148.0 * player.speed * stride * dt)
+			player.pos = _move_player(movement.normalized() * 148.0 * player.speed * stride * dt)
 		movement_delta = player.pos - before_movement
 		player.aim = (aim_point - player.pos).angle()
 		if attack and not swing.active and player.cooldown <= 0.0:
@@ -315,7 +315,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 		Dungeon.Kind.BOSS:
 			var position := _boss_position(player.pos)
 			var boss := spawn_enemy(EnemyType.BOSS, position)
-			if dungeon.depth == 0:
+			if dungeon.theme == 0:
 				boss.display_name = "屠夫"
 			var variant := dungeon.depth % 3
 			boss.max_hp = [230.0, 250.0, 290.0][variant] + 150.0 * dungeon.depth
@@ -439,6 +439,7 @@ func start_swing(move: int) -> void:
 	swing.fired = false
 	swing.charged = false
 	swing.hits.clear()
+	swing.egg_hits.clear()
 	player.cooldown = MOVES[move].cooldown / player.attack_speed
 	player.next_move = (move + 1) % MOVES.size()
 	player.last_attack = time
@@ -466,6 +467,11 @@ func update_swing(dt: float) -> void:
 			var crit := rng.randf() < player.crit
 			var damage: float = move.damage * _damage_multiplier() * (2.0 if crit else 1.0)
 			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit)
+		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
+			if egg.broken or egg in swing.egg_hits or not _in_swing(egg.pos, egg.radius, reach, half_arc):
+				continue
+			swing.egg_hits.append(egg)
+			_damage_egg(egg)
 	if progress < 0.55:
 		var step: float = move.lunge * sin(PI * progress / 0.55) * dt
 		player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(swing.angle) * step)
@@ -482,6 +488,37 @@ func update_swing(dt: float) -> void:
 		waves.append(wave)
 	if progress >= 1.0:
 		swing.active = false
+
+func _damage_egg(egg: Dungeon.Egg) -> void:
+	egg.hp -= 1
+	egg.flash = 0.16
+	if egg.hp <= 0:
+		egg.broken = true
+		egg.break_time = 0.5
+		if egg.area.size.x > 0:
+			# 大蜘蛛卵破了要一起清掉碰撞
+			dungeon.open_area(egg.area)
+			player.coins += 1
+
+func _egg_blocks(position: Vector2) -> bool:
+	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
+		if egg.broken:
+			continue
+		if position.distance_to(egg.pos) < PLAYER_RADIUS + egg.radius:
+			return true
+	return false
+
+func _move_player(motion: Vector2) -> Vector2:
+	var target := dungeon.move_circle(player.pos, PLAYER_RADIUS, motion)
+	if not _egg_blocks(target):
+		return target
+	var slide := dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2(motion.x, 0.0))
+	if not _egg_blocks(slide):
+		return slide
+	slide = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2(0.0, motion.y))
+	if not _egg_blocks(slide):
+		return slide
+	return player.pos
 
 func _start_dash(movement: Vector2) -> void:
 	if player.hp <= 0.0:
@@ -549,6 +586,12 @@ func update_waves(dt: float) -> void:
 					and enemy.pos.distance_to(wave.pos) <= 28.0 * sqrt(wave.width) + enemy.radius:
 				wave.hits.append(enemy)
 				damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false)
+		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
+			if egg.broken or egg in wave.egg_hits \
+					or egg.pos.distance_to(wave.pos) > 22.0 * sqrt(wave.width) + egg.radius:
+				continue
+			wave.egg_hits.append(egg)
+			_damage_egg(egg)
 
 func hurt_player(damage: float) -> void:
 	if player.invulnerable > 0.0 or player.hp <= 0.0:

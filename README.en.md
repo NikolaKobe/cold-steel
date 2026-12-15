@@ -58,7 +58,9 @@ Run `--import` after changing any asset, otherwise the export reuses a stale imp
 
 ## Dungeon and floor themes
 
-Each floor generates 6 to 11 rooms, growing with depth. Floor 1 is always the Bloodstone Cavern; floors 2 to 7 shuffle the Spider Nest, Ossuary Altar, Molten Forge, Silk Gallery, Uncrowned Court, and Broken Blade Depths, so every run looks different. Difficulty still scales with the floor number, only the setting changes.
+Each floor generates 6 to 11 rooms, growing with depth. Floor 1 is always the Spider Nest; floors 2 to 7 shuffle the Bloodstone Cavern, Ossuary Altar, Molten Forge, Silk Gallery, Uncrowned Court, and Broken Blade Depths, so every run looks different. Difficulty still scales with the floor number, only the setting changes.
+
+The Spider Nest scatters egg sacs through its rooms: the four large clusters are blockers, and every room also grows 0 to 4 smaller sacs. All of them break in four hits, a shattered large sac opens the tiles it occupied and drops a coin, and broken sacs never regrow during the run.
 
 Every floor has one 798 x 456 hand-painted room image that already contains the brick walls, floor slabs, and corner clutter. Interior obstacles are single pieces of themed art laid over their collision area, and a handful of small props are scattered on the floor. Floor 1 also keeps its own large and small obstacle atlases. All interior blockers sit on a 2 x 2 tile grid so art and collision stay aligned.
 

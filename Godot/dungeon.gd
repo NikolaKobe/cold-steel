@@ -31,6 +31,17 @@ class Obstacle:
 		area = footprint
 		variant = art_variant
 
+class Egg:
+	var pos := Vector2.ZERO
+	var area := Rect2i()
+	var side := 76.0
+	var radius := 22.0
+	var spin := 0.0
+	var hp := 4
+	var broken := false
+	var flash := 0.0
+	var break_time := 0.0
+
 class Room:
 	var cell: Vector2i
 	var kind: int
@@ -41,6 +52,8 @@ class Room:
 	var pickups: Array[Dictionary] = []
 	var obstacles: Array[Obstacle] = []
 	var decor: Array[Vector2i] = []
+	var eggs: Array[Egg] = []
+	var eggs_rolled := false
 
 	func _init(location: Vector2i, room_kind: int) -> void:
 		cell = location
@@ -53,12 +66,14 @@ var depth := 0
 var theme := 0
 var door_open := false
 # 第 2 层往后的层主题每局重新洗牌：难度仍按层数递增，环境美术换成另一套
-var theme_order: Array[int] = [0, 1, 2, 3, 4, 5, 6]
+var theme_order: Array[int] = [1, 0, 2, 3, 4, 5, 6]
+var map_seed := 0
 
 func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 	depth = floor_index
 	if depth == 0:
 		_roll_themes(rng)
+	map_seed = rng.seed
 	theme = theme_at(depth)
 	rooms.clear()
 	var cell := Vector2i(2, 1)
@@ -107,7 +122,7 @@ func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 		if rooms[rest].kind == Kind.FIGHT:
 			rooms[rest].kind = Kind.REST
 	rooms[0].cleared = depth > 0
-	if depth == 0:
+	if theme == 0:
 		var layout_rng := RandomNumberGenerator.new()
 		for room in rooms:
 			layout_rng.seed = hash([rng.seed, room.cell])
@@ -115,9 +130,9 @@ func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 	enter(0)
 
 func _roll_themes(rng: RandomNumberGenerator) -> void:
-	# 第一层固定血石地窟，其余六个主题洗牌后依次排进第 2~7 层
-	theme_order = [0]
-	var pool: Array[int] = [1, 2, 3, 4, 5, 6]
+	# 第一层固定蛛巢深渊，其余六个主题洗牌后依次排进第 2~7 层
+	theme_order = [1]
+	var pool: Array[int] = [0, 2, 3, 4, 5, 6]
 	while not pool.is_empty():
 		theme_order.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
 
@@ -172,14 +187,77 @@ func enter(room_index: int) -> void:
 		for i in table.size():
 			var area: Rect2i = table[i]
 			room.obstacles.append(Obstacle.new(area, i))
-			_fill(area, Tile.WALL)
+			if not _broken_egg_at(room, area):
+				_fill(area, Tile.WALL)
 	else:
 		for y in range(1, 4):
 			for x in range(1, 5 - y):
 				for mirrored_x in [x, SIZE.x - 1 - x]:
 					for mirrored_y in [y, SIZE.y - 1 - y]:
 						_set_tile(Vector2i(mirrored_x, mirrored_y), Tile.WALL)
+	_ensure_eggs(room)
 	_ensure_decor(room)
+
+func _broken_egg_at(room: Room, area: Rect2i) -> bool:
+	for egg: Egg in room.eggs:
+		if egg.area == area and egg.broken:
+			return true
+	return false
+
+func open_area(area: Rect2i) -> void:
+	_fill(area, Tile.FLOOR)
+
+func _ensure_eggs(room: Room) -> void:
+	if theme != 1 or room.eggs_rolled:
+		return
+	room.eggs_rolled = true
+	var layout := RandomNumberGenerator.new()
+	layout.seed = hash([map_seed, depth, room.cell, 517])
+	var blocked: Array[Rect2] = []
+	# 布置好的阻挡物就是大蜘蛛卵，一起登记成可破坏的卵
+	for obstacle: Obstacle in room.obstacles:
+		var rect := Rect2(ORIGIN + Vector2(obstacle.area.position) * TILE_SIZE,
+			Vector2(obstacle.area.size) * TILE_SIZE)
+		blocked.append(rect.grow(14.0))
+		var big := Egg.new()
+		big.pos = rect.get_center()
+		big.side = 118.0
+		big.radius = 38.0
+		big.area = obstacle.area
+		room.eggs.append(big)
+	var wanted := layout.randi_range(0, 4)
+	var guard := 0
+	var smalls := 0
+	while smalls < wanted and guard < 400:
+		guard += 1
+		var side := layout.randf_range(58.0, 104.0)
+		var radius := side * 0.30
+		var pos := Vector2(
+			layout.randf_range(ORIGIN.x + 48.0, ORIGIN.x + SIZE.x * TILE_SIZE - 48.0),
+			layout.randf_range(ORIGIN.y + 48.0, ORIGIN.y + SIZE.y * TILE_SIZE - 48.0))
+		if pos.distance_to(CENTER) < 84.0 or pos.distance_to(START) < 84.0:
+			continue
+		if tile_at(cell_at(pos)) != Tile.FLOOR:
+			continue
+		var free := true
+		for area: Rect2 in blocked:
+			if area.has_point(pos):
+				free = false
+				break
+		if free:
+			for other: Egg in room.eggs:
+				if pos.distance_to(other.pos) < (side + other.side) * 0.55:
+					free = false
+					break
+		if not free:
+			continue
+		var egg := Egg.new()
+		egg.pos = pos
+		egg.side = side
+		egg.radius = radius
+		egg.spin = layout.randf_range(-0.10, 0.10)
+		room.eggs.append(egg)
+		smalls += 1
 
 func _ensure_decor(room: Room) -> void:
 	if theme == 0 or room.decor.size() > 0:
