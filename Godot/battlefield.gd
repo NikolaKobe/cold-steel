@@ -11,14 +11,26 @@ const BLOODSTONE_PROPS = preload("res://assets/bloodstone-obstacles.png")
 const BLOODSTONE_SMALL_PROPS = preload("res://assets/bloodstone-small-obstacles.png")
 const PRISON_GATES = preload("res://assets/prison-gates.png")
 # 每层一张完整房间底图（含主题装饰），配一套同主题的阻挡物
-const ROOM_ART := [
-	null,
-	preload("res://assets/room-cobweb.png"),
-	preload("res://assets/room-ossuary.png"),
-	preload("res://assets/room-forge.png"),
-	preload("res://assets/room-silk.png"),
-	preload("res://assets/room-throne.png"),
-	preload("res://assets/room-blade.png"),
+const ROOM_SETS := [
+	[],  # 血石地窟是整图底板，不在随机池里
+	[
+		preload("res://assets/room-cobweb-0.png"), preload("res://assets/room-cobweb-1.png"), preload("res://assets/room-cobweb-2.png"), preload("res://assets/room-cobweb-3.png"), preload("res://assets/room-cobweb-4.png"), preload("res://assets/room-cobweb-5.png"), preload("res://assets/room-cobweb-6.png"), preload("res://assets/room-cobweb-7.png"), preload("res://assets/room-cobweb-8.png"), preload("res://assets/room-cobweb-9.png")
+	],  # room-cobweb
+	[
+		preload("res://assets/room-ossuary-0.png"), preload("res://assets/room-ossuary-1.png"), preload("res://assets/room-ossuary-2.png"), preload("res://assets/room-ossuary-3.png"), preload("res://assets/room-ossuary-4.png"), preload("res://assets/room-ossuary-5.png"), preload("res://assets/room-ossuary-6.png"), preload("res://assets/room-ossuary-7.png"), preload("res://assets/room-ossuary-8.png"), preload("res://assets/room-ossuary-9.png")
+	],  # room-ossuary
+	[
+		preload("res://assets/room-forge-0.png"), preload("res://assets/room-forge-1.png"), preload("res://assets/room-forge-2.png"), preload("res://assets/room-forge-3.png"), preload("res://assets/room-forge-4.png"), preload("res://assets/room-forge-5.png"), preload("res://assets/room-forge-6.png"), preload("res://assets/room-forge-7.png"), preload("res://assets/room-forge-8.png"), preload("res://assets/room-forge-9.png")
+	],  # room-forge
+	[
+		preload("res://assets/room-silk-0.png"), preload("res://assets/room-silk-1.png"), preload("res://assets/room-silk-2.png"), preload("res://assets/room-silk-3.png"), preload("res://assets/room-silk-4.png"), preload("res://assets/room-silk-5.png"), preload("res://assets/room-silk-6.png"), preload("res://assets/room-silk-7.png"), preload("res://assets/room-silk-8.png"), preload("res://assets/room-silk-9.png")
+	],  # room-silk
+	[
+		preload("res://assets/room-throne-0.png"), preload("res://assets/room-throne-1.png"), preload("res://assets/room-throne-2.png"), preload("res://assets/room-throne-3.png"), preload("res://assets/room-throne-4.png"), preload("res://assets/room-throne-5.png"), preload("res://assets/room-throne-6.png"), preload("res://assets/room-throne-7.png"), preload("res://assets/room-throne-8.png"), preload("res://assets/room-throne-9.png")
+	],  # room-throne
+	[
+		preload("res://assets/room-blade-0.png"), preload("res://assets/room-blade-1.png"), preload("res://assets/room-blade-2.png"), preload("res://assets/room-blade-3.png"), preload("res://assets/room-blade-4.png"), preload("res://assets/room-blade-5.png"), preload("res://assets/room-blade-6.png"), preload("res://assets/room-blade-7.png"), preload("res://assets/room-blade-8.png"), preload("res://assets/room-blade-9.png")
+	],  # room-blade
 ]
 const ROOM_PROP := [
 	null,
@@ -183,13 +195,15 @@ func _draw_room() -> void:
 	var room: Dungeon.Room = run.dungeon.rooms[run.dungeon.index]
 	var room_art: Texture2D = null
 	var room_prop: Texture2D = null
-	if theme > 0 and theme < ROOM_ART.size():
-		room_art = ROOM_ART[theme]
+	if theme > 0 and theme < ROOM_SETS.size():
+		var art_set: Array = ROOM_SETS[theme]
+		if not art_set.is_empty():
+			room_art = art_set[clampi(room.variant, 0, art_set.size() - 1)]
 		room_prop = ROOM_PROP[theme]
 	background.draw_rect(bounds.grow(3), base.lightened(0.20), false, 3)
 	if theme == 0:
 		background.draw_texture_rect(BLOODSTONE_ROOM, bounds, false)
-		_draw_theme_floor(0, bounds)
+		_draw_room_kind(room, 0, bounds)
 		background.draw_rect(bounds, ROOM_TINT[theme])
 		_draw_room_kind(room, theme, bounds)
 		for obstacle: Dungeon.Obstacle in room.obstacles:
@@ -203,7 +217,6 @@ func _draw_room() -> void:
 		# 手绘整图房间：墙体、地面与角落陈设都画在这一张里
 		background.draw_texture_rect(room_art, bounds, false)
 		# 铺出自己的砖型与材质细节，避免每层只是换了个配色
-		_draw_theme_floor(theme, bounds)
 		background.draw_rect(bounds, ROOM_TINT[theme])
 		_draw_room_kind(room, theme, bounds)
 		# 地面细节：同主题的小件散落在地砖上
@@ -248,62 +261,6 @@ func _draw_room() -> void:
 		var state := int(run.dungeon.door_open)
 		var source_origin := Vector2(Dungeon.DIRECTIONS.find(side), state) * Dungeon.TILE_SIZE * 4
 		background.draw_texture_rect_region(PRISON_GATES, doorway, Rect2(source_origin, doorway.size * 2))
-
-func _draw_theme_floor(theme: int, bounds: Rect2) -> void:
-	var step: Vector2 = FLOOR_GRID[theme]
-	var seam := Color(0, 0, 0, 0.30)
-	if theme == 5:
-		seam = Color(0.74, 0.60, 0.28, 0.32)
-	elif theme == 3:
-		seam = Color(0, 0, 0, 0.42)
-	var line_x := bounds.position.x + step.x
-	while line_x < bounds.end.x - 2.0:
-		background.draw_line(Vector2(line_x, bounds.position.y), Vector2(line_x, bounds.end.y), seam, 1.0)
-		line_x += step.x
-	var line_y := bounds.position.y + step.y
-	while line_y < bounds.end.y - 2.0:
-		background.draw_line(Vector2(bounds.position.x, line_y), Vector2(bounds.end.x, line_y), seam, 1.0)
-		line_y += step.y
-	match theme:
-		0:  # 血石地窟：渗出来的旧血渍
-			for i in 18:
-				var p := _floor_spot(bounds, theme, i, 2)
-				background.draw_circle(p, 7.0 + float(i % 4) * 3.0, Color(0.42, 0.08, 0.10, 0.20), true, -1.0, true)
-		1:  # 蛛巢深渊：砖缝间爬着断丝
-			for i in 30:
-				var p := _floor_spot(bounds, theme, i, 3)
-				background.draw_line(p, p + Vector2(30, 7), Color(0.80, 0.86, 0.82, 0.15), 1.0)
-		2:  # 枯骨祭坛：骨白色裂纹
-			for i in 20:
-				var p := _floor_spot(bounds, theme, i, 5)
-				var cracks := PackedVector2Array([p, p + Vector2(12, -8), p + Vector2(26, 3), p + Vector2(36, -5)])
-				background.draw_polyline(cracks, Color(0.88, 0.82, 0.66, 0.20), 1.3)
-		3:  # 熔铁铸庭：铆钉与炉渣缝
-			for i in 44:
-				var p := _floor_spot(bounds, theme, i, 4)
-				background.draw_circle(p, 2.3, Color(0.66, 0.46, 0.28, 0.44), true, -1.0, true)
-			for i in 10:
-				var p := _floor_spot(bounds, theme, i, 9)
-				background.draw_line(p, p + Vector2(0, 30), Color(0.90, 0.48, 0.16, 0.22), 2.0)
-		4:  # 丝网回廊：斜织的细网
-			for i in 26:
-				var p := _floor_spot(bounds, theme, i, 6)
-				background.draw_line(p, p + Vector2(24, 17), Color(0.82, 0.74, 0.94, 0.13), 1.0)
-		5:  # 无冠王庭：大理石长条上的金线反光
-			for i in 14:
-				var p := _floor_spot(bounds, theme, i, 7)
-				background.draw_line(p, p + Vector2(34, 0), Color(0.94, 0.82, 0.46, 0.15), 1.0)
-		6:  # 残刃之底：地面上深色刮痕
-			for i in 28:
-				var p := _floor_spot(bounds, theme, i, 8)
-				background.draw_line(p, p + Vector2(20.0 + float(i % 5) * 7.0, 10), Color(0.05, 0.07, 0.09, 0.36), 1.5)
-
-func _floor_spot(bounds: Rect2, theme: int, i: int, salt: int) -> Vector2:
-	# 确定性伪随机，保证换层重绘时细节位置不抖
-	var h: int = (i * 73856093 + theme * 19349663 + salt * 83492791) & 0x7fffffff
-	var gx := float(h % 23) / 23.0
-	var gy := float((h / 23) % 17) / 17.0
-	return bounds.position + Vector2(gx * (bounds.size.x - 40.0), gy * (bounds.size.y - 40.0))
 
 func _draw_room_kind(room: Dungeon.Room, theme: int, bounds: Rect2) -> void:
 	var center := bounds.position + bounds.size * 0.5

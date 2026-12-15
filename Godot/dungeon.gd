@@ -55,6 +55,7 @@ class Room:
 	var decor: Array[Vector2i] = []
 	var eggs: Array[Egg] = []
 	var eggs_rolled := false
+	var variant := 0
 
 	func _init(location: Vector2i, room_kind: int) -> void:
 		cell = location
@@ -123,6 +124,15 @@ func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 		if rooms[rest].kind == Kind.FIGHT:
 			rooms[rest].kind = Kind.REST
 	rooms[0].cleared = depth > 0
+	# 每层 10 套房间变体，洗牌后依次分配，同一层内尽量不重复
+	var deck: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+	for i in range(deck.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp: int = deck[i]
+		deck[i] = deck[j]
+		deck[j] = tmp
+	for i in rooms.size():
+		rooms[i].variant = deck[i % deck.size()]
 	if theme == 0:
 		var layout_rng := RandomNumberGenerator.new()
 		for room in rooms:
