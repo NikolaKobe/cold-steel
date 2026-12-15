@@ -289,7 +289,7 @@ func _test_doors() -> int:
 			enemy.hp = 0.0
 		run.tick(Run.DT, Vector2.ZERO, Vector2.ZERO, false, false, false, false, false, 0)
 		_check(run.dungeon.door_open, "Clearing the opening room should unlock it")
-		for depth in Data.theme_count():
+		for depth in run.dungeon.floor_count():
 			var dungeon := run.dungeon
 			dungeon.generate(depth, run.rng)
 			for room_index in dungeon.rooms.size():
@@ -336,7 +336,14 @@ func _test_progression() -> void:
 		"Walking into a cleared doorway should enter and visit the linked room")
 	_check(run.dungeon.cell_at(run.player.pos) == run.dungeon._door_cells(-direction)[0] + direction,
 		"Room transition must spawn on the inside of the door connected to the previous room")
-	for depth in Data.theme_count():
+	var bloodstone_floors := 0
+	for depth in run.dungeon.floor_count():
+		if depth == 0:
+			_check(run.dungeon.theme == 1 and run.dungeon.has_boss(), "Floor 1 must be Cobweb with boss")
+		else:
+			_check(run.dungeon.theme != 1, "Cobweb must only appear on floor 1")
+		if run.dungeon.theme == 0:
+			bloodstone_floors += 1
 		for i in run.dungeon.rooms.size():
 			if run.dungeon.rooms[i].kind == Dungeon.Kind.TREASURE:
 				run._enter_room(i, Dungeon.CENTER)
@@ -360,21 +367,49 @@ func _test_progression() -> void:
 				run._enter_room(i, Dungeon.CENTER)
 				_check(run.dungeon.rooms[i].pickups.size() == 2, "Reentering should keep remaining shop items")
 				break
-		for i in run.dungeon.rooms.size():
-			if run.dungeon.rooms[i].kind == Dungeon.Kind.BOSS:
-				run._enter_room(i, Dungeon.CENTER)
-				var boss := run.enemies[0]
-				_check(not run.dungeon.blocks_circle(boss.pos, boss.radius), "Boss spawned in a wall")
-				for attempt in 720:
-					run.update_enemies(Run.DT)
-				run.damage_enemy(boss, 10000.0, Vector2.ZERO, false)
-				run.player.hp = run.player.max_hp
-				run.player.pos = boss.pos
-				_step(run)
-				if depth < Data.theme_count() - 1:
-					_check(run.dungeon.depth == depth + 1 and run.dungeon.door_open, "Boss gate failed to advance")
-				else:
-					_check(run.mode == Run.Mode.WIN, "Last boss gate failed to finish the run")
-				break
+		if not run.dungeon.has_boss():
+			var gate_room := -1
+			var gate_pos := Vector2.ZERO
+			for i in run.dungeon.rooms.size():
+				var r := run.dungeon.rooms[i]
+				_check(r.kind != Dungeon.Kind.BOSS, "Bloodstone floors 1-2 must not spawn a BOSS room")
+				if r.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT] and not r.cleared:
+					run._enter_room(i, Dungeon.START)
+					while not r.cleared:
+						for enemy in run.enemies:
+							if enemy.hp > 0.0:
+								run.damage_enemy(enemy, 10000.0, Vector2.ZERO, false)
+								if run.mode == Run.Mode.BRANCH:
+									_step(run, true)
+						run.player.hp = run.player.max_hp
+						_step(run)
+					for pickup in run.dungeon.rooms[i].pickups:
+						if int(pickup.item) == Run.Pickup.GATE:
+							gate_room = i
+							gate_pos = pickup.pos
+			_check(gate_room >= 0, "Clearing all combat rooms on floors 1-2 must spawn a gate")
+			run._enter_room(gate_room, gate_pos)
+			_step(run)
+			_check(run.dungeon.depth == depth + 1 and run.dungeon.door_open, "Floor-clear gate failed to advance")
+		else:
+			for i in run.dungeon.rooms.size():
+				if run.dungeon.rooms[i].kind == Dungeon.Kind.BOSS:
+					run._enter_room(i, Dungeon.CENTER)
+					var boss := run.enemies[0]
+					_check(not run.dungeon.blocks_circle(boss.pos, boss.radius), "Boss spawned in a wall")
+					for attempt in 720:
+						run.update_enemies(Run.DT)
+					run.damage_enemy(boss, 10000.0, Vector2.ZERO, false)
+					if run.mode == Run.Mode.BRANCH:
+						_step(run, true)
+					run.player.hp = run.player.max_hp
+					run.player.pos = boss.pos
+					_step(run)
+					if depth < run.dungeon.floor_count() - 1:
+						_check(run.dungeon.depth == depth + 1 and run.dungeon.door_open, "Boss gate failed to advance")
+					else:
+						_check(run.mode == Run.Mode.WIN, "Last boss gate failed to finish the run")
+					break
+	_check(bloodstone_floors == 3, "Bloodstone must span exactly 3 floors in the random pool")
 	_step(run, false, false, true)
 	_check(run.mode == Run.Mode.PLAY and run.dungeon.depth == 0, "Restart after victory failed")

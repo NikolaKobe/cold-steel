@@ -103,19 +103,41 @@ func _test() -> void:
 		run.update_enemies(Run.DT)
 	_check(run.enemies.size() == 3 and run.enemies[1].id == "mini", "Splitter JSON spawn failed")
 
-	# Verify boss theme naming & summon config from JSON
-	run.dungeon.theme = 0
-	run.dungeon.depth = 0
+	# Verify Floor 1 Cobweb with boss & Bloodstone 3-floor block in random pool
+	run.dungeon.generate(0, run.rng)
+	_check(run.dungeon.theme == 1 and run.dungeon.has_boss(), "Floor 1 must be Cobweb with boss")
 	var boss_idx := -1
 	for i in run.dungeon.rooms.size():
 		if run.dungeon.rooms[i].kind == Dungeon.Kind.BOSS:
 			boss_idx = i
 			break
+	_check(boss_idx >= 0, "Floor 1 Cobweb must contain a BOSS room")
 	if boss_idx >= 0:
 		run.dungeon.rooms[boss_idx].cleared = false
 		run.dungeon.rooms[boss_idx].spawned = false
 		run._enter_room(boss_idx, Dungeon.START)
-		_check(run.enemies.size() == 1 and run.enemies[0].display_name == "屠夫", "Theme 0 boss_name mismatch")
+		_check(run.enemies.size() == 1 and run.enemies[0].display_name == "卵囊母蛛", "Theme 1 boss_name mismatch")
+	var bloodstone_start := -1
+	for depth in range(1, run.dungeon.floor_count()):
+		if run.dungeon.theme_at(depth) == 0:
+			bloodstone_start = depth
+			break
+	_check(bloodstone_start >= 1 and bloodstone_start + 2 < run.dungeon.floor_count(),
+		"Bloodstone must appear as a 3-floor block in the random pool")
+	if bloodstone_start >= 1:
+		for offset in 3:
+			_check(run.dungeon.theme_at(bloodstone_start + offset) == 0, "Bloodstone floors must be consecutive")
+		run.dungeon.generate(bloodstone_start, run.rng)
+		_check(not run.dungeon.has_boss(), "Bloodstone floor 1 must not have a boss")
+		run.dungeon.generate(bloodstone_start + 1, run.rng)
+		_check(not run.dungeon.has_boss(), "Bloodstone floor 2 must not have a boss")
+		run.dungeon.generate(bloodstone_start + 2, run.rng)
+		_check(run.dungeon.has_boss(), "Bloodstone floor 3 must have a boss")
+		for i in run.dungeon.rooms.size():
+			if run.dungeon.rooms[i].kind == Dungeon.Kind.BOSS:
+				run._enter_room(i, Dungeon.START)
+				_check(run.enemies.size() == 1 and run.enemies[0].display_name == "屠夫", "Theme 0 boss_name mismatch")
+				break
 
 	# Verify Main scene instantiates and draws HUD/rewards/play cleanly with migrated DataRegistry
 	var scene := Main.instantiate()

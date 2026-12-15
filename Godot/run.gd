@@ -176,7 +176,7 @@ func _start_floor(depth: int) -> void:
 	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_name(dungeon.theme)], 2.6)
 
 func next_floor() -> void:
-	if dungeon.depth + 1 >= Data.theme_count():
+	if dungeon.depth + 1 >= dungeon.floor_count():
 		mode = Mode.WIN
 		return
 	player.coins += 6
@@ -337,7 +337,17 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	if not room.cleared and not enemies.any(func(enemy: Enemy) -> bool: return enemy.hp > 0.0):
 		room.cleared = true
 		dungeon.door_open = true
-		_set_banner("门已开启", 1.3)
+		if not dungeon.has_boss() and room.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT]:
+			var remaining := _remaining_combat_rooms()
+			if remaining == 0 and not _floor_has_gate():
+				_add_pickup(Pickup.GATE, _gate_position())
+				_set_banner("全层肃清 · 下一层已开启", 2.0)
+			elif remaining > 0:
+				_set_banner("门已开启 · 剩余 %d 间战斗房" % remaining, 1.6)
+			else:
+				_set_banner("门已开启", 1.3)
+		else:
+			_set_banner("门已开启", 1.3)
 
 func _enter_room(index: int, spawn: Vector2) -> void:
 	dungeon.enter(index)
@@ -366,7 +376,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			var boss := spawn_enemy(EnemyType.BOSS, position)
 			boss.display_name = Data.theme_boss_name(dungeon.theme)
 			var variants := Data.boss_variants()
-			var variant := dungeon.depth % variants.size()
+			var variant := _boss_variant()
 			var bvar: Dictionary = variants[variant]
 			boss.max_hp = float(bvar.hp_base) + float(bvar.hp_per_depth) * dungeon.depth
 			boss.hp = boss.max_hp
@@ -400,6 +410,47 @@ func _item_pool() -> Array[int]:
 		pool.append(i)
 	return pool
 
+
+func _remaining_combat_rooms() -> int:
+	var remaining := 0
+	for room: Dungeon.Room in dungeon.rooms:
+		if room.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT] and not room.cleared:
+			remaining += 1
+	return remaining
+
+func _floor_has_gate() -> bool:
+	for room: Dungeon.Room in dungeon.rooms:
+		for pickup: Dictionary in room.pickups:
+			if int(pickup.item) == Pickup.GATE:
+				return true
+	return false
+
+func _gate_position() -> Vector2:
+	if player.pos.distance_to(Dungeon.CENTER) >= 56.0 \
+			and not dungeon.blocks_circle(Dungeon.CENTER, 24.0) \
+			and not _egg_blocks(Dungeon.CENTER, 24.0):
+		return Dungeon.CENTER
+	var best := Vector2.ZERO
+	var best_distance := -1.0
+	for candidate: Vector2 in [
+		Vector2(480, 150), Vector2(480, 300), Vector2(480, 400),
+		Vector2(210, 170), Vector2(750, 170), Vector2(210, 400), Vector2(750, 400),
+	]:
+		if dungeon.blocks_circle(candidate, 24.0) or _egg_blocks(candidate, 24.0):
+			continue
+		var distance := candidate.distance_to(player.pos)
+		if distance > best_distance:
+			best_distance = distance
+			best = candidate
+	return best if best_distance >= 0.0 else _boss_position(player.pos)
+
+func _boss_variant() -> int:
+	var variants := Data.boss_variants()
+	if dungeon.theme == 0:
+		return 0
+	if dungeon.theme == 1 and variants.size() > 1:
+		return 1
+	return dungeon.depth % variants.size()
 
 func _boss_position(from: Vector2) -> Vector2:
 	# 永远挑离玩家入口最远的空地，别让 BOSS 蹲在门口
@@ -601,11 +652,11 @@ func _damage_egg(egg: Dungeon.Egg, direction := Vector2.RIGHT) -> void:
 			dungeon.open_area(egg.area)
 			player.coins += 1
 
-func _egg_blocks(position: Vector2) -> bool:
+func _egg_blocks(position: Vector2, radius := PLAYER_RADIUS) -> bool:
 	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 		if egg.broken:
 			continue
-		if position.distance_to(egg.pos) < PLAYER_RADIUS + egg.radius:
+		if position.distance_to(egg.pos) < radius + egg.radius:
 			return true
 	return false
 
@@ -915,7 +966,7 @@ func update_enemies(dt: float) -> void:
 		var velocity := Vector2.ZERO
 		var boss := enemy.type == EnemyType.BOSS
 		var boss_variants := Data.boss_variants()
-		var variant := dungeon.depth % boss_variants.size()
+		var variant := _boss_variant()
 		var rage := enemy.hp < enemy.max_hp * 0.5
 		if boss:
 			enemy.summon -= dt
