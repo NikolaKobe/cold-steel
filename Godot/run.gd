@@ -110,7 +110,7 @@ class Enemy:
 	var gait := 0.0
 	var stride := 0.0
 	var spin := 0.0
-	var last_spin := PI * 0.5
+	var last_flip := 1.0
 
 class Shot:
 	var pos := Vector2.ZERO

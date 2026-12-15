@@ -593,17 +593,16 @@ func _draw_spider(enemy: Run.Enemy) -> void:
 			draw_arc(pos, r + 7.0, 0.0, TAU, 22, Color("#fac086"), 2.0, true)
 	# 头朝移动方向：贴图原本头朝下（+Y），转到 facing 上，转向用插值免得瞬跳
 	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
-	# 左右走各自转头；上下走沿用上一次的横向朝向（初始按向左）
-	var target_spin := enemy.last_spin
+	# 原图这个姿态本身就是"向左走"：向右走只做水平镜像，向上向下沿用上一次的侧姿
+	var flip := enemy.last_flip
 	if heading.x > 0.15:
-		target_spin = -PI * 0.5
-		enemy.last_spin = target_spin
+		flip = -1.0
+		enemy.last_flip = -1.0
 	elif heading.x < -0.15:
-		target_spin = PI * 0.5
-		enemy.last_spin = target_spin
-	enemy.spin = lerp_angle(enemy.spin, target_spin, 0.20)
+		flip = 1.0
+		enemy.last_flip = 1.0
 	var bob: float = SPIDER_BOB[frame] * enemy.stride * (side / 66.0)
-	draw_set_transform(pos + Vector2(0.0, bob), enemy.spin, Vector2.ONE)
+	draw_set_transform(pos + Vector2(0.0, bob), 0.0, Vector2(flip, 1.0))
 	var tint := Color.WHITE.lerp(ENEMY_COLORS[enemy.type], 0.26 if boss else 0.45)
 	# 地砖本身偏暗，纯黑蜘蛛会糊进背景，整体提一点亮度再走
 	var boost := 1.06 if boss else 1.24
