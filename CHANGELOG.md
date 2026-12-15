@@ -1,5 +1,45 @@
 # 开发记录
 
+## 2026-12-15 · 补齐配置表与碰撞材质规范文档
+
+原因：将配置表驱动与碰撞材质扩展约定固化进工程规范，避免后续开发回退到硬编码表或分散分支。
+
+改动范围：
+- `AGENTS.md`：新增「数据与打击反馈」工程约定（含新功能开发前的数据驱动评估原则）。
+- 新增 `Godot/data/README.md`：说明 `items.json`、`enemies.json`、`moves.json`、`dungeon.json`、`materials.json` 的结构与新增道具/怪物/音效的操作方式。
+
+验证：文档改动，已核对路径与命令同当前仓库一致；此前代码与测试已通过 `data_system_test.gd`（`exit=0`）。
+
+## 2026-12-15 · 碰撞材质系统（materials.json + CombatFeedback）
+
+原因：原打击反馈与音效仅按 `armored` 布尔值硬编码区分「血肉 / 金属」，不便于后续扩展多种受击音效、粒子表现及蜘蛛卵/墙体等环境碰撞反馈。
+
+改动范围：
+- 新增 `Godot/data/materials.json`，定义 `flesh`（血肉）、`metal`（金属）、`chitin`（甲壳）、`bone`（骸骨）、`spirit`（灵体）、`stone`（石质）、`wood`（木质）7 种碰撞材质，包含 `armored`、`stop_duration`、`shake_scale`、火花/血滴配色、音高区间与 `sound_key` / `fallback_sound_key` / `sound_path`。
+- `Godot/data/enemies.json` 与 `Godot/data/dungeon.json` 补充 `hit_material`、`wall_material`、`egg_material` 字段，并由 `Godot/data_registry.gd` 在启动时统一校验。
+- 改造 `Godot/combat_feedback.gd`：新增 `on_material_hit` 与材质音频播放器注册/回退机制（`material_sounds` 字典与 `sound_path` 自动加载），`Impact` 按材质配置驱动火花、血液配色、顿帧与震屏倍率；保留 `on_enemy_hit`、`flesh_sound`、`metal_sound` 向后兼容。
+- `Godot/run.gd` 与 `Godot/Main.gd` 新增 `material_hit` 信号，接入怪物受击、蜘蛛卵受击（`chitin`，不触发卡肉顿帧）及非穿透剑气撞墙（`wall_material`，不触发顿帧）。
+- 更新 `Godot/tests/data_system_test.gd` 补充材质表校验与血肉/金属/甲壳/灵体受击断言。
+
+验证：
+- 运行 `Godot_v4.8-stable_win64_console.exe --headless --path Godot --script res://tests/data_system_test.gd`：通过（`PASS data_system_test`，`exit=0`）。
+
+## 2026-12-15 · 静态配置表迁移（DataRegistry + JSON）
+
+原因：将分散硬编码在脚本里的道具、怪物、招式与地牢主题配置抽离为独立数据表，方便后续新增内容及接入第二稿的随机事件 / 局外传承系统，同时保持 Web / Android / 桌面三端零外部依赖。
+
+改动范围：
+- 新增 `Godot/data/items.json`、`Godot/data/enemies.json`、`Godot/data/moves.json`、`Godot/data/dungeon.json` 四张静态配置表。
+- 新增 `Godot/data_registry.gd`（`DataRegistry`），在首次访问时加载、缓存并校验各表引用（包括前置招式解锁、分裂召唤目标、Boss 变体、颜色与图集坐标）。
+- 迁移 `Godot/run.gd`、`Godot/dungeon.gd`、`Godot/battlefield.gd`、`Godot/Main.gd` 及 `Godot/tests/migration_smoke.gd`，移除 `ITEMS` / `WAVE_ITEMS` / `ENEMY_STATS` / `ENEMY_XP` / `SPAWN_POOL` / `MOVES` / `THEMES` / `BLOCKERS` / `EGG_WEIGHTS` / `ENEMY_COLORS` 硬编码常量，道具效果改为读取 `modifiers` 列表通用驱动。
+- 新增 `Godot/tests/data_system_test.gd` 回归测试。
+
+行为变化：保持现有数值、解锁条件、Boss 变体与画面表现不变；数据改为启动后按需一次加载缓存。
+
+验证：
+- 运行 `Godot_v4.8-stable_win64_console.exe --headless --path Godot --script res://tests/data_system_test.gd`：通过（`PASS data_system_test`，覆盖配置校验、8 件道具效果与剑气前置解锁、8 类怪物缩放/分裂/Boss 命名、7 层主题及 `Main.tscn` 奖励界面渲染，`exit=0`）。
+- 运行 `tests/migration_smoke.gd`：无新增数据访问报错；其原有的 `_test_progression` 在迁移前即已存在失败（`exit=1`），本次未改动该旧测试逻辑。
+
 ## 2026-12-15 · 血怒 CD 真正开始倒计时（v1.27）
 
 问题：30 秒 CD 从来没被设上。旧代码把 `buff_cd = 30` 塞在 `elif player.charging:` 分支里，可是蓄满那一刻 `charging` 已经被置回 false，所以这个分支进不去 —— CD 永远是 0，按钮永远满格，实际 20 秒（血怒结束）就又能按了。

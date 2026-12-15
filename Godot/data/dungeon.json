@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "egg_weights": [32, 26, 20, 13, 9],
+  "themes": [
+    {
+      "id": "bloodstone",
+      "name": "血石地窟",
+      "boss_name": "屠夫",
+      "wall_material": "stone",
+      "egg_material": "chitin",
+      "blockers": []
+    },
+    {
+      "id": "cobweb",
+      "name": "蛛巢深渊",
+      "boss_name": "卵囊母蛛",
+      "wall_material": "stone",
+      "egg_material": "chitin",
+      "blockers": [[5, 3, 2, 2], [14, 3, 2, 2], [7, 8, 2, 2], [12, 8, 2, 2]]
+    },
+    {
+      "id": "ossuary",
+      "name": "枯骨祭坛",
+      "boss_name": "",
+      "wall_material": "bone",
+      "egg_material": "chitin",
+      "blockers": [[9, 2, 2, 2], [3, 5, 2, 2], [16, 5, 2, 2], [9, 8, 2, 2]]
+    },
+    {
+      "id": "forge",
+      "name": "熔铁铸庭",
+      "boss_name": "",
+      "wall_material": "metal",
+      "egg_material": "chitin",
+      "blockers": [[4, 3, 2, 2], [15, 3, 2, 2], [4, 7, 2, 2], [15, 7, 2, 2]]
+    },
+    {
+      "id": "silk",
+      "name": "丝网回廊",
+      "boss_name": "",
+      "wall_material": "wood",
+      "egg_material": "chitin",
+      "blockers": [[4, 3, 2, 2], [9, 3, 2, 2], [14, 3, 2, 2], [4, 8, 2, 2], [14, 8, 2, 2]]
+    },
+    {
+      "id": "throne",
+      "name": "无冠王庭",
+      "boss_name": "",
+      "wall_material": "stone",
+      "egg_material": "chitin",
+      "blockers": [[6, 3, 2, 2], [13, 3, 2, 2], [6, 8, 2, 2], [13, 8, 2, 2]]
+    },
+    {
+      "id": "blade",
+      "name": "残刃之底",
+      "boss_name": "",
+      "wall_material": "metal",
+      "egg_material": "chitin",
+      "blockers": [[1, 1, 2, 2], [18, 1, 2, 2], [1, 10, 2, 2], [18, 10, 2, 2]]
+    }
+  ]
+}

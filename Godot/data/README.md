@@ -1,0 +1,35 @@
+# 静态配置与碰撞材质说明
+
+所有静态数值表放在 `Godot/data/*.json`，由 `DataRegistry`（`res://data_registry.gd`）在首次访问时加载、缓存并校验引用，适配 Windows / Android / Web 三端。
+
+## 配置文件一览
+
+| 文件 | 用途 | 关键字段 |
+| :--- | :--- | :--- |
+| `items.json` | 道具表 | `id`、`name`、`effect`、`price`、`color`、`art_cell`（可选）、`requires_move`（可选）、`modifiers`（`stat`/`op`/`value`/`cap`） |
+| `enemies.json` | 怪物与 Boss 表 | `enemies`（`id`、`radius`、`hp`、`speed`、`damage`、`xp`、`color`、`armored`、`hit_material`、`push_factor`、`sides`、`ai`、`split_spawn`）、`depth_scaling`、`spawn_pool`、`boss_variants` |
+| `moves.json` | 主角招式表 | `id`、`name`、`damage`、`cooldown`、`arc`、`reach`、`push`、`duration`、`contact_start`、`lunge`、`level` |
+| `dungeon.json` | 地牢主题与布局 | `egg_weights`、`themes`（`id`、`name`、`boss_name`、`wall_material`、`egg_material`、`blockers`） |
+| `materials.json` | 碰撞材质表 | `id`、`name`、`armored`、`stop_duration`、`shake_scale`、`spark_scale`、`spark_color`、`spark_core_color`、`blood`、`blood_color`、`blood_dark_color`、`blood_drop_color`、`sound_key`、`fallback_sound_key`、`sound_path`、`pitch_min`、`pitch_max` |
+
+## 常用扩展方式
+
+### 1. 新增道具
+在 `items.json` 的 `items` 中新增条目并指定唯一 `id` 与 `modifiers`（支持 `lifesteal`、`reach`、`damage`、`crit`、`attack_speed`、`speed`、`wave_width` 及 `max_hp` 的 `add_cap_heal`），无需改动 `run.gd`。
+
+### 2. 新增怪物或修改材质
+- 在 `enemies.json` 中调整 `hit_material`（如 `flesh`、`metal`、`chitin`、`bone`、`spirit`、`stone`、`wood`）。
+- 场景元素可在 `dungeon.json` 中按主题设置 `wall_material` 和 `egg_material`。
+
+### 3. 新增碰撞材质或受击音效
+1. 把音频文件（`.wav` / `.ogg`）放入 `Godot/assets/audio/`。
+2. 在 `materials.json` 新增或更新对应材质的 `sound_key`、`sound_path`（以及备选 `fallback_sound_key`）；也可直接在 `Main.tscn` 的 `CombatFeedback` 节点 Inspector 中配置 `material_sounds` 字典。
+3. 战斗或环境碰撞触发时，发送 `run.material_hit` 或直接调用 `CombatFeedback.on_material_hit(target, pos, dir, material_id, apply_hit_stop)`。
+
+## 校验测试
+
+修改任一配置表或材质逻辑后，使用 Godot 控制台可执行文件运行校验：
+
+```cmd
+Godot_v4.8-stable_win64_console.exe --headless --path Godot --script res://tests/data_system_test.gd
+```

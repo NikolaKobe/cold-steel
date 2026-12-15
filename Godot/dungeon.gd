@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Data = preload("res://data_registry.gd")
+
 enum Kind { START, FIGHT, TREASURE, SHOP, BOSS, REST }
 enum Tile { FLOOR, WALL, DOOR }
 
@@ -9,20 +11,7 @@ const ORIGIN := Vector2(81, 72)
 const CENTER := Vector2(480, 300)
 const START := Vector2(480, 354.72)
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
-const EGG_WEIGHTS := [32, 26, 20, 13, 9]
-const THEMES := ["血石地窟", "蛛巢深渊", "枯骨祭坛", "熔铁铸庭", "丝网回廊", "无冠王庭", "残刃之底"]
 const BLOODSTONE_SINGLE_COUNT := 6
-# 第 1~6 层的内部阻挡物：全部按 2x2 格布置，好让主题美术整块盖上去
-const BLOCKERS := [
-	[],
-	[Rect2i(5, 3, 2, 2), Rect2i(14, 3, 2, 2), Rect2i(7, 8, 2, 2), Rect2i(12, 8, 2, 2)],
-	[Rect2i(9, 2, 2, 2), Rect2i(3, 5, 2, 2), Rect2i(16, 5, 2, 2), Rect2i(9, 8, 2, 2)],
-	[Rect2i(4, 3, 2, 2), Rect2i(15, 3, 2, 2), Rect2i(4, 7, 2, 2), Rect2i(15, 7, 2, 2)],
-	[Rect2i(4, 3, 2, 2), Rect2i(9, 3, 2, 2), Rect2i(14, 3, 2, 2),
-		Rect2i(4, 8, 2, 2), Rect2i(14, 8, 2, 2)],
-	[Rect2i(6, 3, 2, 2), Rect2i(13, 3, 2, 2), Rect2i(6, 8, 2, 2), Rect2i(13, 8, 2, 2)],
-	[Rect2i(1, 1, 2, 2), Rect2i(18, 1, 2, 2), Rect2i(1, 10, 2, 2), Rect2i(18, 10, 2, 2)],
-]
 
 class Obstacle:
 	var area: Rect2i
@@ -141,15 +130,19 @@ func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 	enter(0)
 
 func _roll_themes(rng: RandomNumberGenerator) -> void:
-	# 第一层固定蛛巢深渊，其余六个主题洗牌后依次排进第 2~7 层
+	# 第一层固定蛛巢深渊，其余主题洗牌后依次排进第 2~N 层
 	theme_order = [1]
-	var pool: Array[int] = [0, 2, 3, 4, 5, 6]
+	var pool: Array[int] = []
+	for i in Data.theme_count():
+		if i != 1:
+			pool.append(i)
 	while not pool.is_empty():
 		theme_order.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
 
 func theme_at(floor_index: int) -> int:
-	if theme_order.size() < THEMES.size():
-		return clampi(floor_index, 0, THEMES.size() - 1)
+	var count := Data.theme_count()
+	if theme_order.size() < count:
+		return clampi(floor_index, 0, count - 1)
 	return theme_order[clampi(floor_index, 0, theme_order.size() - 1)]
 
 func _place_bloodstone_obstacles(room: Room, rng: RandomNumberGenerator) -> void:
@@ -195,9 +188,9 @@ func enter(room_index: int) -> void:
 	elif theme == 0:
 		for obstacle: Obstacle in room.obstacles:
 			_fill(obstacle.area, Tile.WALL)
-	elif theme < BLOCKERS.size():
+	elif theme < Data.theme_count():
 		room.obstacles.clear()
-		var table: Array = BLOCKERS[theme]
+		var table := Data.theme_blockers(theme)
 		for i in table.size():
 			var area: Rect2i = table[i]
 			room.obstacles.append(Obstacle.new(area, i))
@@ -231,7 +224,7 @@ func _ensure_eggs(room: Room) -> void:
 		var total := _egg_count(layout)
 		# 大卵从四个固定位里挑，占 2×2 格；剩下的当小卵撒在空地上
 		var spots: Array[Rect2i] = []
-		for area: Rect2i in BLOCKERS[1]:
+		for area: Rect2i in Data.theme_blockers(1):
 			spots.append(area)
 		for i in range(spots.size() - 1, 0, -1):
 			var j := layout.randi_range(0, i)
@@ -290,13 +283,14 @@ func _ensure_eggs(room: Room) -> void:
 
 func _egg_count(rng: RandomNumberGenerator) -> int:
 	# 0 个最常见，往后逐个变稀
+	var weights := Data.egg_weights()
 	var total := 0
-	for weight: int in EGG_WEIGHTS:
+	for weight: int in weights:
 		total += weight
 	var roll := rng.randi_range(1, total)
 	var acc := 0
-	for i in EGG_WEIGHTS.size():
-		acc += EGG_WEIGHTS[i]
+	for i in weights.size():
+		acc += weights[i]
 		if roll <= acc:
 			return i
 	return 0

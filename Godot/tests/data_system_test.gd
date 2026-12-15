@@ -1,0 +1,173 @@
+extends SceneTree
+
+const Main = preload("res://Main.tscn")
+const Run = preload("res://run.gd")
+const Dungeon = preload("res://dungeon.gd")
+const Data = preload("res://data_registry.gd")
+
+var failures := 0
+
+
+func _initialize() -> void:
+	call_deferred("_test")
+
+
+func _check(condition: bool, description: String) -> void:
+	if not condition:
+		failures += 1
+		push_error(description)
+
+
+func _test() -> void:
+	Data.reload()
+	var errors := Data.validate()
+	_check(errors.is_empty(), "DataRegistry validation failed: %s" % ", ".join(errors))
+
+	_check(Data.items().size() == 8, "Expected 8 items in items.json")
+	_check(Data.enemies().size() == 8, "Expected 8 enemies in enemies.json")
+	_check(Data.moves().size() == 4, "Expected 4 moves in moves.json")
+	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
+	_check(Data.materials().size() == 7, "Expected 7 materials in materials.json")
+	_check(Data.boss_variants().size() == 3, "Expected 3 boss variants in enemies.json")
+	_check(Data.spawn_pool().size() == 10, "Expected 10 entries in spawn_pool")
+	_check(Data.egg_weights().size() == 5, "Expected 5 entries in egg_weights")
+	_check(Data.theme_wall_material(0) == "stone" and Data.theme_wall_material(2) == "bone", "Theme wall_material mismatch")
+	_check(Data.theme_egg_material(1) == "chitin", "Theme egg_material mismatch")
+
+	# Verify ID lookups match expected indices and art/color properties
+	_check(Data.item_index("frost_talisman") == 7, "frost_talisman index mismatch")
+	_check(Data.has_item_art(Data.item_index("frost_jade")), "frost_jade should have art_cell")
+	_check(Data.item_art_cell(Data.item_index("frost_jade")) == Vector2i(0, 4), "frost_jade art_cell mismatch")
+	_check(Data.enemy_index("boss") == Run.EnemyType.BOSS, "boss index mismatch")
+	_check(Data.move_index("wave") == 3, "wave move index mismatch")
+	_check(Data.theme_boss_name(0) == "屠夫" and Data.theme_boss_name(1) == "卵囊母蛛", "boss_name mismatch")
+
+	var run := Run.new()
+	run.start(42)
+
+	# Item pool gating before and after wave unlock level
+	var wave_item_idx := Data.item_index("frost_talisman")
+	run.player.level = 1
+	_check(not (wave_item_idx in run._item_pool()), "Wave item must be gated before Lv.9")
+	run.player.level = Data.move_by_id("wave").level
+	_check(wave_item_idx in run._item_pool(), "Wave item must appear once wave is unlocked")
+
+	# Verify all 8 data-driven item modifiers
+	var p := run.player
+	var base_lifesteal := p.lifesteal
+	run.apply_item(Data.item_index("lifesteal_ring"))
+	_check(is_equal_approx(p.lifesteal, base_lifesteal + 0.05), "lifesteal_ring failed")
+
+	var base_reach := p.reach
+	run.apply_item(Data.item_index("long_bracer"))
+	_check(is_equal_approx(p.reach, base_reach + 0.16), "long_bracer failed")
+
+	var base_damage := p.damage
+	run.apply_item(Data.item_index("frost_jade"))
+	_check(is_equal_approx(p.damage, base_damage + 0.15), "frost_jade failed")
+
+	p.hp = 1.0
+	var base_max_hp := p.max_hp
+	run.apply_item(Data.item_index("iron_heart"))
+	_check(is_equal_approx(p.max_hp, base_max_hp + 1.0) and is_equal_approx(p.hp, p.max_hp), "iron_heart failed")
+
+	var base_crit := p.crit
+	run.apply_item(Data.item_index("wrath_eye"))
+	_check(is_equal_approx(p.crit, base_crit + 0.08), "wrath_eye failed")
+
+	var base_atk_spd := p.attack_speed
+	run.apply_item(Data.item_index("swift_heart"))
+	_check(is_equal_approx(p.attack_speed, base_atk_spd + 0.12), "swift_heart failed")
+
+	var base_spd := p.speed
+	run.apply_item(Data.item_index("snow_boots"))
+	_check(is_equal_approx(p.speed, base_spd + 0.12), "snow_boots failed")
+
+	var base_wave_w := p.wave_width
+	run.apply_item(wave_item_idx)
+	_check(is_equal_approx(p.wave_width, base_wave_w + 0.18), "frost_talisman failed")
+
+	# Verify enemy spawning, depth scaling, XP gain, and splitter spawn from JSON
+	run.enemies.clear()
+	run.dungeon.depth = 2
+	var wisp := run.spawn_enemy(Run.EnemyType.WISP, Vector2(500, 300))
+	_check(wisp.id == "wisp" and is_equal_approx(wisp.max_hp, 9.0 * (1.0 + 0.38 * 2)), "wisp depth scaling mismatch")
+	var before_xp := run.player.xp
+	run.damage_enemy(wisp, 999.0, Vector2.RIGHT * 50.0, false)
+	_check(wisp.hp <= 0.0 and run.player.xp > before_xp, "Enemy kill XP failed")
+
+	run.enemies.clear()
+	var splitter := run.spawn_enemy(Run.EnemyType.SPLITTER, Vector2(600, 300))
+	run.damage_enemy(splitter, 999.0, Vector2.ZERO, false)
+	for i in 2:
+		run.update_enemies(Run.DT)
+	_check(run.enemies.size() == 3 and run.enemies[1].id == "mini", "Splitter JSON spawn failed")
+
+	# Verify boss theme naming & summon config from JSON
+	run.dungeon.theme = 0
+	run.dungeon.depth = 0
+	var boss_idx := -1
+	for i in run.dungeon.rooms.size():
+		if run.dungeon.rooms[i].kind == Dungeon.Kind.BOSS:
+			boss_idx = i
+			break
+	if boss_idx >= 0:
+		run.dungeon.rooms[boss_idx].cleared = false
+		run.dungeon.rooms[boss_idx].spawned = false
+		run._enter_room(boss_idx, Dungeon.START)
+		_check(run.enemies.size() == 1 and run.enemies[0].display_name == "屠夫", "Theme 0 boss_name mismatch")
+
+	# Verify Main scene instantiates and draws HUD/rewards/play cleanly with migrated DataRegistry
+	var scene := Main.instantiate()
+	root.add_child(scene)
+	await process_frame
+	scene.run.start(123)
+	for i in 5:
+		await physics_frame
+
+	# Verify collision material hit feedback across flesh, metal, chitin (egg), and spirit
+	var main_run: Run = scene.run
+	var fb = scene.combat_feedback
+	fb.clear()
+	var flesh_target := main_run.spawn_enemy(Run.EnemyType.CORPSE, Dungeon.CENTER + Vector2(60, 0))
+	main_run.damage_enemy(flesh_target, 5.0, Vector2.RIGHT * 80.0, false)
+	var flesh_impact = fb._impacts.get(flesh_target)
+	_check(flesh_impact != null and flesh_impact.material_id == "flesh" and flesh_impact.blood and not flesh_impact.armored,
+		"Flesh enemy should emit flesh material impact")
+	_check(fb._flesh_player.playing, "Flesh material hit should play flesh sound")
+
+	fb.clear()
+	var metal_target := main_run.spawn_enemy(Run.EnemyType.GUARDIAN, Dungeon.CENTER + Vector2(90, 0))
+	main_run.damage_enemy(metal_target, 5.0, Vector2.RIGHT * 80.0, false)
+	var metal_impact = fb._impacts.get(metal_target)
+	_check(metal_impact != null and metal_impact.material_id == "metal" and not metal_impact.blood and metal_impact.armored,
+		"Metal enemy should emit metal material impact")
+	_check(fb._metal_player.playing, "Metal material hit should play metal sound")
+
+	fb.clear()
+	var egg := Dungeon.Egg.new()
+	egg.pos = Dungeon.CENTER + Vector2(40, 40)
+	main_run._damage_egg(egg, Vector2.RIGHT)
+	var egg_impact = fb._impacts.get(egg)
+	_check(egg_impact != null and egg_impact.material_id == "chitin" and egg_impact.blood and not fb.holds_impact_target(egg),
+		"Egg hit should emit chitin impact without freezing combat")
+	_check(fb._flesh_player.playing, "Chitin without custom wav should fall back to flesh stream")
+
+	fb.clear()
+	var spirit_target := RefCounted.new()
+	fb.on_material_hit(spirit_target, Dungeon.CENTER, Vector2.UP, "spirit")
+	var spirit_impact = fb._impacts.get(spirit_target)
+	_check(spirit_impact != null and spirit_impact.material_id == "spirit" and not spirit_impact.blood,
+		"Spirit material impact mismatch")
+
+	scene.run.offers.assign([0, 2])
+	scene.run.mode = Run.Mode.REWARD
+	await process_frame
+	await process_frame
+	fb.clear()
+	await process_frame
+	scene.free()
+
+	if failures == 0:
+		print("PASS data_system_test: DataRegistry, items, enemies, moves, dungeon themes, Main scene")
+	quit(0 if failures == 0 else 1)

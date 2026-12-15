@@ -3,6 +3,7 @@ extends SceneTree
 const Main = preload("res://Main.tscn")
 const Run = preload("res://run.gd")
 const Dungeon = preload("res://dungeon.gd")
+const Data = preload("res://data_registry.gd")
 
 var failures := 0
 
@@ -141,7 +142,7 @@ func _test_swing_handoff(scene: Node2D) -> void:
 		view.update_walk_animation(revision)
 		_check(run.swing.active and view._player_direction() == 7, "Windup must face the attack target")
 		var resumed := false
-		for i in ceili(Run.MOVES[run.swing.move].duration / Run.DT):
+		for i in ceili(Data.move(run.swing.move).duration / Run.DT):
 			if scenario == 2 and i == 5:
 				movement = Vector2.ZERO
 			run.tick(Run.DT, movement, aim, false, false, false, false, false, 0)
@@ -288,7 +289,7 @@ func _test_doors() -> int:
 			enemy.hp = 0.0
 		run.tick(Run.DT, Vector2.ZERO, Vector2.ZERO, false, false, false, false, false, 0)
 		_check(run.dungeon.door_open, "Clearing the opening room should unlock it")
-		for depth in Dungeon.THEMES.size():
+		for depth in Data.theme_count():
 			var dungeon := run.dungeon
 			dungeon.generate(depth, run.rng)
 			for room_index in dungeon.rooms.size():
@@ -335,7 +336,7 @@ func _test_progression() -> void:
 		"Walking into a cleared doorway should enter and visit the linked room")
 	_check(run.dungeon.cell_at(run.player.pos) == run.dungeon._door_cells(-direction)[0] + direction,
 		"Room transition must spawn on the inside of the door connected to the previous room")
-	for depth in Dungeon.THEMES.size():
+	for depth in Data.theme_count():
 		for i in run.dungeon.rooms.size():
 			if run.dungeon.rooms[i].kind == Dungeon.Kind.TREASURE:
 				run._enter_room(i, Dungeon.CENTER)
@@ -370,7 +371,7 @@ func _test_progression() -> void:
 				run.player.hp = run.player.max_hp
 				run.player.pos = boss.pos
 				_step(run)
-				if depth < Dungeon.THEMES.size() - 1:
+				if depth < Data.theme_count() - 1:
 					_check(run.dungeon.depth == depth + 1 and run.dungeon.door_open, "Boss gate failed to advance")
 				else:
 					_check(run.mode == Run.Mode.WIN, "Last boss gate failed to finish the run")

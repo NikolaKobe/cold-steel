@@ -2,8 +2,10 @@ extends RefCounted
 
 signal notice(position: Vector2, message: String, color: Color)
 signal enemy_hit(enemy: Enemy, position: Vector2, direction: Vector2, armored: bool)
+signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, material_id: String, apply_hit_stop: bool)
 
 const Dungeon = preload("res://dungeon.gd")
+const Data = preload("res://data_registry.gd")
 const PLAYER_RADIUS := 13.0
 const DT := 1.0 / 60.0
 const MAX_KNOCKBACK_SPEED := 125.0
@@ -21,34 +23,6 @@ const BRANCH_DEMON := 2
 const CHARGE_WIDTH := 1.65
 const CHARGE_DAMAGE := 1.45
 const CHARGE_OVERHOLD := 1.8
-# Melee contact starts once the corresponding pose is cutting rather than winding up.
-const MOVES := [
-	{"name": "月斩", "damage": 16.0, "cooldown": 0.50, "arc": 150.0, "reach": 46.0, "push": 96.0, "duration": 0.32, "contact_start": 0.29, "lunge": 96.0, "level": 1},
-	{"name": "突刺", "damage": 24.0, "cooldown": 0.58, "arc": 26.0, "reach": 84.0, "push": 130.0, "duration": 0.30, "contact_start": 0.21, "lunge": 250.0, "level": 3},
-	{"name": "环斩", "damage": 13.0, "cooldown": 0.70, "arc": 340.0, "reach": 50.0, "push": 76.0, "duration": 0.46, "contact_start": 0.25, "lunge": 0.0, "level": 6},
-	{"name": "剑气", "damage": 32.0, "cooldown": 1.05, "arc": 200.0, "reach": 66.0, "push": 150.0, "duration": 0.52, "contact_start": 0.31, "lunge": 70.0, "level": 9},
-]
-const ITEMS := [
-	{"name": "吸血指环", "effect": "命中吸血 +5%", "price": 12},
-	{"name": "长臂护腕", "effect": "攻击距离 +16%", "price": 12},
-	{"name": "霜纹玉", "effect": "伤害 +15%", "price": 14},
-	{"name": "铁护心", "effect": "生命上限 +1 并回满", "price": 16},
-	{"name": "暴虐之瞳", "effect": "暴击率 +8%", "price": 12},
-	{"name": "迅捷之心", "effect": "攻速 +12%", "price": 13},
-	{"name": "踏雪靴", "effect": "移速 +12%", "price": 10},
-	{"name": "霜纹符", "effect": "剑气宽度 +18%", "price": 18},
-]
-# 剑气没解锁前不该刷出这些词条，免得买到空加成
-const WAVE_ITEMS := [7]
-const ENEMY_STATS := [
-	Vector4(8, 9, 108, 0.5), Vector4(14, 30, 46, 0.75), Vector4(12, 20, 46, 0.5),
-	Vector4(32, 230, 66, 1), Vector4(12, 16, 58, 0.5), Vector4(16, 26, 52, 0.5),
-	Vector4(21, 58, 36, 1), Vector4(8, 8, 92, 0.4),
-]
-const ENEMY_XP := [3, 5, 5, 40, 4, 3, 7, 1]
-const SPAWN_POOL := [EnemyType.CORPSE, EnemyType.WISP, EnemyType.CORPSE, EnemyType.WISP,
-	EnemyType.CASTER, EnemyType.CHARGER, EnemyType.SPLITTER, EnemyType.GUARDIAN,
-	EnemyType.CHARGER, EnemyType.GUARDIAN]
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI }
@@ -105,6 +79,9 @@ class Player:
 
 class Enemy:
 	var type: EnemyType
+	var id := ""
+	var ai := ""
+	var hit_material := "flesh"
 	var display_name := ""
 	var pos := Vector2.ZERO
 	var impulse := Vector2.ZERO
@@ -196,10 +173,10 @@ func start(seed_value: int) -> void:
 func _start_floor(depth: int) -> void:
 	dungeon.generate(depth, rng)
 	_enter_room(0, Dungeon.START)
-	_set_banner("第 %d 层 · %s" % [depth + 1, Dungeon.THEMES[dungeon.theme]], 2.6)
+	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_name(dungeon.theme)], 2.6)
 
 func next_floor() -> void:
-	if dungeon.depth + 1 >= Dungeon.THEMES.size():
+	if dungeon.depth + 1 >= Data.theme_count():
 		mode = Mode.WIN
 		return
 	player.coins += 6
@@ -274,7 +251,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		# 蓄力：九级解锁，按住时照常走动、照常转瞄准；满一秒后松手放出加宽剑气，按住太久则自动放出
 		var demon_ready: bool = player.branch != BRANCH_DEMON \
 			or (player.buff_cd <= 0.0 and player.buff_time <= 0.0)
-		var can_charge: bool = player.level >= MOVES[3].level and not swing.active \
+		var can_charge: bool = player.level >= Data.move(3).level and not swing.active \
 			and player.cooldown <= 0.0 and player.dash_time <= 0.0 and demon_ready
 		if charge_held and can_charge:
 			player.charging = true
@@ -338,7 +315,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		movement_delta = player.pos - before_movement
 		player.aim = (aim_point - player.pos).angle()
 		if attack and not swing.active and player.cooldown <= 0.0:
-			if time - player.last_attack > 1.15 or MOVES[player.next_move].level > player.level:
+			if time - player.last_attack > 1.15 or Data.move(player.next_move).level > player.level:
 				player.next_move = 0
 			start_swing(player.next_move)
 	update_swing(dt)
@@ -379,21 +356,21 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	match room.kind:
 		Dungeon.Kind.START, Dungeon.Kind.FIGHT:
 			var count := 3 + dungeon.depth + rng.randi_range(0, 1)
+			var spawn_pool := Data.spawn_pool()
 			for i in count:
-				var pool_size: int = [4, 5, 7, 8, 10][mini(dungeon.depth, 4)]
-				var type: EnemyType = SPAWN_POOL[rng.randi_range(0, pool_size - 1)]
+				var pool_size: int = mini(spawn_pool.size(), [4, 5, 7, 8, 10][mini(dungeon.depth, 4)])
+				var type: EnemyType = spawn_pool[rng.randi_range(0, pool_size - 1)] as EnemyType
 				spawn_enemy(type, _spawn_position(player.pos, 170.0))
 		Dungeon.Kind.BOSS:
 			var position := _boss_position(player.pos)
 			var boss := spawn_enemy(EnemyType.BOSS, position)
-			if dungeon.theme == 0:
-				boss.display_name = "屠夫"
-			elif dungeon.theme == 1:
-				boss.display_name = "卵囊母蛛"
-			var variant := dungeon.depth % 3
-			boss.max_hp = [230.0, 250.0, 290.0][variant] + 150.0 * dungeon.depth
+			boss.display_name = Data.theme_boss_name(dungeon.theme)
+			var variants := Data.boss_variants()
+			var variant := dungeon.depth % variants.size()
+			var bvar: Dictionary = variants[variant]
+			boss.max_hp = float(bvar.hp_base) + float(bvar.hp_per_depth) * dungeon.depth
 			boss.hp = boss.max_hp
-			boss.speed = [66.0, 54.0, 52.0][variant]
+			boss.speed = float(bvar.speed)
 			boss.damage = 1.0
 			boss.contact = 0.0
 			boss.phase_time = 1.8
@@ -405,7 +382,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			var pool := _item_pool()
 			for i in 3:
 				var item: int = pool[rng.randi_range(0, pool.size() - 1)]
-				_add_pickup(item, Dungeon.CENTER + Vector2((i - 1) * 90, -20), ITEMS[item].price)
+				_add_pickup(item, Dungeon.CENTER + Vector2((i - 1) * 90, -20), Data.item(item).price)
 			_set_banner("行商", 1.6)
 		Dungeon.Kind.REST:
 			_add_pickup(Pickup.REST, Dungeon.CENTER)
@@ -415,9 +392,10 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 
 func _item_pool() -> Array[int]:
 	var pool: Array[int] = []
-	var wave_ready: bool = player.level >= MOVES[3].level
-	for i in ITEMS.size():
-		if i in WAVE_ITEMS and not wave_ready:
+	var items := Data.items()
+	for i in items.size():
+		var req_move: int = items[i].requires_move_index
+		if req_move >= 0 and player.level < Data.move(req_move).level:
 			continue
 		pool.append(i)
 	return pool
@@ -497,23 +475,34 @@ func _update_pickups(buy: bool) -> void:
 					player.coins -= pickup.price
 					apply_item(item)
 					pickups.remove_at(i)
-					notice.emit(pickup.pos, "%s 已装备" % ITEMS[item].name, Color.PALE_GREEN)
+					notice.emit(pickup.pos, "%s 已装备" % Data.item(item).name, Color.PALE_GREEN)
 					return
 
 func apply_item(item: int) -> void:
 	player.inventory.append(item)
-	match item:
-		0: player.lifesteal += 0.05
-		1: player.reach += 0.16
-		2: player.damage += 0.15
-		3:
-			player.max_hp = minf(10.0, player.max_hp + 1.0)
-			player.hp = player.max_hp
-		4: player.crit += 0.08
-		5: player.attack_speed += 0.12
-		6: player.speed += 0.12
-		7: player.wave_width += 0.18
-	notice.emit(player.pos, "获得 " + ITEMS[item].name, Color.PALE_GREEN)
+	var data := Data.item(item)
+	for mod: Dictionary in data.modifiers:
+		_apply_modifier(mod)
+	notice.emit(player.pos, "获得 " + data.name, Color.PALE_GREEN)
+
+func _apply_modifier(mod: Dictionary) -> void:
+	var stat: String = mod.stat
+	var op: String = mod.op
+	var value: float = mod.value
+	if op == "add_cap_heal" and stat == "max_hp":
+		var cap: float = mod.get("cap", 10.0)
+		player.max_hp = minf(cap, player.max_hp + value)
+		player.hp = player.max_hp
+		return
+	match stat:
+		"lifesteal": player.lifesteal += value
+		"reach": player.reach += value
+		"damage": player.damage += value
+		"crit": player.crit += value
+		"attack_speed": player.attack_speed += value
+		"speed": player.speed += value
+		"wave_width": player.wave_width += value
+		_: push_error("Unknown item modifier stat: %s" % stat)
 
 func start_swing(move: int) -> void:
 	# 魔族的第四下不走剑气，换成更大更快的环斩
@@ -532,8 +521,8 @@ func start_swing(move: int) -> void:
 	swing.hits.clear()
 	swing.egg_hits.clear()
 	var haste: float = 1.5 if player.buff_time > 0.0 else 1.0
-	player.cooldown = MOVES[effective].cooldown / (player.attack_speed * haste) * (0.72 if demon_finisher else 1.0)
-	player.next_move = (move + 1) % MOVES.size()
+	player.cooldown = Data.move(effective).cooldown / (player.attack_speed * haste) * (0.72 if demon_finisher else 1.0)
+	player.next_move = (move + 1) % Data.moves().size()
 	# 龙族砍掉突刺；魔族第四下换成范围更大更快的环斩，不再放剑气
 	if player.branch == BRANCH_DRAGON and player.next_move == 1:
 		player.next_move = 2
@@ -546,7 +535,7 @@ func _in_swing(position: Vector2, radius: float, reach: float, half_arc: float) 
 func update_swing(dt: float) -> void:
 	if not swing.active:
 		return
-	var move: Dictionary = MOVES[swing.move]
+	var move: Dictionary = Data.move(swing.move)
 	swing.elapsed += dt
 	var progress := swing_progress()
 	var reach: float = move.reach * player.reach * (1.42 if swing.boost else 1.0)
@@ -567,7 +556,7 @@ func update_swing(dt: float) -> void:
 			if egg.broken or egg in swing.egg_hits or not _in_swing(egg.pos, egg.radius, reach, half_arc):
 				continue
 			swing.egg_hits.append(egg)
-			_damage_egg(egg)
+			_damage_egg(egg, player.pos.direction_to(egg.pos))
 	if progress < 0.55:
 		var step: float = move.lunge * sin(PI * progress / 0.55) * dt
 		player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(swing.angle) * step)
@@ -579,7 +568,7 @@ func update_swing(dt: float) -> void:
 		if player.branch == BRANCH_DRAGON and player.level >= 15:
 			# 十五级后是两道：贴近人物那道更宽，后面一道窄一点、拉开距离
 			width = base_width * 1.2
-		var damage: float = MOVES[3].damage * _damage_multiplier() * (CHARGE_DAMAGE if swing.charged else 1.15)
+		var damage: float = Data.move(3).damage * _damage_multiplier() * (CHARGE_DAMAGE if swing.charged else 1.15)
 		if rng.randf() < player.crit:
 			damage *= 2.0
 		var wave := _make_shot(player.pos + Vector2.from_angle(angle) * 28.0,
@@ -598,9 +587,12 @@ func update_swing(dt: float) -> void:
 	if progress >= 1.0:
 		swing.active = false
 
-func _damage_egg(egg: Dungeon.Egg) -> void:
+func _damage_egg(egg: Dungeon.Egg, direction := Vector2.RIGHT) -> void:
 	egg.hp -= 1
 	egg.flash = 0.16
+	var axis := direction if not direction.is_zero_approx() else Vector2.RIGHT
+	var impact_pos := egg.pos - axis * egg.radius * 0.65 + Vector2.UP * egg.radius * 0.25
+	material_hit.emit(egg, impact_pos, axis, Data.theme_egg_material(dungeon.theme), false)
 	if egg.hp <= 0:
 		egg.broken = true
 		egg.break_time = 0.5
@@ -673,7 +665,7 @@ func _blink_strike() -> void:
 		if egg.broken:
 			continue
 		if _segment_distance(egg.pos, from, to) <= egg.radius + 18.0:
-			_damage_egg(egg)
+			_damage_egg(egg, (to - from).normalized())
 			struck = true
 	# 砍中了才留一道斩痕，没中就直接现身
 	if struck:
@@ -708,7 +700,7 @@ func _start_dash(movement: Vector2) -> void:
 	player.dash_trail.append(player.pos)
 
 func swing_progress() -> float:
-	return clampf(swing.elapsed / MOVES[swing.move].duration, 0.0, 1.0)
+	return clampf(swing.elapsed / Data.move(swing.move).duration, 0.0, 1.0)
 
 func _damage_multiplier() -> float:
 	return player.damage * (1.0 + 0.04 * clampi(combo - 1, 0, 10))
@@ -750,6 +742,8 @@ func update_waves(dt: float) -> void:
 		# 剑气出手最快，随后边飞边散，收尾时几乎悬停再消失。
 		wave.velocity = wave.velocity.move_toward(heading * 420.0, 480.0 * dt)
 		if not _step_shot(wave, dt):
+			if wave.life > 0.0 and not wave.pierce and dungeon.solid(dungeon.cell_at(wave.pos)):
+				material_hit.emit(wave, wave.pos, -heading, Data.theme_wall_material(dungeon.theme), false)
 			waves.remove_at(i)
 			continue
 		for bullet in bullets:
@@ -765,7 +759,7 @@ func update_waves(dt: float) -> void:
 					or egg.pos.distance_to(wave.pos) > 22.0 * sqrt(wave.width) + egg.radius:
 				continue
 			wave.egg_hits.append(egg)
-			_damage_egg(egg)
+			_damage_egg(egg, heading)
 
 func hurt_player(damage: float) -> void:
 	if player.invulnerable > 0.0 or player.hp <= 0.0:
@@ -784,24 +778,24 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool) -> voi
 	enemy.hp -= damage
 	if player.hp > 0.0:
 		player.hp = minf(player.max_hp, player.hp + damage * player.lifesteal)
-	var armored := enemy.type in [EnemyType.CHARGER, EnemyType.GUARDIAN]
-	var push_factor := 1.0
-	if enemy.type == EnemyType.BOSS:
-		push_factor = 0.14
-	elif armored:
-		push_factor = 0.45
+	var def := Data.enemy(enemy.type)
+	var mat_id := enemy.hit_material if not enemy.hit_material.is_empty() else str(def.hit_material)
+	var mat := Data.material(mat_id)
+	var armored: bool = bool(mat.armored)
+	var push_factor: float = def.push_factor
 	push_factor *= knockback_scale
 	enemy.knockback = (enemy.knockback + push * push_factor).limit_length(MAX_KNOCKBACK_SPEED * push_factor)
 	var direction := push.normalized()
 	var impact_position := enemy.pos - direction * enemy.radius * 0.65 + Vector2.UP * enemy.radius * 0.35
 	enemy_hit.emit(enemy, impact_position, direction, armored)
+	material_hit.emit(enemy, impact_position, direction, mat_id, true)
 	notice.emit(enemy.pos, str(roundi(damage)), Color.KHAKI if crit else Color.WHITE)
 	if enemy.hp > 0.0:
 		return
 	kills += 1
 	combo = mini(30, combo + 1)
 	combo_time = 3.5
-	_gain_xp(ENEMY_XP[enemy.type])
+	_gain_xp(def.xp)
 	if enemy.type == EnemyType.BOSS:
 		player.coins += 12 + dungeon.depth * 2
 		_add_pickup(Pickup.GATE, enemy.pos)
@@ -819,7 +813,7 @@ func _gain_xp(amount: float) -> void:
 		# 九级以后放缓曲线，二十级不至于刷到天荒地老
 		player.xp_need = roundf(player.xp_need * (1.11 if player.level >= 10 else 1.18))
 		notice.emit(player.pos, "等级 %d" % player.level, Color.KHAKI)
-		for move: Dictionary in MOVES:
+		for move: Dictionary in Data.moves():
 			if move.level == player.level:
 				_set_banner("解锁 · " + move.name, 2.4)
 		if player.level == 10 and player.branch == 0:
@@ -885,14 +879,18 @@ func _set_banner(message: String, duration: float) -> void:
 
 func spawn_enemy(type: EnemyType, position: Vector2) -> Enemy:
 	var enemy := Enemy.new()
-	var stats: Vector4 = ENEMY_STATS[type]
+	var def := Data.enemy(type)
+	var scaling := Data.enemy_scaling()
 	enemy.type = type
+	enemy.id = def.id
+	enemy.ai = def.ai
+	enemy.hit_material = def.hit_material
 	enemy.pos = position
-	enemy.radius = stats.x
-	enemy.max_hp = stats.y * (1.0 + 0.38 * dungeon.depth)
+	enemy.radius = def.radius
+	enemy.max_hp = def.hp * (1.0 + scaling.hp_per_depth * dungeon.depth)
 	enemy.hp = enemy.max_hp
-	enemy.speed = stats.z * (1.0 + 0.045 * dungeon.depth)
-	enemy.damage = minf(1.5, stats.w * (1.0 + 0.12 * dungeon.depth))
+	enemy.speed = def.speed * (1.0 + scaling.speed_per_depth * dungeon.depth)
+	enemy.damage = minf(scaling.damage_cap, def.damage * (1.0 + scaling.damage_per_depth * dungeon.depth))
 	enemy.contact = rng.randf_range(0.0, 0.4)
 	enemy.age = rng.randf_range(0.4, 1.6)
 	enemy.phase_time = rng.randf_range(0.6, 1.4)
@@ -904,9 +902,10 @@ func update_enemies(dt: float) -> void:
 	var pending: Array[Vector3] = []
 	for enemy in enemies:
 		if enemy.hp <= 0.0:
-			if enemy.type == EnemyType.SPLITTER and not enemy.split:
+			var def := Data.enemy(enemy.type)
+			if def.has("split_spawn_index") and not enemy.split:
 				enemy.split = true
-				_queue_summons(pending, EnemyType.MINI, enemy.pos, 18.0)
+				_queue_summons(pending, int(def.split_spawn_index) as EnemyType, enemy.pos, float(def.split_spread))
 			enemy.death -= dt
 			continue
 		enemy.contact -= dt
@@ -915,16 +914,16 @@ func update_enemies(dt: float) -> void:
 		var distance := delta.length()
 		var velocity := Vector2.ZERO
 		var boss := enemy.type == EnemyType.BOSS
-		var variant := dungeon.depth % 3
+		var boss_variants := Data.boss_variants()
+		var variant := dungeon.depth % boss_variants.size()
 		var rage := enemy.hp < enemy.max_hp * 0.5
 		if boss:
 			enemy.summon -= dt
 			if enemy.summon <= 0.0:
-				var type: EnemyType = [EnemyType.WISP, EnemyType.MINI, EnemyType.CORPSE][variant]
-				var spread: float = [70.0, 50.0, 60.0][variant]
-				enemy.summon = [3.4, 3.6, 4.0][variant] if rage else [5.2, 5.4, 6.0][variant]
-				_queue_summons(pending, type, enemy.pos, spread)
-				notice.emit(enemy.pos, ["召唤", "孵化", "唤骨"][variant], Color.KHAKI)
+				var bvar: Dictionary = boss_variants[variant]
+				enemy.summon = float(bvar.summon_rage_cd if rage else bvar.summon_cd)
+				_queue_summons(pending, int(bvar.summon_index) as EnemyType, enemy.pos, float(bvar.summon_spread))
+				notice.emit(enemy.pos, str(bvar.summon_notice), Color.KHAKI)
 		if enemy.type == EnemyType.CHARGER or (boss and variant == 0):
 			velocity = _charge(enemy, angle, boss, rage, dt)
 		elif boss:
@@ -1036,7 +1035,7 @@ func _queue_summons(pending: Array[Vector3], type: EnemyType, origin: Vector2, s
 		var position := origin
 		for attempt in 12:
 			var candidate := origin + Vector2(rng.randf_range(-spread, spread), rng.randf_range(-spread, spread))
-			if not dungeon.blocks_circle(candidate, ENEMY_STATS[type].x):
+			if not dungeon.blocks_circle(candidate, Data.enemy(type).radius):
 				position = candidate
 				break
 		pending.append(Vector3(position.x, position.y, type))

@@ -1,6 +1,7 @@
 extends Node2D
 
 const Dungeon = preload("res://dungeon.gd")
+const Data = preload("res://data_registry.gd")
 const Run = preload("res://run.gd")
 const SideRun = preload("res://side_run.gd")
 const KatanaRig = preload("res://katana_rig.gd")
@@ -69,8 +70,7 @@ const ATTACK_SHOULDERS := [
 	Vector2(5, -18), Vector2(-5, -18), Vector2(-8, -17), Vector2(3, -18),
 	Vector2(-5, -18), Vector2(-7, -20), Vector2(8, -22), Vector2(7, -20),
 ]
-const ITEM_ART := {
-	2: Vector2i(0, 4), 4: Vector2i(1, 4), 7: Vector2i(2, 3),
+const PICKUP_ART := {
 	Run.Pickup.CHEST: Vector2i(1, 7), Run.Pickup.REST: Vector2i(5, 3)
 }
 const SPIDER_STALKER := [
@@ -81,8 +81,6 @@ const SPIDER_BROOD := [
 	preload("res://assets/spider-brood-walk2.png")]
 # 一个步态周期里三帧各自的身体高度，脚抬起来那帧身子略沉，撑地那帧略升
 const SPIDER_BOB := [0.0, -1.05, 0.72]
-const ENEMY_COLORS := [Color("#b489da"), Color("#dc675f"), Color("#81b9d4"),
-	Color("#df725f"), Color("#a9c198"), Color("#b68ec0"), Color("#ccac82"), Color("#dbb6e4")]
 const FLOOR_COLORS := [Color("#201a2d"), Color("#172421"), Color("#27231e"),
 	Color("#281c1a"), Color("#18232f"), Color("#211b30"), Color("#151d2b")]
 # 每层的铺地节奏（砖宽、砖高），与底图叠在一起形成各自的材质感
@@ -762,7 +760,7 @@ func _draw_spider(enemy: Run.Enemy) -> void:
 		enemy.last_flip = 1.0
 	var bob: float = SPIDER_BOB[frame] * enemy.stride * (side / 66.0)
 	draw_set_transform(pos + Vector2(0.0, bob), 0.0, Vector2(flip, 1.0))
-	var tint := Color.WHITE.lerp(ENEMY_COLORS[enemy.type], 0.26 if boss else 0.45)
+	var tint := Color.WHITE.lerp(Data.enemy_color(enemy.type), 0.26 if boss else 0.45)
 	# 地砖本身偏暗，纯黑蜘蛛会糊进背景，整体提一点亮度再走
 	var boost := 1.06 if boss else 1.24
 	tint = Color(tint.r * boost, tint.g * (boost - 0.04), tint.b * (boost - 0.14), fade)
@@ -799,7 +797,7 @@ func _draw_enemy(enemy: Run.Enemy) -> void:
 		return
 	var r := enemy.radius
 	var pos := enemy.pos
-	var color: Color = ENEMY_COLORS[enemy.type]
+	var color: Color = Data.enemy_color(enemy.type)
 	if enemy.hp <= 0.0 and not combat_feedback.holds_impact_target(enemy):
 		draw_arc(pos, r * (1.5 - enemy.death), 0, TAU, 14, Color(color, enemy.death), 3, true)
 		return
@@ -810,7 +808,7 @@ func _draw_enemy(enemy: Run.Enemy) -> void:
 		draw_arc(pos, r + 7, 0, TAU, 22, Color("#fac086"), 2, true)
 	draw_ellipse_shadow(pos, r)
 	var points := PackedVector2Array()
-	var sides: int = [5, 4, 6, 8, 5, 6, 4, 5][enemy.type]
+	var sides: int = Data.enemy_sides(enemy.type)
 	for i in sides:
 		var angle := -PI * 0.5 + TAU * i / sides
 		points.append(pos + Vector2.from_angle(angle) * r)
@@ -911,19 +909,21 @@ func _draw_pickup(pickup: Dictionary) -> void:
 		Run.Pickup.GATE: label = "下一层"
 		Run.Pickup.CHEST: label = "宝箱"
 		Run.Pickup.REST: label = "休整"
-		_: label = "%s  ·  %d 金" % [Run.ITEMS[item].name, pickup.price]
+		_: label = "%s  ·  %d 金" % [Data.item(item).name, pickup.price]
 	_caption(label, pos + Vector2(0, 37), Color("#f2dfbf"), 15)
 
 func _draw_item_icon(item: int, pos: Vector2, size: float) -> void:
-	if ITEM_ART.has(item):
-		var source := Rect2(Vector2(ITEM_ART[item]) * 64.0, Vector2.ONE * 64.0)
+	if item < 0 and PICKUP_ART.has(item):
+		var source := Rect2(Vector2(PICKUP_ART[item]) * 64.0, Vector2.ONE * 64.0)
+		draw_texture_rect_region(ATLAS, Rect2(pos - Vector2.ONE * size * 0.5, Vector2.ONE * size), source)
+	elif item >= 0 and Data.has_item_art(item):
+		var source := Rect2(Vector2(Data.item_art_cell(item)) * 64.0, Vector2.ONE * 64.0)
 		draw_texture_rect_region(ATLAS, Rect2(pos - Vector2.ONE * size * 0.5, Vector2.ONE * size), source)
 	else:
-		var colors := [Color("#de7a81"), Color("#d1a477"), Color.SKY_BLUE, Color("#de7a81"),
-			Color.VIOLET, Color("#99c898"), Color("#a6cee2")]
+		var color := Data.item_color(item)
 		draw_circle(pos, size * 0.31, Color("#282333"), true, -1, true)
-		draw_arc(pos, size * 0.31, 0, TAU, 24, colors[item], 2, true)
-		_caption(Run.ITEMS[item].name.substr(0, 1), pos + Vector2(0, size * 0.14), colors[item], roundi(size * 0.38))
+		draw_arc(pos, size * 0.31, 0, TAU, 24, color, 2, true)
+		_caption(Data.item(item).name.substr(0, 1), pos + Vector2(0, size * 0.14), color, roundi(size * 0.38))
 
 func _caption(label: String, pos: Vector2, color: Color, size: int) -> void:
 	var origin := pos - Vector2(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x * 0.5, 0)

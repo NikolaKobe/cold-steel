@@ -1,5 +1,7 @@
 extends Node
 
+const Data = preload("res://data_registry.gd")
+
 @export_group("Hit Sparks")
 @export_range(0.0, 0.25, 0.001, "suffix:s") var spark_duration := 0.110
 @export_range(0.0, 40.0, 1.0, "suffix:px") var spark_size := 25.0
@@ -19,19 +21,36 @@ extends Node
 @export_group("Hit Audio")
 @export var flesh_sound: AudioStream
 @export var metal_sound: AudioStream
+@export var material_sounds: Dictionary = {}
 @export_range(-40.0, 0.0, 0.5, "suffix:dB") var sound_volume := -9.0
 @export_range(0.0, 0.20, 0.001, "suffix:s") var sound_interval := 0.042
 
 class Impact:
 	var position: Vector2
 	var direction: Vector2
+	var material_id: String
 	var armored: bool
+	var spark_scale: float
+	var spark_color: Color
+	var spark_core_color: Color
+	var blood: bool
+	var blood_color: Color
+	var blood_dark_color: Color
+	var blood_drop_color: Color
 	var age := 0.0
 
-	func _init(at: Vector2, heading: Vector2, metal: bool) -> void:
+	func _init(at: Vector2, heading: Vector2, mat: Dictionary) -> void:
 		position = at
 		direction = heading
-		armored = metal
+		material_id = str(mat.get("id", "flesh"))
+		armored = bool(mat.get("armored", false))
+		spark_scale = float(mat.get("spark_scale", 1.20 if armored else 0.90))
+		spark_color = mat.get("spark_color", Color("#f5a52a"))
+		spark_core_color = mat.get("spark_core_color", Color("#fff4bd"))
+		blood = bool(mat.get("blood", not armored))
+		blood_color = mat.get("blood_color", Color("#e3314c"))
+		blood_dark_color = mat.get("blood_dark_color", Color("#8c1631"))
+		blood_drop_color = mat.get("blood_drop_color", Color("#c62643"))
 
 # Fan angle, relative distance and width of each streak.
 const SPARK_RAYS := [Vector3(-0.31, 1.0, 2.5), Vector3(0.34, 0.66, 1.5),
@@ -45,34 +64,88 @@ var _stop_remaining := 0.0
 var _recovery_remaining := 0.0
 var _shake_remaining := 0.0
 var _shake_axis := Vector2.RIGHT
+var _shake_scale := 1.0
 var _sound_remaining := 0.0
 var _flesh_player := AudioStreamPlayer.new()
 var _metal_player := AudioStreamPlayer.new()
+var _sound_players: Dictionary = {}
 
 func _ready() -> void:
 	_flesh_player.stream = flesh_sound
 	_metal_player.stream = metal_sound
-	for voice: AudioStreamPlayer in [_flesh_player, _metal_player]:
-		voice.volume_db = sound_volume
-		voice.max_polyphony = 2
+	_register_player("flesh", _flesh_player)
+	_register_player("metal", _metal_player)
+	for mat: Dictionary in Data.materials():
+		var key := str(mat.get("sound_key", mat.get("id", "")))
+		if key.is_empty():
+			continue
+		var stream: AudioStream = material_sounds.get(key, null)
+		if stream == null:
+			var path := str(mat.get("sound_path", ""))
+			if not path.is_empty() and ResourceLoader.exists(path):
+				stream = load(path) as AudioStream
+		if _sound_players.has(key):
+			var existing: AudioStreamPlayer = _sound_players[key]
+			if existing.stream == null and stream != null:
+				existing.stream = stream
+		elif stream != null:
+			var voice := AudioStreamPlayer.new()
+			voice.stream = stream
+			_register_player(key, voice)
+
+func _register_player(key: String, voice: AudioStreamPlayer) -> void:
+	voice.volume_db = sound_volume
+	voice.max_polyphony = 2
+	if voice.get_parent() != self:
 		add_child(voice)
+	_sound_players[key] = voice
 
 func on_enemy_hit(target: RefCounted, position: Vector2, direction: Vector2, armored: bool) -> void:
+	on_material_hit(target, position, direction, "metal" if armored else "flesh")
+
+func on_material_hit(target: RefCounted, position: Vector2, direction: Vector2,
+		material_id: String, apply_hit_stop := true) -> void:
+	var mat := Data.material(material_id)
 	var axis := direction if not direction.is_zero_approx() else Vector2.RIGHT
-	var hold := armored_stop_duration if armored else stop_duration
-	if hold > 0.0 or spark_duration > 0.0 or (not armored and blood_duration > 0.0):
-		_impacts[target] = Impact.new(position, axis, armored)
+	var armored := bool(mat.get("armored", false))
+	var configured_stop := float(mat.get("stop_duration", -1.0))
+	var hold := 0.0
+	if apply_hit_stop:
+		if material_id == "flesh":
+			hold = stop_duration
+		elif material_id == "metal":
+			hold = armored_stop_duration
+		elif configured_stop >= 0.0:
+			hold = configured_stop
+		else:
+			hold = armored_stop_duration if armored else stop_duration
+	var has_blood := bool(mat.get("blood", false))
+	if hold > 0.0 or spark_duration > 0.0 or (has_blood and blood_duration > 0.0):
+		_impacts[target] = Impact.new(position, axis, mat)
 	if hold > 0.0:
 		_stop_remaining = maxf(_stop_remaining, hold)
 		_recovery_remaining = recovery_duration
 	if _shake_remaining <= 0.0:
 		_shake_remaining = shake_duration
 		_shake_axis = axis
+		_shake_scale = float(mat.get("shake_scale", 1.0))
 	if _sound_remaining <= 0.0:
-		var voice := _metal_player if armored and metal_sound != null else _flesh_player
-		if voice.stream != null:
+		var voice := _resolve_voice(mat)
+		if voice != null and voice.stream != null:
+			var pitch_min := float(mat.get("pitch_min", 1.0))
+			var pitch_max := float(mat.get("pitch_max", 1.0))
+			voice.pitch_scale = randf_range(pitch_min, pitch_max) if pitch_max > pitch_min else pitch_min
 			voice.play()
 			_sound_remaining = sound_interval
+
+func _resolve_voice(mat: Dictionary) -> AudioStreamPlayer:
+	for key in [str(mat.get("sound_key", "")), str(mat.get("fallback_sound_key", "")), "flesh"]:
+		if key.is_empty() or not _sound_players.has(key):
+			continue
+		var voice: AudioStreamPlayer = _sound_players[key]
+		if voice.stream != null:
+			return voice
+	return null
 
 func advance(dt: float) -> float:
 	var frozen_dt := minf(_stop_remaining, dt)
@@ -89,7 +162,7 @@ func advance(dt: float) -> float:
 		var impact: Impact = _impacts[target]
 		# Sparks still move through the hold, then carry through the follow-through.
 		impact.age += dt - frozen_dt * 0.45
-		var duration := spark_duration if impact.armored else maxf(spark_duration, blood_duration)
+		var duration := maxf(spark_duration, blood_duration) if impact.blood else spark_duration
 		if impact.age >= duration and _stop_remaining <= 0.0:
 			_impacts.erase(target)
 	return simulation_dt
@@ -99,7 +172,7 @@ func holds_impact_target(target: RefCounted) -> bool:
 
 func draw_impacts(canvas: Node2D) -> void:
 	for impact: Impact in _impacts.values():
-		if not impact.armored and blood_reach > 0.0 and impact.age < blood_duration:
+		if impact.blood and blood_reach > 0.0 and impact.age < blood_duration:
 			_draw_blood(canvas, impact)
 		if spark_size > 0.0 and impact.age < spark_duration:
 			_draw_sparks(canvas, impact)
@@ -107,14 +180,14 @@ func draw_impacts(canvas: Node2D) -> void:
 func _draw_sparks(canvas: Node2D, impact: Impact) -> void:
 	var progress := impact.age / spark_duration
 	var opacity := 1.0 - smoothstep(0.32, 1.0, progress)
-	var size := spark_size * (1.20 if impact.armored else 0.90)
+	var size := spark_size * impact.spark_scale
 	for ray: Vector3 in SPARK_RAYS:
 		var axis := impact.direction.rotated(ray.x)
 		var distance := size * ray.y
 		var tail := impact.position + axis * distance * (0.05 + 0.95 * progress)
 		var tip := impact.position + axis * distance * (0.82 + 0.62 * progress)
-		_draw_streak(canvas, tail, tip, ray.z, Color(Color("#f5a52a"), opacity))
-		_draw_streak(canvas, tail, tail.lerp(tip, 0.77), ray.z * 0.58, Color(Color("#fff4bd"), opacity))
+		_draw_streak(canvas, tail, tip, ray.z, Color(impact.spark_color, opacity))
+		_draw_streak(canvas, tail, tail.lerp(tip, 0.77), ray.z * 0.58, Color(impact.spark_core_color, opacity))
 
 func _draw_blood(canvas: Node2D, impact: Impact) -> void:
 	var progress := impact.age / blood_duration
@@ -126,10 +199,10 @@ func _draw_blood(canvas: Node2D, impact: Impact) -> void:
 		var tip := impact.position + axis * distance * (0.45 + 0.85 * progress) + fall
 		var length := distance * lerpf(0.38, 0.12, progress)
 		var tail := tip - axis * length
-		_draw_streak(canvas, tail, tip, ray.z, Color(Color("#8c1631"), opacity))
-		_draw_streak(canvas, tail.lerp(tip, 0.24), tip, ray.z * 0.63, Color(Color("#e3314c"), opacity))
+		_draw_streak(canvas, tail, tip, ray.z, Color(impact.blood_dark_color, opacity))
+		_draw_streak(canvas, tail.lerp(tip, 0.24), tip, ray.z * 0.63, Color(impact.blood_color, opacity))
 		var drop := tip + axis * (2.0 + 4.0 * progress)
-		canvas.draw_rect(Rect2(drop.round(), Vector2.ONE * 2.0), Color(Color("#c62643"), opacity))
+		canvas.draw_rect(Rect2(drop.round(), Vector2.ONE * 2.0), Color(impact.blood_drop_color, opacity))
 
 func _draw_streak(canvas: Node2D, tail: Vector2, tip: Vector2, width: float, tint: Color) -> void:
 	var edge := tail.direction_to(tip).orthogonal() * width * 0.5
@@ -139,7 +212,7 @@ func shake_offset() -> Vector2:
 	if _shake_remaining <= 0.0 or shake_duration <= 0.0:
 		return Vector2.ZERO
 	var elapsed := 1.0 - _shake_remaining / shake_duration
-	var displacement := shake_distance * (1.0 - smoothstep(0.08, 1.0, elapsed))
+	var displacement := shake_distance * _shake_scale * (1.0 - smoothstep(0.08, 1.0, elapsed))
 	# Whole viewport pixels avoid resampling the pixel art as the world settles.
 	return (_shake_axis * displacement).round()
 
@@ -148,4 +221,7 @@ func clear() -> void:
 	_stop_remaining = 0.0
 	_recovery_remaining = 0.0
 	_shake_remaining = 0.0
+	_shake_scale = 1.0
 	_sound_remaining = 0.0
+	for voice: AudioStreamPlayer in _sound_players.values():
+		voice.stop()
