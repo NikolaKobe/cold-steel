@@ -403,21 +403,33 @@ func _draw_branch_fx() -> void:
 		draw_rect(bar, Color(0.06, 0.05, 0.07, 0.72))
 		draw_rect(Rect2(bar.position, Vector2(bar_w * frac, 4)), Color(0.95, 0.36, 0.30, 0.92))
 		draw_rect(bar, Color(0.95, 0.42, 0.36, 0.35), false, 1.0)
-	# 闪避斩砍到人：留一道斩痕
+	# 闪避斩砍到人：拖一道带月牙的刀痕，落点爆一下
 	if player.slash_time > 0.0:
 		var t: float = clampf(player.slash_time / 0.34, 0.0, 1.0)
 		var dir: Vector2 = (player.slash_to - player.slash_from).normalized()
 		var perp := dir.orthogonal()
-		draw_line(player.slash_from + dir * 6.0, player.slash_to,
-			Color(1.0, 0.86, 0.80, 0.55 * t), 7.0, true)
-		draw_line(player.slash_from + dir * 6.0, player.slash_to,
-			Color(1.0, 0.98, 0.94, 0.75 * t), 2.6, true)
-		for i in 3:
-			var spread := 24.0 + 20.0 * float(i)
-			draw_line(player.slash_to - perp * spread * t, player.slash_to + perp * spread * t,
-				Color(1.0, 0.72, 0.62, 0.42 * t * (1.0 - 0.28 * float(i))), 3.0, true)
-		draw_arc(player.slash_to, 10.0 + 26.0 * (1.0 - t), 0.0, TAU, 22,
-			Color(1.0, 0.66, 0.56, 0.45 * t), 3.0, true)
+		var head := player.slash_from + dir * 12.0
+		var grow := 1.0 - t
+		# 纺锤形刀痕：两头收尖、中段最宽，比平行线像挥出来的
+		var waist := head.lerp(player.slash_to, 0.52)
+		var bulge := 13.0 * (0.55 + 0.45 * t)
+		var husk := PackedVector2Array([
+			head + perp * 1.2, waist + perp * bulge, player.slash_to + perp * 0.6,
+			waist - perp * bulge, head - perp * 1.2])
+		draw_colored_polygon(husk, Color(1.0, 0.40, 0.32, 0.42 * t))
+		var core := PackedVector2Array([
+			head + perp * 0.6, waist + perp * bulge * 0.42, player.slash_to,
+			waist - perp * bulge * 0.42, head - perp * 0.6])
+		draw_colored_polygon(core, Color(1.0, 0.72, 0.62, 0.62 * t))
+		draw_line(head, player.slash_to, Color(1.0, 0.99, 0.95, 0.95 * t), 2.8, true)
+		# 落点：十字爆闪 + 向外扩散的环
+		draw_line(player.slash_to - perp * (26.0 + 34.0 * grow),
+			player.slash_to + perp * (26.0 + 34.0 * grow),
+			Color(1.0, 1.0, 0.96, 0.70 * t), 3.4 * t + 1.0, true)
+		draw_arc(player.slash_to, 9.0 + 34.0 * grow, 0.0, TAU, 26,
+			Color(1.0, 0.70, 0.60, 0.55 * t), 3.6, true)
+		draw_arc(player.slash_to, 4.0 + 16.0 * grow, 0.0, TAU, 20,
+			Color(1.0, 0.92, 0.85, 0.75 * t), 2.0, true)
 	# 刀光跟着血脉变色：龙族偏金，魔族偏猩红，等级越高越浓
 	if run.swing.active:
 		var p: float = run.swing_progress()

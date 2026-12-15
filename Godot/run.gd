@@ -319,7 +319,8 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			var stride := SPRINT_MULTIPLIER if player.sprinting else 1.0
 			player.pos = _move_player(movement.normalized() * 148.0 * player.speed * stride * dt)
 		movement_delta = player.pos - before_movement
-		player.aim = (aim_point - player.pos).angle()
+		# 不再跟指针转：出手就是角色面朝的方向
+		player.aim = player.move_dir.angle()
 		if attack and not swing.active and player.cooldown <= 0.0:
 			if time - player.last_attack > 1.15 or MOVES[player.next_move].level > player.level:
 				player.next_move = 0
@@ -558,6 +559,10 @@ func update_swing(dt: float) -> void:
 		swing.fired = true
 		var angle := swing.angle
 		var width: float = player.wave_width * (CHARGE_WIDTH if swing.charged else 1.0)
+		var base_width := width
+		if player.branch == BRANCH_DRAGON and player.level >= 15:
+			# 十五级后是两道：贴近人物那道更宽，后面一道窄一点、拉开距离
+			width = base_width * 1.2
 		var damage: float = MOVES[3].damage * _damage_multiplier() * (CHARGE_DAMAGE if swing.charged else 1.15)
 		if rng.randf() < player.crit:
 			damage *= 2.0
@@ -569,9 +574,9 @@ func update_swing(dt: float) -> void:
 		waves.append(wave)
 		if player.branch == BRANCH_DRAGON and player.level >= 15:
 			# 十五级后每一发后面都跟一发更宽的
-			var second := _make_shot(player.pos + Vector2.from_angle(angle) * 38.0,
+			var second := _make_shot(player.pos + Vector2.from_angle(angle) * 72.0,
 				angle, 600.0, damage * 0.92, wave.color, 1.15)
-			second.width = width * 1.2
+			second.width = base_width
 			second.pierce = true
 			waves.append(second)
 	if progress >= 1.0:
@@ -635,13 +640,17 @@ func _blink_strike() -> void:
 	if span < 4.0:
 		return
 	var struck := false
+	var killed := 0
 	for enemy in enemies:
 		if enemy.hp <= 0.0:
 			continue
 		if _segment_distance(enemy.pos, from, to) <= _hurt_radius(enemy) + 18.0:
+			var was_alive: bool = enemy.hp > 0.0
 			damage_enemy(enemy, 30.0 * _damage_multiplier(),
 				(to - from).normalized() * 70.0, false)
 			struck = true
+			if was_alive and enemy.hp <= 0.0:
+				killed += 1
 	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 		if egg.broken:
 			continue
@@ -653,6 +662,10 @@ func _blink_strike() -> void:
 		player.slash_from = from
 		player.slash_to = to
 		player.slash_time = 0.34
+	if killed > 0:
+		# 斩掉人就把闪避收回来，能接着连
+		player.dash_cooldown = 0.0
+		notice.emit(to, "闪避重置", Color(1.0, 0.72, 0.6))
 
 func _segment_distance(point: Vector2, a: Vector2, b: Vector2) -> float:
 	var span := b - a
