@@ -37,7 +37,7 @@ $env:GODOT_EXE = "C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe"
 
 | 位置 | 当前职责 |
 | --- | --- |
-| [Main.gd](Godot/Main.gd) | 输入、界面、场景接线及 120 Hz 模拟调度 |
+| [Main.gd](Godot/Main.gd) | 输入、界面、场景接线及 60 Hz 模拟调度。渲染上限为 60 FPS |
 | [run.gd](Godot/run.gd) / [dungeon.gd](Godot/dungeon.gd) | 战斗、敌人、房间生成、障碍物和门的连接 |
 | [battlefield.gd](Godot/battlefield.gd) | 地图、角色、武器和特效绘制 |
 | [side_run.gd](Godot/side_run.gd) / [katana_rig.gd](Godot/katana_rig.gd) | 左右跑步骨骼及肩、肘、腕、刀的攻击链 |
