@@ -78,6 +78,7 @@ class Player:
 	var slash_time := 0.0
 	var slash_from := Vector2.ZERO
 	var slash_to := Vector2.ZERO
+	var dash_origin := Vector2.ZERO
 	var breath_dragon := 0.0
 	var breath_demon := 0.0
 	var dodge_check := 0.0
@@ -246,8 +247,9 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		Mode.META:
 			return
 		Mode.OVER, Mode.WIN:
-			if restart:
-				start(randi())
+			# 结算后回主界面，不再直接重开第一层
+			if restart or confirm:
+				mode = Mode.TITLE
 			return
 	if pause:
 		mode = Mode.PAUSE
@@ -749,36 +751,42 @@ func _blink_strike() -> void:
 	player.pos = _move_player(player.blink_dir * reach)
 	var to := player.pos
 	player.blink_trail.assign([from, to])
-	var span := (to - from).length()
-	if span < 4.0:
+	# 「影袭」没解锁时只位移，不伤路径上的敌人
+	if meta.level_of("M3") <= 0:
 		return
+	# 伤害路径从闪避起点一路算到落点，斩痕也拉满整段
+	var path_from := player.dash_origin
+	if path_from.distance_to(to) < 4.0:
+		path_from = from
+	var path_dir := (to - path_from).normalized()
+	if path_dir == Vector2.ZERO:
+		path_dir = player.blink_dir
 	var struck := false
 	var killed := 0
 	for enemy in enemies:
 		if enemy.hp <= 0.0:
 			continue
-		if _segment_distance(enemy.pos, from, to) <= _hurt_radius(enemy) + 18.0:
+		if _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0:
 			var was_alive: bool = enemy.hp > 0.0
-			damage_enemy(enemy, 30.0 * _damage_multiplier(),
-				(to - from).normalized() * 70.0, false)
+			damage_enemy(enemy, 30.0 * _damage_multiplier(), path_dir * 70.0, false)
 			struck = true
 			if was_alive and enemy.hp <= 0.0:
 				killed += 1
 	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 		if egg.broken:
 			continue
-		if _segment_distance(egg.pos, from, to) <= egg.radius + 18.0:
-			_damage_egg(egg, (to - from).normalized())
+		if _segment_distance(egg.pos, path_from, to) <= egg.radius + 18.0:
+			_damage_egg(egg, path_dir)
 			struck = true
 	# 砍中了才留一道斩痕，没中就直接现身
 	if struck:
-		player.slash_from = from
+		player.slash_from = path_from
 		player.slash_to = to
 		player.slash_time = 0.34
 	if killed > 0:
 		add_breath(0.0, 3.0 * killed)
-		# 斩掉人就把闪避收回来（需局外「影袭」），能接着连
-		if meta.level_of("M3") > 0:
+		# 影袭击杀后刷新闪避要靠局外「长影」
+		if meta.level_of("M4") > 0:
 			player.dash_cooldown = 0.0
 			notice.emit(to, "闪避重置", Color(1.0, 0.72, 0.6))
 
@@ -796,6 +804,7 @@ func _start_dash(movement: Vector2) -> void:
 	if direction.length() < 0.25:
 		direction = Vector2.from_angle(player.aim)
 	player.dash_dir = direction.normalized()
+	player.dash_origin = player.pos
 	player.dash_time = DASH_DURATION
 	player.dash_cooldown = DASH_COOLDOWN
 	if player.branch == BRANCH_DEMON:

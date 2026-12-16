@@ -18,6 +18,7 @@ const ROOM_COLORS := [Color("#82b4e4"), Color("#9b88bb"), GOLD,
 	Color("#9fd2a9"), Color("#e4828b"), CYAN, Color("#d9a6f0")]
 const CARD_RECTS := [Rect2(173, 221, 286, 204), Rect2(501, 221, 286, 204)]
 const EVENT_RECTS := [Rect2(150, 324, 310, 104), Rect2(500, 324, 310, 104)]
+const START_BUTTON := Rect2(370, 442, 220, 43)
 const META_BUTTON := Rect2(340, 494, 280, 38)
 const META_BACK := Rect2(360, 548, 240, 36)
 const META_CARDS := [
@@ -31,6 +32,7 @@ var battlefield := Battlefield.new()
 var hud := Node2D.new()
 var touch: Control = null
 var meta_msg := ""
+var boot_guard := 0.3
 var meta_msg_time := 0.0
 var font: Font = preload("res://assets/fonts/coldsteel_font.ttf")
 @onready var combat_feedback: CombatFeedback = $CombatFeedback
@@ -143,9 +145,6 @@ func _physics_process(dt: float) -> void:
 				pause = true
 			elif run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN:
 				restart = true
-			elif run.mode == Run.Mode.TITLE:
-				if not META_BUTTON.has_point(tap):
-					confirm = true
 			elif run.mode == Run.Mode.PLAY:
 				run.buy_target = tap
 	if run.mode == Run.Mode.BRANCH:
@@ -187,6 +186,21 @@ func _physics_process(dt: float) -> void:
 					choice = -1 if card_index == 0 else 1
 					confirm = true
 					break
+	# 启动最初几帧屏蔽输入，避免点窗口 / 模拟事件直接把开局点掉
+	if boot_guard > 0.0:
+		boot_guard -= dt
+		movement = Vector2.ZERO
+		choice = 0
+		confirm = false
+		attack = false
+		buy = false
+		pause = false
+		restart = false
+		meta_pressed = false
+		dash_pressed = false
+		dash_held = false
+		charge_held = false
+		tap = Vector2(-1.0, -1.0)
 	var entered_meta := false
 	if run.mode == Run.Mode.TITLE:
 		var hit_title := Vector2(-1.0, -1.0)
@@ -198,6 +212,11 @@ func _physics_process(dt: float) -> void:
 			run.mode = Run.Mode.META
 			confirm = false
 			entered_meta = true
+		elif hit_title.x >= 0.0:
+			# 只认「开始」按钮，点标题别处（例如点窗口获取焦点）不开局
+			confirm = START_BUTTON.has_point(hit_title)
+		elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			confirm = false
 	if run.mode == Run.Mode.META and not entered_meta:
 		if meta_pressed or pause:
 			run.mode = Run.Mode.TITLE
@@ -570,9 +589,9 @@ func _draw_results() -> void:
 	if run.ember_kept > 0:
 		_center("余烬 +%d  ·  现有 %d" % [run.ember_kept, run.meta.ember], Vector2(480, 362), 16, GOLD)
 	if touch != null:
-		_center("轻触屏幕重开", Vector2(480, 395), 21, CYAN)
+		_center("轻触返回主界面", Vector2(480, 395), 21, CYAN)
 	else:
-		_center("按 R 重开", Vector2(480, 395), 21, CYAN)
+		_center("按 R / J 返回主界面", Vector2(480, 395), 21, CYAN)
 
 func _modal(title: String, subtitle: String) -> void:
 	_overlay()
