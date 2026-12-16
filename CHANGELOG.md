@@ -1,5 +1,16 @@
 # 开发记录
 
+## 2026-12-16 · 小怪蜘蛛 3D 骨架与走路动画（第 2 步，不改游戏版本）
+
+- 新增 `Godot/tools/build_spider_stalker.gd`：程序化生成小怪蜘蛛（头朝 -X、身体中心在原点）——低面数平直着色网格（头胸部/腹部/腹背三条浅色横纹/螯牙/红眼 + 6 条腿各 3 节棱柱与关节球）、`Skeleton3D` 19 根骨骼（`body` + `leg{0..5}_{coxa,femur,tibia}`）、蒙皮 `Skin`、`AnimationPlayer` 的 `Walk`（8 键循环，长度 8/12 秒，三角步态：左前+左后+右中 ↔ 右前+右后+左中交替抬腿、前后摆、胫节屈伸，身体两次起伏）。
+- 产出 `Godot/assets/spiders/stalker.glb`（含骨架与 Walk 动画）与可编辑源 `stalker_rig.tscn`。
+- 用 `tools/bake_spider_frames.gd --profile=small --frames=8` 烘焙出 `assets/spiders/baked/stalker_walk_000..007.png`、`stalker_walk_atlas.png`、`stalker_walk_meta.json`（bones=19，cell=64，display=128）。
+- 修 `tools/spider_pixel.gdshader` 色阶改为取档位中点（原向下取整会让橄榄绿偏成荧光绿）；`spider_pixel.gdshader` 默认色阶 8。
+- 导出 GLB 前调用 `Skeleton3D.reset_bone_poses()`：glTF 导出读的是 pose 而非 rest，否则全部骨骼落在原点。
+- 未改动 `battlefield.gd`，未改游戏版本号。
+- 验证：GLB 重新导入后 `bones=19`、动画列表 `["Walk"]`；烘焙 8 帧帧间腿部抬落有差异、图集连续、透明底正常；临时调试脚本已删。
+
+
 ## 2026-12-16 · 蜘蛛三渲二规格与离线烘焙工具（不改游戏版本）
 
 - 新增 `docs/蜘蛛三渲二资产规格-v1.md`：定稿 3D→2D 烘焙管线（正交 45° 俯视、4x 超采样、1 输出像素 = 2 屏幕像素）、`small`（64 格/显示 128）与 `boss`（128 格/显示 256）两档规格、只烘焙左向+运行时镜像/上下沿用上次朝向、锚点 `[grid/2, grid*0.62]`、动画命名（Walk/Idle/Windup/Attack/Hit/Death）与文件路径约定。

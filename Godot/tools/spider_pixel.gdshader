@@ -9,7 +9,7 @@ uniform float ratio = 4.0;          // 3D 渲染边长 / 输出边长，必须�
 uniform float alpha_cut = 0.40;     // 覆盖率低于该值视为透明
 uniform float outline_alpha = 0.16; // 邻格 alpha 高于该值时勾一圈墨线
 uniform vec3 ink = vec3(0.055, 0.060, 0.098);
-uniform int shade_levels = 5;       // 每个颜色通道的色阶数（三渲二硬边分层）
+uniform int shade_levels = 8;       // 每个颜色通道的色阶数（三渲二硬边分层）
 
 vec4 block(vec2 center_uv, float texel) {
 	vec4 sum = vec4(0.0);
@@ -36,8 +36,10 @@ float coverage(vec2 center_uv, float texel) {
 }
 
 vec3 posterize(vec3 c, int levels) {
+	// 色阶取每档中点，避免向下取整把颜色压偏色（例如橄榄绿偏成荧光绿）
 	float l = float(levels);
-	return floor(c * l) / max(1.0, l - 1.0);
+	vec3 q = floor(min(c * l, vec3(l - 0.001)));
+	return (q + 0.5) / l;
 }
 
 void fragment() {
