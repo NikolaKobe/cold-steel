@@ -6,6 +6,7 @@ signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, m
 
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
+const Meta = preload("res://meta.gd")
 const PLAYER_RADIUS := 13.0
 const DT := 1.0 / 60.0
 const MAX_KNOCKBACK_SPEED := 125.0
@@ -24,7 +25,7 @@ const CHARGE_WIDTH := 1.65
 const CHARGE_DAMAGE := 1.45
 const CHARGE_OVERHOLD := 1.8
 
-enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN }
+enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI }
 enum Pickup { GATE = -3, CHEST = -2, REST = -1 }
 
@@ -76,6 +77,11 @@ class Player:
 	var slash_time := 0.0
 	var slash_from := Vector2.ZERO
 	var slash_to := Vector2.ZERO
+	var breath_dragon := 0.0
+	var breath_demon := 0.0
+	var dodge_check := 0.0
+	var rage_kills := 0
+	var buff_max := 20.0
 
 class Enemy:
 	var type: EnemyType
@@ -113,6 +119,8 @@ class Enemy:
 
 class Shot:
 	var pierce := false
+	var charged := false
+	var breath_done := false
 	var pos := Vector2.ZERO
 	var velocity := Vector2.ZERO
 	var life := 4.5
@@ -157,6 +165,11 @@ var banner := ""
 var banner_time := 0.0
 var room_revision := 0
 var movement_delta := Vector2.ZERO
+var meta := Meta.new()
+var event_index := -1
+var event_pick := 0
+var ember_gained := 0
+var ember_kept := 0
 
 func start(seed_value: int) -> void:
 	rng.seed = seed_value
@@ -167,6 +180,13 @@ func start(seed_value: int) -> void:
 	combo = 0
 	combo_time = 0.0
 	time = 0.0
+	event_index = -1
+	event_pick = 0
+	ember_gained = 0
+	ember_kept = 0
+	# 局外「坚盾」：每条命开局多一格血
+	player.max_hp = 3.0 + meta.level_of("G2")
+	player.hp = player.max_hp
 	mode = Mode.PLAY
 	_start_floor(0)
 
@@ -176,9 +196,13 @@ func _start_floor(depth: int) -> void:
 	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_name(dungeon.theme)], 2.6)
 
 func next_floor() -> void:
+	var settle_cfg := Data.meta_settle()
 	if dungeon.depth + 1 >= dungeon.floor_count():
+		ember_gained += int(settle_cfg.win_ember) + meta.take_daily_win_bonus()
+		ember_kept = meta.settle(ember_gained, true, dungeon.depth + 1, kills)
 		mode = Mode.WIN
 		return
+	ember_gained += int(settle_cfg.floor_ember)
 	player.coins += 6
 	player.hp = minf(player.max_hp, player.hp + 1.0)
 	_start_floor(dungeon.depth + 1)
@@ -210,6 +234,14 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 				offers.clear()
 				mode = Mode.PLAY
 			return
+		Mode.EVENT:
+			if choice != 0:
+				event_pick = 0 if choice < 0 else 1
+			if confirm:
+				_resolve_event(event_pick)
+			return
+		Mode.META:
+			return
 		Mode.OVER, Mode.WIN:
 			if restart:
 				start(randi())
@@ -239,10 +271,16 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	if player.hp <= 0.0:
 		player.death_time += dt
 		if player.death_time > 1.1:
+			ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
 			mode = Mode.OVER
 			return
 	else:
 		player.invulnerable = maxf(0.0, player.invulnerable - dt)
+		# 闪避后 0.26 秒无敌里没挨打，算一次漂亮的闪避，涨一点龙息
+		if player.dodge_check > 0.0:
+			player.dodge_check -= dt
+			if player.dodge_check <= 0.0:
+				add_breath(1.0, 0.0)
 		player.hurt = maxf(0.0, player.hurt - 3.0 * dt)
 		player.cooldown = maxf(0.0, player.cooldown - dt)
 		player.dash_cooldown = maxf(0.0, player.dash_cooldown - dt)
@@ -397,6 +435,8 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 		Dungeon.Kind.REST:
 			_add_pickup(Pickup.REST, Dungeon.CENTER)
 			_set_banner("刀冢 · 休整", 1.6)
+		Dungeon.Kind.EVENT:
+			_start_event()
 	# 进门就给一小段无敌，避免刚落地就被贴脸
 	player.invulnerable = maxf(player.invulnerable, 0.85)
 
@@ -616,8 +656,10 @@ func update_swing(dt: float) -> void:
 		var angle := swing.angle
 		var width: float = player.wave_width * (CHARGE_WIDTH if swing.charged else 1.0)
 		var base_width := width
-		if player.branch == BRANCH_DRAGON and player.level >= 15:
-			# 十五级后是两道：贴近人物那道更宽，后面一道窄一点、拉开距离
+		var dragon_dual: bool = player.branch == BRANCH_DRAGON and player.level >= 15 \
+			and meta.level_of("D4") > 0
+		if dragon_dual:
+			# 十五级后（需局外「双流」）是两道：贴近人物那道更宽，后面一道窄一点、拉开距离
 			width = base_width * 1.2
 		var damage: float = Data.move(3).damage * _damage_multiplier() * (CHARGE_DAMAGE if swing.charged else 1.15)
 		if rng.randf() < player.crit:
@@ -625,14 +667,16 @@ func update_swing(dt: float) -> void:
 		var wave := _make_shot(player.pos + Vector2.from_angle(angle) * 28.0,
 			angle, 580.0, damage, wave_color(), 1.15)
 		wave.width = width
+		wave.charged = swing.charged
 		# 龙族的剑气连墙都能穿过去
 		wave.pierce = player.branch == BRANCH_DRAGON
 		waves.append(wave)
-		if player.branch == BRANCH_DRAGON and player.level >= 15:
+		if dragon_dual:
 			# 十五级后每一发后面都跟一发更宽的
 			var second := _make_shot(player.pos + Vector2.from_angle(angle) * 72.0,
 				angle, 600.0, damage * 0.92, wave.color, 1.15)
 			second.width = base_width
+			second.charged = swing.charged
 			second.pierce = true
 			waves.append(second)
 	if progress >= 1.0:
@@ -647,6 +691,7 @@ func _damage_egg(egg: Dungeon.Egg, direction := Vector2.RIGHT) -> void:
 	if egg.hp <= 0:
 		egg.broken = true
 		egg.break_time = 0.5
+		add_breath(0.0, 1.0)
 		if egg.area.size.x > 0:
 			# 大蜘蛛卵破了要一起清掉碰撞
 			dungeon.open_area(egg.area)
@@ -673,16 +718,19 @@ func _move_player(motion: Vector2) -> Vector2:
 	return player.pos
 
 func _start_demon_rage() -> void:
-	player.buff_time = 20.0
+	player.buff_max = 20.0 + (3.0 if meta.level_of("M2") > 0 else 0.0)
+	player.buff_time = player.buff_max
+	player.rage_kills = 0
 	notice.emit(player.pos, "血怒", Color(1.0, 0.42, 0.36))
 	_set_banner("血怒 · 攻速 +50%", 1.8)
 
 func _on_dash_end() -> void:
 	if player.branch == BRANCH_DRAGON:
-		# 龙族：闪避收尾直接甩一发剑气
-		player.aim = player.dash_dir.angle()
-		start_swing(3)
-		swing.charged = true
+		# 龙族：闪避收尾甩剑气要靠局外「御风」解锁
+		if meta.level_of("D3") > 0:
+			player.aim = player.dash_dir.angle()
+			start_swing(3)
+			swing.charged = true
 	elif player.branch == BRANCH_DEMON:
 		# 魔族：人先在原地消失半秒，再在前方身位现身斩出
 		player.blink = 0.5
@@ -692,7 +740,8 @@ func _on_dash_end() -> void:
 		player.afterimage_pos = player.pos
 
 func _blink_strike() -> void:
-	var reach: float = 96.0 * (1.5 if player.level >= 15 else 1.0)
+	var far_blink: bool = player.level >= 15 and meta.level_of("M4") > 0
+	var reach: float = 96.0 * (1.5 if far_blink else 1.0)
 	var from := player.pos
 	player.pos = _move_player(player.blink_dir * reach)
 	var to := player.pos
@@ -724,9 +773,11 @@ func _blink_strike() -> void:
 		player.slash_to = to
 		player.slash_time = 0.34
 	if killed > 0:
-		# 斩掉人就把闪避收回来，能接着连
-		player.dash_cooldown = 0.0
-		notice.emit(to, "闪避重置", Color(1.0, 0.72, 0.6))
+		add_breath(0.0, 3.0 * killed)
+		# 斩掉人就把闪避收回来（需局外「影袭」），能接着连
+		if meta.level_of("M3") > 0:
+			player.dash_cooldown = 0.0
+			notice.emit(to, "闪避重置", Color(1.0, 0.72, 0.6))
 
 func _segment_distance(point: Vector2, a: Vector2, b: Vector2) -> float:
 	var span := b - a
@@ -747,6 +798,7 @@ func _start_dash(movement: Vector2) -> void:
 	if player.branch == BRANCH_DEMON:
 		player.input_lock = DASH_DURATION + 0.5 - 0.1
 	player.invulnerable = maxf(player.invulnerable, DASH_INVULNERABLE)
+	player.dodge_check = DASH_INVULNERABLE
 	player.dash_trail.clear()
 	player.dash_trail.append(player.pos)
 
@@ -805,6 +857,9 @@ func update_waves(dt: float) -> void:
 					and enemy.pos.distance_to(wave.pos) <= 28.0 * sqrt(wave.width) + _hurt_radius(enemy):
 				wave.hits.append(enemy)
 				damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false)
+				if wave.charged and not wave.breath_done and wave.hits.size() >= 3:
+					wave.breath_done = true
+					add_breath(2.0, 0.0)
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 			if egg.broken or egg in wave.egg_hits \
 					or egg.pos.distance_to(wave.pos) > 22.0 * sqrt(wave.width) + egg.radius:
@@ -815,6 +870,7 @@ func update_waves(dt: float) -> void:
 func hurt_player(damage: float) -> void:
 	if player.invulnerable > 0.0 or player.hp <= 0.0:
 		return
+	player.dodge_check = 0.0
 	player.hp = maxf(0.0, player.hp - damage)
 	player.invulnerable = 0.85
 	player.hurt = 1.0
@@ -846,8 +902,15 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool) -> voi
 	kills += 1
 	combo = mini(30, combo + 1)
 	combo_time = 3.5
+	# 血怒期间每杀 5 个涨 2 点魔息
+	if player.buff_time > 0.0:
+		player.rage_kills += 1
+		if player.rage_kills >= 5:
+			player.rage_kills -= 5
+			add_breath(0.0, 2.0)
 	_gain_xp(def.xp)
 	if enemy.type == EnemyType.BOSS:
+		ember_gained += int(Data.meta_settle().boss_ember)
 		player.coins += 12 + dungeon.depth * 2
 		_add_pickup(Pickup.GATE, enemy.pos)
 		dungeon.door_open = true
@@ -868,24 +931,82 @@ func _gain_xp(amount: float) -> void:
 			if move.level == player.level:
 				_set_banner("解锁 · " + move.name, 2.4)
 		if player.level == 10 and player.branch == 0:
-			branch_pick = 0
-			mode = Mode.BRANCH
-			return
+			# 气息过线就自动觉醒，两股气息都没到 60 才让玩家自己选
+			var auto := _auto_branch()
+			if auto != 0:
+				_take_branch(auto, true)
+			else:
+				branch_pick = 0
+				mode = Mode.BRANCH
+				return
 		_apply_branch_growth()
 	if player.level >= MAX_LEVEL:
 		player.xp = player.xp_need
 
-func _take_branch(choice: int) -> void:
+func _auto_branch() -> int:
+	var d := player.breath_dragon
+	var m := player.breath_demon
+	if d >= 60.0 and d > m:
+		return BRANCH_DRAGON
+	if m >= 60.0 and m > d:
+		return BRANCH_DEMON
+	return 0
+
+func add_breath(dragon: float, demon: float) -> void:
+	if dragon != 0.0:
+		player.breath_dragon = clampf(player.breath_dragon + dragon, 0.0, 100.0)
+	if demon != 0.0:
+		player.breath_demon = clampf(player.breath_demon + demon, 0.0, 100.0)
+
+func _start_event() -> void:
+	event_index = rng.randi_range(0, Data.event_count() - 1)
+	event_pick = 0
+	mode = Mode.EVENT
+	_set_banner("奇遇", 1.2)
+
+func _resolve_event(pick: int) -> void:
+	if event_index < 0:
+		mode = Mode.PLAY
+		return
+	var ev: Dictionary = Data.event(event_index)
+	var opt: Dictionary = ev.opts[clampi(pick, 0, ev.opts.size() - 1)]
+	event_index = -1
+	mode = Mode.PLAY
+	add_breath(float(opt.dragon), float(opt.demon))
+	if float(opt.hp) < 0.0:
+		player.hp = maxf(1.0, player.hp + float(opt.hp))
+	elif float(opt.hp) > 0.0:
+		player.hp = minf(player.max_hp, player.hp + float(opt.hp))
+	if int(opt.coins) > 0:
+		player.coins += int(opt.coins)
+	if float(opt.attack) > 0.0:
+		player.attack_speed += float(opt.attack)
+	if bool(opt.item):
+		var pool := _item_pool()
+		apply_item(pool[rng.randi_range(0, pool.size() - 1)])
+	notice.emit(player.pos, str(opt.fx), Color(1.0, 0.86, 0.52))
+	if float(opt.xp) > 0.0:
+		_gain_xp(float(opt.xp))
+
+func _take_branch(choice: int, auto := false) -> void:
 	player.branch = choice
 	player.branch_level = 10
 	player.buff_time = 0.0
 	player.buff_cd = 0.0
+	# 局外传承只在选了对应血脉后生效：蓄势、广大开门即给
+	if choice == BRANCH_DRAGON:
+		player.charge_speed += 0.04 * meta.level_of("D1")
+		player.wave_width += 0.03 * meta.level_of("D2")
 	_apply_branch_growth()
 	mode = Mode.PLAY
-	_set_banner("血脉觉醒 · " + ("龙族血脉" if choice == BRANCH_DRAGON else "魔族后裔"), 2.6)
+	var name_text := "龙族血脉" if choice == BRANCH_DRAGON else "魔族后裔"
+	if auto:
+		_set_banner(("龙息已满 · " if choice == BRANCH_DRAGON else "魔息已满 · ") + name_text, 2.8)
+	else:
+		_set_banner("血脉觉醒 · " + name_text, 2.6)
 	notice.emit(player.pos, "血脉觉醒", Color(1.0, 0.86, 0.52))
 
-# 十级之后每升一级按血脉长一点：龙族蓄力更快、剑气更宽；魔族更快
+# 十级之后每升一级按血脉长一点：龙族蓄力更快、剑气更宽；魔族更快（攻速成长靠局外「狂血」）
 func _apply_branch_growth() -> void:
 	if player.branch == 0:
 		return
@@ -895,7 +1016,7 @@ func _apply_branch_growth() -> void:
 			player.charge_speed += 0.02
 			player.wave_width += 0.06
 		elif player.branch == BRANCH_DEMON:
-			player.attack_speed += 0.03
+			player.attack_speed += 0.015 * meta.level_of("M1")
 	_update_branch_visual()
 
 func _update_branch_visual() -> void:

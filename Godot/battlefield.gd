@@ -459,7 +459,7 @@ func _draw_branch_fx() -> void:
 	# 血怒剩余时间：脚下一条细条
 	if player.buff_time > 0.0:
 		var bar_w := 34.0
-		var frac := clampf(player.buff_time / 20.0, 0.0, 1.0)
+		var frac := clampf(player.buff_time / maxf(1.0, player.buff_max), 0.0, 1.0)
 		var bar := Rect2(pos + Vector2(-bar_w * 0.5, 15), Vector2(bar_w, 4))
 		draw_rect(bar, Color(0.06, 0.05, 0.07, 0.72))
 		draw_rect(Rect2(bar.position, Vector2(bar_w * frac, 4)), Color(0.95, 0.36, 0.30, 0.92))

@@ -3,6 +3,7 @@ extends Node2D
 const Run = preload("res://run.gd")
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
+const Meta = preload("res://meta.gd")
 const Battlefield = preload("res://battlefield.gd")
 const CombatFeedback = preload("res://combat_feedback.gd")
 const TouchControls = preload("res://touch_controls.gd")
@@ -14,13 +15,23 @@ const EDGE := Color("#42374e")
 const CYAN := Color("#9ee7ed")
 const GOLD := Color("#edc581")
 const ROOM_COLORS := [Color("#82b4e4"), Color("#9b88bb"), GOLD,
-	Color("#9fd2a9"), Color("#e4828b"), CYAN]
+	Color("#9fd2a9"), Color("#e4828b"), CYAN, Color("#d9a6f0")]
 const CARD_RECTS := [Rect2(173, 221, 286, 204), Rect2(501, 221, 286, 204)]
+const EVENT_RECTS := [Rect2(150, 324, 310, 104), Rect2(500, 324, 310, 104)]
+const META_BUTTON := Rect2(340, 494, 280, 38)
+const META_BACK := Rect2(360, 548, 240, 36)
+const META_CARDS := [
+	Rect2(52, 118, 404, 56), Rect2(52, 186, 404, 56), Rect2(52, 254, 404, 56), Rect2(52, 322, 404, 56),
+	Rect2(504, 118, 404, 56), Rect2(504, 186, 404, 56), Rect2(504, 254, 404, 56), Rect2(504, 322, 404, 56),
+	Rect2(52, 404, 404, 56), Rect2(504, 404, 404, 56),
+]
 
 var run := Run.new()
 var battlefield := Battlefield.new()
 var hud := Node2D.new()
 var touch: Control = null
+var meta_msg := ""
+var meta_msg_time := 0.0
 var font: Font = preload("res://assets/fonts/coldsteel_font.ttf")
 @onready var combat_feedback: CombatFeedback = $CombatFeedback
 
@@ -33,6 +44,7 @@ func _ready() -> void:
 	_register_keys(&"buy", [KEY_J])
 	_register_keys(&"pause", [KEY_P, KEY_ESCAPE])
 	_register_keys(&"restart", [KEY_R])
+	_register_keys(&"meta", [KEY_T])
 	_register_keys(&"dash", [KEY_SHIFT])
 	_register_keys(&"charge", [KEY_K])
 	var mouse := InputEventMouseButton.new()
@@ -71,6 +83,7 @@ func _physics_process(dt: float) -> void:
 	var buy := Input.is_action_just_pressed(&"buy")
 	var pause := Input.is_action_just_pressed(&"pause")
 	var restart := Input.is_action_just_pressed(&"restart")
+	var meta_pressed := Input.is_action_just_pressed(&"meta")
 	var dash_pressed := Input.is_action_just_pressed(&"dash")
 	var dash_held := Input.is_action_pressed(&"dash")
 	var charge_held := Input.is_action_pressed(&"charge") \
@@ -127,7 +140,8 @@ func _physics_process(dt: float) -> void:
 			elif run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN:
 				restart = true
 			elif run.mode == Run.Mode.TITLE:
-				confirm = true
+				if not META_BUTTON.has_point(tap):
+					confirm = true
 			elif run.mode == Run.Mode.PLAY:
 				run.buy_target = tap
 	if run.mode == Run.Mode.BRANCH:
@@ -156,6 +170,45 @@ func _physics_process(dt: float) -> void:
 					choice = -1 if card_index == 0 else 1
 					confirm = true
 					break
+	if run.mode == Run.Mode.EVENT:
+		var hit_event := Vector2(-1.0, -1.0)
+		if tap.x >= 0.0:
+			hit_event = tap
+		elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			hit_event = mouse_pos
+		if hit_event.x >= 0.0:
+			confirm = false
+			for card_index in EVENT_RECTS.size():
+				if EVENT_RECTS[card_index].has_point(hit_event):
+					choice = -1 if card_index == 0 else 1
+					confirm = true
+					break
+	var entered_meta := false
+	if run.mode == Run.Mode.TITLE:
+		var hit_title := Vector2(-1.0, -1.0)
+		if tap.x >= 0.0:
+			hit_title = tap
+		elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			hit_title = mouse_pos
+		if meta_pressed or (hit_title.x >= 0.0 and META_BUTTON.has_point(hit_title)):
+			run.mode = Run.Mode.META
+			confirm = false
+			entered_meta = true
+	if run.mode == Run.Mode.META and not entered_meta:
+		if meta_pressed or pause:
+			run.mode = Run.Mode.TITLE
+			meta_msg = ""
+			meta_msg_time = 0.0
+		else:
+			var hit_meta := Vector2(-1.0, -1.0)
+			if tap.x >= 0.0:
+				hit_meta = tap
+			elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+				hit_meta = mouse_pos
+			if hit_meta.x >= 0.0:
+				_meta_click(hit_meta)
+		pause = false
+		confirm = false
 	var previous_room_revision := run.room_revision
 	var simulation_dt := combat_feedback.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
@@ -188,11 +241,18 @@ func _resolve_aim(dir: Vector2) -> Vector2:
 	return run.player.pos + Vector2.from_angle(run.player.aim) * 240.0
 
 func _process(dt: float) -> void:
+	if meta_msg_time > 0.0:
+		meta_msg_time -= dt
+		if meta_msg_time <= 0.0:
+			meta_msg = ""
 	battlefield.position = combat_feedback.shake_offset()
 	battlefield.refresh(dt)
 	hud.queue_redraw()
 
 func _draw_hud() -> void:
+	if run.mode == Run.Mode.META:
+		_draw_meta()
+		return
 	if run.mode == Run.Mode.TITLE:
 		_draw_title()
 		return
@@ -219,6 +279,9 @@ func _draw_hud() -> void:
 	_center("第 %d 层 · %s" % [run.dungeon.depth + 1,
 		Data.theme_name(run.dungeon.theme_at(run.dungeon.depth))],
 		Vector2(480, 48), 23, TEXT)
+	if p.branch == 0:
+		_draw_breath_bar(Rect2(128, 68, 204, 9), p.breath_dragon, Color("#f0c66b"), "龙息")
+		_draw_breath_bar(Rect2(664, 68, 208, 9), p.breath_demon, Color("#dd6259"), "魔息")
 	_draw_minimap()
 	_draw_moves()
 	_draw_shop_hint()
@@ -242,8 +305,23 @@ func _draw_hud() -> void:
 			_draw_rewards()
 		Run.Mode.BRANCH:
 			_draw_branch()
+		Run.Mode.EVENT:
+			_draw_event()
 		Run.Mode.OVER, Run.Mode.WIN:
 			_draw_results()
+
+func _draw_breath_bar(bar: Rect2, value: float, color: Color, title: String) -> void:
+	_label(title, bar.position + Vector2(-34, 10), 13, Color(color.r, color.g, color.b, 0.88))
+	hud.draw_rect(bar, Color("#1b1725"))
+	var fill := bar.size.x * clampf(value / 100.0, 0.0, 1.0)
+	if fill > 0.0:
+		var shown := color if value < 60.0 else color.lightened(0.28)
+		hud.draw_rect(Rect2(bar.position, Vector2(fill, bar.size.y)), shown)
+	hud.draw_rect(bar, EDGE, false, 1)
+	# 60 是自动觉醒的线，画一道刻度
+	var mark_x := bar.position.x + bar.size.x * 0.6
+	hud.draw_line(Vector2(mark_x, bar.position.y - 2), Vector2(mark_x, bar.position.y + bar.size.y + 2),
+		Color(1.0, 1.0, 1.0, 0.6), 1)
 
 func _draw_minimap() -> void:
 	var anchor := Vector2(754, 96)
@@ -336,6 +414,100 @@ func _draw_title() -> void:
 		_center("Shift 闪避 / 按住奔跑  ·  P / Esc 暂停", Vector2(480, 398), 16, MUTED)
 		_panel(Rect2(370, 442, 220, 43), GOLD)
 		_center("按 J 开始", Vector2(480, 469), 20, GOLD)
+	_panel(META_BUTTON, CYAN)
+	_center("血脉传承 (T)  ·  余烬 %d" % run.meta.ember, Vector2(480, META_BUTTON.position.y + 25), 17, CYAN)
+
+func _draw_event() -> void:
+	if run.event_index < 0:
+		return
+	var ev: Dictionary = Data.event(run.event_index)
+	_overlay()
+	_panel(Rect2(120, 118, 720, 348))
+	_center("奇遇", Vector2(480, 154), 17, CYAN)
+	_center(ev.title, Vector2(480, 204), 32, TEXT)
+	_center(ev.desc, Vector2(480, 250), 18, MUTED)
+	for i in 2:
+		var opt: Dictionary = ev.opts[i]
+		var rect: Rect2 = EVENT_RECTS[i]
+		var selected := i == run.event_pick
+		_panel(rect, CYAN if selected else EDGE)
+		_center(("A · " if i == 0 else "B · ") + str(opt.text),
+			Vector2(rect.get_center().x, rect.position.y + 46), 22, TEXT)
+		_center(str(opt.fx), Vector2(rect.get_center().x, rect.position.y + 78), 16, GOLD if selected else MUTED)
+	if touch != null:
+		_center("轻触一项作出抉择", Vector2(480, 448), 15, MUTED)
+	else:
+		_center("A / D 选择  ·  J 确认  ·  或直接点击", Vector2(480, 448), 15, MUTED)
+
+func _draw_meta() -> void:
+	hud.draw_rect(Rect2(Vector2.ZERO, SIZE), Color("#12101a"))
+	_center("血脉传承", Vector2(480, 48), 34, TEXT)
+	_center("余烬 %d" % run.meta.ember, Vector2(480, 80), 20, GOLD)
+	_center("登顶 %d 次  ·  最深第 %d 层  ·  累计斩杀 %d" % [
+		int(run.meta.stats.get("wins", 0)), int(run.meta.stats.get("best_floor", 0)),
+		int(run.meta.stats.get("kills", 0))], Vector2(480, 102), 14, MUTED)
+	var nodes := Data.meta_nodes()
+	for i in nodes.size():
+		var def: Dictionary = nodes[i]
+		var rect: Rect2 = META_CARDS[i]
+		var lv: int = run.meta.level_of(def.id)
+		var max_lv: int = def.costs.size()
+		var owned := lv > 0
+		var affordable: bool = run.meta.can_buy(def.id)
+		var accent: Color = Color("#e8c06a") if int(def.branch) == 1 \
+			else (Color("#d1605c") if int(def.branch) == 2 else CYAN)
+		var edge: Color = GOLD if affordable else (accent if owned else EDGE)
+		_panel(rect, edge)
+		_label(str(def.name), rect.position + Vector2(14, 24), 18,
+			TEXT if owned or affordable else MUTED)
+		_label("Lv.%d/%d" % [lv, max_lv], rect.position + Vector2(112, 23), 13,
+			accent if owned or affordable else MUTED.darkened(0.35))
+		_label(str(def.desc), rect.position + Vector2(14, 45), 13,
+			MUTED if owned else (TEXT.darkened(0.12) if affordable else MUTED.darkened(0.35)))
+		var status := ""
+		var status_color := MUTED
+		if lv >= max_lv:
+			status = "已满"
+			status_color = accent
+		elif not run.meta.req_ok(def):
+			status = "需 " + str(def.req)
+			status_color = Color("#776c88")
+		else:
+			status = "余烬 %d" % int(def.costs[lv])
+			status_color = GOLD if affordable else Color("#a8646c")
+		var text_w := font.get_string_size(status, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		_label(status, rect.position + Vector2(rect.size.x - text_w - 14, 31), 15, status_color)
+	if not meta_msg.is_empty():
+		_center(meta_msg, Vector2(480, 486), 16, Color("#e4828b") if meta_msg.contains("不足") else GOLD)
+	else:
+		_center("点击节点消耗余烬解锁  ·  局外只解锁机制，选了对应血脉才生效", Vector2(480, 486), 14, MUTED)
+	_panel(META_BACK, CYAN)
+	_center("返回 (T / Esc)" if touch == null else "轻触返回", Vector2(480, META_BACK.position.y + 24), 17, CYAN)
+
+func _meta_click(pos: Vector2) -> void:
+	if META_BACK.has_point(pos):
+		run.mode = Run.Mode.TITLE
+		meta_msg = ""
+		meta_msg_time = 0.0
+		return
+	var nodes := Data.meta_nodes()
+	for i in nodes.size():
+		if not META_CARDS[i].has_point(pos):
+			continue
+		var def: Dictionary = nodes[i]
+		if run.meta.buy(def.id):
+			meta_msg = "%s 已解锁至 Lv.%d" % [def.name, run.meta.level_of(def.id)]
+			meta_msg_time = 2.4
+		elif not run.meta.req_ok(def):
+			meta_msg = "需要先解锁前置节点 %s" % def.req
+			meta_msg_time = 2.2
+		elif run.meta.level_of(def.id) >= def.costs.size():
+			meta_msg = "%s 已满级" % def.name
+			meta_msg_time = 2.0
+		else:
+			meta_msg = "余烬不足，还差 %d" % maxi(0, run.meta.next_cost(def.id) - run.meta.ember)
+			meta_msg_time = 2.0
+		return
 
 func _draw_rewards() -> void:
 	_overlay()
@@ -391,6 +563,8 @@ func _draw_results() -> void:
 		Vector2(480, 293), 18, TEXT)
 	var seconds := int(run.time)
 	_center("用时 %02d:%02d" % [floori(seconds / 60.0), seconds % 60], Vector2(480, 334), 18, MUTED)
+	if run.ember_kept > 0:
+		_center("余烬 +%d  ·  现有 %d" % [run.ember_kept, run.meta.ember], Vector2(480, 362), 16, GOLD)
 	if touch != null:
 		_center("轻触屏幕重开", Vector2(480, 395), 21, CYAN)
 	else:

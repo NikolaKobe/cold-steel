@@ -1,0 +1,119 @@
+{
+  "settle": {
+    "floor_ember": 5,
+    "boss_ember": 20,
+    "win_ember": 60,
+    "daily_win_ember": 30,
+    "death_keep": 0.5,
+    "ember_control_node": "G1",
+    "ember_control_bonus": 0.15
+  },
+  "nodes": [
+    {
+      "id": "D1",
+      "branch": 1,
+      "name": "蓄势",
+      "desc": "蓄力速度 +4%",
+      "costs": [
+        15
+      ],
+      "req": ""
+    },
+    {
+      "id": "D2",
+      "branch": 1,
+      "name": "广大",
+      "desc": "剑气范围 +3%",
+      "costs": [
+        15,
+        25,
+        40
+      ],
+      "req": "D1"
+    },
+    {
+      "id": "D3",
+      "branch": 1,
+      "name": "御风",
+      "desc": "闪避收尾甩出剑气",
+      "costs": [
+        40
+      ],
+      "req": "D1"
+    },
+    {
+      "id": "D4",
+      "branch": 1,
+      "name": "双流",
+      "desc": "十五级起双发剑气",
+      "costs": [
+        60
+      ],
+      "req": "D2"
+    },
+    {
+      "id": "M1",
+      "branch": 2,
+      "name": "狂血",
+      "desc": "每级攻速成长 +1.5%",
+      "costs": [
+        15,
+        25,
+        40,
+        60
+      ],
+      "req": ""
+    },
+    {
+      "id": "M2",
+      "branch": 2,
+      "name": "嗜魂",
+      "desc": "血怒持续 +3 秒",
+      "costs": [
+        30
+      ],
+      "req": "M1"
+    },
+    {
+      "id": "M3",
+      "branch": 2,
+      "name": "影袭",
+      "desc": "闪避斩击杀刷新 CD",
+      "costs": [
+        50
+      ],
+      "req": "M1"
+    },
+    {
+      "id": "M4",
+      "branch": 2,
+      "name": "长影",
+      "desc": "十五级起闪避距离 ×1.5",
+      "costs": [
+        60
+      ],
+      "req": "M3"
+    },
+    {
+      "id": "G1",
+      "branch": 0,
+      "name": "余烬掌控",
+      "desc": "结算余烬 +15%",
+      "costs": [
+        35
+      ],
+      "req": ""
+    },
+    {
+      "id": "G2",
+      "branch": 0,
+      "name": "坚盾",
+      "desc": "初始生命 +1",
+      "costs": [
+        50,
+        70
+      ],
+      "req": "G1"
+    }
+  ]
+}

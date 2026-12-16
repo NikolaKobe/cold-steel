@@ -27,6 +27,11 @@ static var _materials: Array[Dictionary] = []
 static var _materials_by_id: Dictionary = {}
 static var _default_material := "flesh"
 
+static var _events: Array[Dictionary] = []
+static var _meta_nodes: Array[Dictionary] = []
+static var _meta_nodes_by_id: Dictionary = {}
+static var _meta_settle: Dictionary = {}
+
 
 static func reload() -> void:
 	_loaded = false
@@ -208,6 +213,36 @@ static func theme_egg_material(index: int) -> String:
 	return _themes[index]["egg_material"]
 
 
+static func events() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _events
+
+
+static func event(index: int) -> Dictionary:
+	_ensure_loaded()
+	return _events[index]
+
+
+static func event_count() -> int:
+	_ensure_loaded()
+	return _events.size()
+
+
+static func meta_nodes() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _meta_nodes
+
+
+static func meta_node(id: String) -> Dictionary:
+	_ensure_loaded()
+	return _meta_nodes[_meta_nodes_by_id[id]]
+
+
+static func meta_settle() -> Dictionary:
+	_ensure_loaded()
+	return _meta_settle
+
+
 static func _ensure_loaded() -> void:
 	if _loaded:
 		return
@@ -218,6 +253,8 @@ static func _ensure_loaded() -> void:
 	_load_items()
 	_load_enemies()
 	_load_dungeon()
+	_load_events()
+	_load_meta()
 	for err in _errors:
 		push_error("DataRegistry: " + err)
 
@@ -468,3 +505,96 @@ static func _load_materials() -> void:
 		_materials.append(entry)
 	if not _materials_by_id.has(_default_material):
 		_errors.append("Default material '%s' is missing from materials.json" % _default_material)
+
+
+static func _load_events() -> void:
+	_events.clear()
+	var root := _read_json("events.json")
+	var raw_list: Array = root.get("events", [])
+	for i in raw_list.size():
+		var raw: Dictionary = raw_list[i]
+		var id := str(raw.get("id", ""))
+		var title := str(raw.get("title", ""))
+		var desc := str(raw.get("desc", ""))
+		if id.is_empty() or title.is_empty():
+			_errors.append("Event at index %d missing id or title" % i)
+			continue
+		var opts: Array[Dictionary] = []
+		for opt_raw in raw.get("options", []):
+			var opt: Dictionary = opt_raw
+			var entry := {
+				"text": str(opt.get("text", "")),
+				"fx": str(opt.get("fx", "")),
+				"dragon": float(opt.get("dragon", 0.0)),
+				"demon": float(opt.get("demon", 0.0)),
+				"hp": float(opt.get("hp", 0.0)),
+				"coins": int(opt.get("coins", 0)),
+				"attack": float(opt.get("attack", 0.0)),
+				"xp": float(opt.get("xp", 0.0)),
+				"item": bool(opt.get("item", false)),
+			}
+			if entry.text.is_empty() or entry.fx.is_empty():
+				_errors.append("Event '%s' has an option missing text or fx" % id)
+			opts.append(entry)
+		if opts.size() != 2:
+			_errors.append("Event '%s' must define exactly 2 options" % id)
+		var breath_total := 0.0
+		for entry in opts:
+			breath_total += absf(entry.dragon) + absf(entry.demon)
+		if breath_total <= 0.0:
+			_errors.append("Event '%s' options do not affect any breath" % id)
+		_events.append({"index": _events.size(), "id": id, "title": title, "desc": desc, "opts": opts})
+
+
+static func _load_meta() -> void:
+	_meta_nodes.clear()
+	_meta_nodes_by_id.clear()
+	var root := _read_json("meta.json")
+	var settle: Dictionary = root.get("settle", {})
+	var control_node := str(settle.get("ember_control_node", "G1"))
+	_meta_settle = {
+		"floor_ember": int(settle.get("floor_ember", 5)),
+		"boss_ember": int(settle.get("boss_ember", 20)),
+		"win_ember": int(settle.get("win_ember", 60)),
+		"daily_win_ember": int(settle.get("daily_win_ember", 30)),
+		"death_keep": float(settle.get("death_keep", 0.5)),
+		"ember_control_node": control_node,
+		"ember_control_bonus": float(settle.get("ember_control_bonus", 0.15)),
+	}
+	var raw_list: Array = root.get("nodes", [])
+	for i in raw_list.size():
+		var raw: Dictionary = raw_list[i]
+		var id := str(raw.get("id", ""))
+		if id.is_empty() or _meta_nodes_by_id.has(id):
+			_errors.append("Invalid or duplicate meta node id at index %d" % i)
+			continue
+		var costs: Array[int] = []
+		for cost_raw in raw.get("costs", []):
+			var cost := int(cost_raw)
+			if cost <= 0:
+				_errors.append("Meta node '%s' has non-positive cost" % id)
+			costs.append(cost)
+		if costs.is_empty():
+			_errors.append("Meta node '%s' has no costs" % id)
+		var branch := int(raw.get("branch", 0))
+		if branch < 0 or branch > 2:
+			_errors.append("Meta node '%s' has invalid branch %d" % [id, branch])
+		_meta_nodes_by_id[id] = _meta_nodes.size()
+		_meta_nodes.append({
+			"index": _meta_nodes.size(),
+			"id": id,
+			"branch": branch,
+			"name": str(raw.get("name", id)),
+			"desc": str(raw.get("desc", "")),
+			"costs": costs,
+			"req": str(raw.get("req", "")),
+		})
+	for node in _meta_nodes:
+		var req := str(node.req)
+		if not req.is_empty():
+			if not _meta_nodes_by_id.has(req):
+				_errors.append("Meta node '%s' references unknown req '%s'" % [node.id, req])
+			elif req == node.id:
+				_errors.append("Meta node '%s' requires itself" % node.id)
+	if not _meta_nodes_by_id.has(control_node):
+		_errors.append("meta settle references unknown ember_control_node '%s'" % control_node)

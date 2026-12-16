@@ -139,6 +139,54 @@ func _test() -> void:
 				_check(run.enemies.size() == 1 and run.enemies[0].display_name == "屠夫", "Theme 0 boss_name mismatch")
 				break
 
+	# Verify events.json & meta.json tables
+	_check(Data.events().size() == 10, "Expected 10 events in events.json")
+	_check(Data.meta_nodes().size() == 10, "Expected 10 meta nodes in meta.json")
+	for ev in Data.events():
+		_check(ev.opts.size() == 2, "Event %s must have 2 options" % ev.id)
+
+	# Event room: every floor has one, choosing an option changes breath and reopens the room
+	run.dungeon.generate(0, run.rng)
+	var event_idx := -1
+	for i in run.dungeon.rooms.size():
+		if run.dungeon.rooms[i].kind == Dungeon.Kind.EVENT:
+			event_idx = i
+			break
+	_check(event_idx >= 0, "Floor 1 must contain an EVENT room")
+	if event_idx >= 0:
+		run._enter_room(event_idx, Dungeon.CENTER)
+		_check(run.mode == Run.Mode.EVENT and run.event_index >= 0, "Entering event room must open EVENT mode")
+		var before_breath := run.player.breath_dragon + run.player.breath_demon
+		run.tick(Run.DT, Vector2.ZERO, Vector2.ZERO, false, true, false, false, false, -1)
+		_check(run.mode == Run.Mode.PLAY and run.event_index == -1, "Choosing an event option must return to PLAY")
+		_check(run.player.breath_dragon + run.player.breath_demon > before_breath, "Event option must change breath")
+
+	# Breath auto-awakening at Lv.10 and meta node gating
+	var run_meta := Run.new()
+	run_meta.meta.persist = false
+	run_meta.meta.levels = {}
+	run_meta.meta.ember = 1000
+	run_meta.start(7)
+	run_meta.add_breath(62.0, 0.0)
+	run_meta.player.level = 9
+	run_meta.player.xp = run_meta.player.xp_need - 1.0
+	run_meta._gain_xp(5.0)
+	_check(run_meta.player.level == 10 and run_meta.player.branch == Run.BRANCH_DRAGON
+		and run_meta.mode == Run.Mode.PLAY,
+		"Breath >= 60 at Lv.10 must auto-awaken the dragon bloodline")
+	run_meta.player.dash_dir = Vector2.RIGHT
+	run_meta.swing.active = false
+	run_meta._on_dash_end()
+	_check(not run_meta.swing.active, "Dragon dash-end wave must stay locked without meta node D3")
+	_check(run_meta.meta.buy("D1") and run_meta.meta.level_of("D1") == 1, "Meta D1 buy failed")
+	_check(not run_meta.meta.can_buy("M2"), "M2 must require M1")
+	_check(run_meta.meta.buy("D3"), "Meta D3 buy failed")
+	run_meta.swing.active = false
+	run_meta._on_dash_end()
+	_check(run_meta.swing.active, "D3 must unlock dragon dash-end wave")
+	run_meta.meta.ember = 0
+	_check(run_meta.meta.settle(100, false, 3, 2) == 50, "Death settle must keep 50% ember")
+
 	# Verify Main scene instantiates and draws HUD/rewards/play cleanly with migrated DataRegistry
 	var scene := Main.instantiate()
 	root.add_child(scene)
