@@ -24,6 +24,7 @@ const BRANCH_DEMON := 2
 const CHARGE_WIDTH := 1.65
 const CHARGE_DAMAGE := 1.45
 const CHARGE_OVERHOLD := 1.8
+const WAVE_RELEASE_PROGRESS := 0.30
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI }
@@ -170,6 +171,7 @@ var event_index := -1
 var event_pick := 0
 var ember_gained := 0
 var ember_kept := 0
+var movement_input := Vector2.ZERO
 
 func start(seed_value: int) -> void:
 	rng.seed = seed_value
@@ -211,6 +213,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		confirm: bool, buy: bool, pause: bool, restart: bool, choice: int,
 		dash_pressed := false, dash_held := false, charge_held := false) -> void:
 	movement_delta = Vector2.ZERO
+	movement_input = Vector2.ZERO
 	match mode:
 		Mode.TITLE:
 			if confirm:
@@ -345,8 +348,8 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 				player.dash_trail.pop_front()
 		else:
 			player.dash_trail.clear()
+			movement_input = movement
 			if movement.length() > 0.2:
-				movement = _snap_octant(movement)
 				player.move_dir = movement.normalized()
 			var stride := SPRINT_MULTIPLIER if player.sprinting else 1.0
 			player.pos = _move_player(movement.normalized() * 148.0 * player.speed * stride * dt)
@@ -651,7 +654,7 @@ func update_swing(dt: float) -> void:
 	if progress < 0.55:
 		var step: float = move.lunge * sin(PI * progress / 0.55) * dt
 		player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(swing.angle) * step)
-	if swing.move == 3 and not swing.fired and progress > 0.30:
+	if swing.move == 3 and not swing.fired and progress > WAVE_RELEASE_PROGRESS:
 		swing.fired = true
 		var angle := swing.angle
 		var width: float = player.wave_width * (CHARGE_WIDTH if swing.charged else 1.0)

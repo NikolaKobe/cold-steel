@@ -45,6 +45,7 @@ func _ready() -> void:
 	_register_keys(&"pause", [KEY_P, KEY_ESCAPE])
 	_register_keys(&"restart", [KEY_R])
 	_register_keys(&"meta", [KEY_T])
+	_register_keys(&"toggle_armed_motion", [KEY_F6])
 	_register_keys(&"dash", [KEY_SHIFT])
 	_register_keys(&"charge", [KEY_K])
 	var mouse := InputEventMouseButton.new()
@@ -52,6 +53,7 @@ func _ready() -> void:
 	InputMap.action_add_event(&"confirm", mouse)
 	battlefield.font = font
 	battlefield.run = run
+	battlefield.armed_motion_enabled = "--classic-idle" not in OS.get_cmdline_user_args()
 	battlefield.combat_feedback = combat_feedback
 	run.knockback_scale = combat_feedback.knockback_scale
 	run.material_hit.connect(combat_feedback.on_material_hit)
@@ -76,6 +78,8 @@ func _register_keys(action: StringName, keys: Array) -> void:
 		InputMap.action_add_event(action, event)
 
 func _physics_process(dt: float) -> void:
+	if Input.is_action_just_pressed(&"toggle_armed_motion"):
+		battlefield.armed_motion_enabled = not battlefield.armed_motion_enabled
 	var movement := Input.get_vector(&"move_left", &"move_right", &"move_up", &"move_down")
 	var choice := int(Input.is_action_just_pressed(&"move_right")) - int(Input.is_action_just_pressed(&"move_left"))
 	var confirm := Input.is_action_just_pressed(&"confirm")
@@ -411,7 +415,7 @@ func _draw_title() -> void:
 		_center("轻触开始", Vector2(480, 469), 20, GOLD)
 	else:
 		_center("WASD 移动  ·  鼠标瞄准  ·  J / 空格 / 左键出刀", Vector2(480, 367), 17, MUTED)
-		_center("Shift 闪避 / 按住奔跑  ·  P / Esc 暂停", Vector2(480, 398), 16, MUTED)
+		_center("Shift 闪避 / 奔跑  ·  P / Esc 暂停  ·  F6 切换角色画面", Vector2(480, 398), 16, MUTED)
 		_panel(Rect2(370, 442, 220, 43), GOLD)
 		_center("按 J 开始", Vector2(480, 469), 20, GOLD)
 	_panel(META_BUTTON, CYAN)

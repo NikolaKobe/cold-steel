@@ -78,13 +78,17 @@ func pose_attack(origin: Vector2, windup: Vector2, recovery: Vector2,
 	hand.rotation = angle_difference(forearm_angle, blade_angle)
 
 func _attack_grip(move: int, aim: float, side: float, progress: float) -> Vector2:
+	return attack_grip(shoulder.position, windup_grip, recovery_grip, move, aim, side, progress)
+
+static func attack_grip(origin: Vector2, windup: Vector2, recovery: Vector2,
+		move: int, aim: float, side: float, progress: float) -> Vector2:
 	var angle := attack_angle(move, aim, side, progress)
 	var axis := Vector2.from_angle(lerpf(aim, angle, 1.0 if move == 2 else 0.72))
 	var reach := 21.0 if move == 1 else 18.0
-	var extended := shoulder.position + Vector2(axis.x, axis.y * 0.83) * reach
+	var extended := origin + Vector2(axis.x, axis.y * 0.83) * reach
 	var raise_arm := smoothstep(STRIKE_FRAME_START, 0.26 if move == 2 else 0.23, progress)
 	var lower_arm := smoothstep(0.52 if move == 2 else 0.43, STRIKE_FRAME_END, progress)
-	return windup_grip.lerp(extended, raise_arm).lerp(recovery_grip, lower_arm)
+	return windup.lerp(extended, raise_arm).lerp(recovery, lower_arm)
 
 static func held_angle(direction: int) -> float:
 	return HELD_ANGLES[direction]
@@ -151,14 +155,18 @@ static func attack_angle(move: int, aim: float, side: float, progress: float) ->
 		offset = lerpf(sweep.y, settled, smoothstep(stroke.y + 0.05, 1.0, progress))
 	return aim + side * offset
 
+static func smear_radius(move: int) -> float:
+	return BLADE_LENGTH + (4.0 if move == 3 else 1.0)
+
 func draw_smear(canvas: Node2D, move: int, aim: float, side: float, progress: float,
-		tint_override := Color(0.0, 0.0, 0.0, 0.0)) -> void:
+		tint_override := Color(0.0, 0.0, 0.0, 0.0), grip_at := Callable()) -> void:
 	var stroke := STROKES[move]
 	var fade := 1.0 - smoothstep(stroke.y, stroke.y + 0.14, progress)
 	if progress <= stroke.x or fade <= 0.0:
 		return
-	var pivot := canvas.to_local(blade.global_position)
+	var use_shared_grip := grip_at.is_valid()
 	if move == 1:
+		var pivot: Vector2 = grip_at.call(progress) if use_shared_grip else canvas.to_local(blade.global_position)
 		var strength := smoothstep(stroke.x, stroke.x + 0.09, progress) * fade
 		canvas.draw_set_transform(pivot, attack_angle(move, aim, side, progress))
 		var thrust_tint := Color(1.0, 1.0, 1.0, strength)
@@ -176,7 +184,7 @@ func draw_smear(canvas: Node2D, move: int, aim: float, side: float, progress: fl
 	if span < 0.04:
 		return
 	var opacity := fade * smoothstep(0.04, 0.49, span)
-	var outer := BLADE_LENGTH + (4.0 if move == 3 else 1.0)
+	var outer := smear_radius(move)
 	var tint := Color(0.57, 1.0, 0.84, opacity) if move == 3 else Color(0.9, 0.98, 1.0, opacity)
 	if tint_override.a > 0.0:
 		tint = Color(tint_override.r, tint_override.g, tint_override.b, opacity)
@@ -184,13 +192,13 @@ func draw_smear(canvas: Node2D, move: int, aim: float, side: float, progress: fl
 	# Project one texture onto short quads following the swept blade.
 	var count := ceili(span / 0.13)
 	var direction := Vector2.from_angle(first)
-	var previous_grip := _attack_grip(move, aim, side, begin)
+	var previous_grip: Vector2 = grip_at.call(begin) if use_shared_grip else _attack_grip(move, aim, side, begin)
 	for i in count:
 		var u0 := float(i) / count
 		var u1 := float(i + 1) / count
 		var time := lerpf(begin, finish, u1)
 		var next := Vector2.from_angle(attack_angle(move, aim, side, time))
-		var next_grip := _attack_grip(move, aim, side, time)
+		var next_grip: Vector2 = grip_at.call(time) if use_shared_grip else _attack_grip(move, aim, side, time)
 		var inner0 := lerpf(outer - 5.0, 12.0, u0)
 		var inner1 := lerpf(outer - 5.0, 12.0, u1)
 		var a := previous_grip + direction * inner0

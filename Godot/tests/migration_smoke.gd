@@ -124,11 +124,15 @@ func _test_swing_handoff(scene: Node2D) -> void:
 	var run: Run = scene.run
 	var view = scene.battlefield
 	for scenario in 4:
+		var previous_revision := run.room_revision
 		run.start(1337)
+		view.update_walk_animation(previous_revision)
 		run.enemies.clear()
 		run.player.pos = Dungeon.CENTER
-		var aim := Dungeon.CENTER + Vector2(160, -160)
+		var aim := Dungeon.CENTER + (Vector2(240, 0) if scenario == 0 else Vector2(160, -160))
 		var movement := Vector2.RIGHT if scenario == 3 else Vector2.UP
+		if scenario == 0:
+			movement = Vector2.LEFT
 		var revision := run.room_revision
 		run.tick(Run.DT, movement, aim, false, false, false, false, false, 0)
 		view.update_walk_animation(revision)
@@ -140,7 +144,11 @@ func _test_swing_handoff(scene: Node2D) -> void:
 			run.player.last_attack = run.time
 		run.tick(Run.DT, movement, aim, true, false, false, false, false, 0)
 		view.update_walk_animation(revision)
-		_check(run.swing.active and view._player_direction() == 7, "Windup must face the attack target")
+		var attack_facing := 0 if scenario == 0 else 7
+		_check(run.swing.active and view._player_direction() == attack_facing,
+			"Scenario %d: windup must face the attack target" % scenario)
+		if scenario == 0:
+			aim = Dungeon.CENTER + Vector2(-240, 0)
 		var resumed := false
 		for i in ceili(Data.move(run.swing.move).duration / Run.DT):
 			if scenario == 2 and i == 5:
@@ -151,12 +159,17 @@ func _test_swing_handoff(scene: Node2D) -> void:
 			if view._swordsman_frame() >= 5:
 				continue
 			resumed = resumed or run.swing.active
-			_check(view._player_direction() == (0 if scenario == 3 else 6),
-				"Swing recovery must restore the last movement direction")
+			var expected_facing := [0, 6, 7, 0][scenario] as int
+			_check(view._player_direction() == expected_facing,
+				"Scenario %d: recovery facing was %d, expected %d" % [scenario, view._player_direction(), expected_facing])
 			_check((view._swordsman_frame() == 0) == (movement == Vector2.ZERO),
 				"Swing recovery must resume walking only while the player moves")
 			_check(view.side_run_active == (scenario == 3), "Swing recovery must resume the sideways rig")
 		_check(resumed and not run.swing.active, "The locomotion pose must settle before the attack ends")
+		if movement == Vector2.ZERO:
+			run.tick(Run.DT, Vector2.LEFT, aim, false, false, false, false, false, 0)
+			view.update_walk_animation(revision)
+			_check(view._player_direction() == 4, "New movement input must replace stored attack facing")
 
 func _test_hit_feedback(scene: Node2D) -> void:
 	var run: Run = scene.run
