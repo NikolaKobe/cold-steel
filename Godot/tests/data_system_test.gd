@@ -204,6 +204,10 @@ func _test() -> void:
 	run_meta.swing.active = false
 	run_meta._on_dash_end()
 	_check(run_meta.swing.active, "D3 must unlock dragon dash-end wave")
+	run_meta.player.level = 20
+	run_meta._apply_branch_growth()
+	_check(is_equal_approx(run_meta.player.charge_speed, 1.3),
+		"D1 Lv.1 must add +1%% charge speed per level after Lv.10, got %f" % run_meta.player.charge_speed)
 	run_meta.meta.ember = 0
 	_check(run_meta.meta.settle(100, false, 3, 2) == 50, "Death settle must keep 50% ember")
 

@@ -1025,9 +1025,8 @@ func _take_branch(choice: int, auto := false) -> void:
 	player.branch_level = 10
 	player.buff_time = 0.0
 	player.buff_cd = 0.0
-	# 局外传承只在选了对应血脉后生效：蓄势、广大开门即给
+	# 局外传承只在选了对应血脉后生效：广大开门即给，蓄势随等级成长见 _apply_branch_growth
 	if choice == BRANCH_DRAGON:
-		player.charge_speed += 0.04 * meta.level_of("D1")
 		player.wave_width += 0.03 * meta.level_of("D2")
 	_apply_branch_growth()
 	mode = Mode.PLAY
@@ -1045,7 +1044,8 @@ func _apply_branch_growth() -> void:
 	while player.branch_level < player.level:
 		player.branch_level += 1
 		if player.branch == BRANCH_DRAGON:
-			player.charge_speed += 0.02
+			# 基础每级 +2% 蓄力速度，局外「蓄势」每级再叠 +1%/级（最多 4 级）
+			player.charge_speed += 0.02 + 0.01 * meta.level_of("D1")
 			player.wave_width += 0.06
 		elif player.branch == BRANCH_DEMON:
 			player.attack_speed += 0.015 * meta.level_of("M1")
