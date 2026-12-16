@@ -471,13 +471,13 @@ func _draw_title() -> void:
 		_center("左下摇杆移动  ·  右下「斩」出刀  ·  「闪」闪避", Vector2(480, 367), 17, MUTED)
 		_center("按住「闪」奔跑  ·  轻触自动瞄最近的敌人", Vector2(480, 398), 16, MUTED)
 		_panel(START_BUTTON, GOLD)
-		_center("无尽模式", Vector2(480, 469), 20, GOLD)
+		_center("开始游戏", Vector2(480, 469), 20, GOLD)
 	else:
 		_center("WASD 移动  ·  鼠标瞄准  ·  J / 空格 / 左键出刀", Vector2(480, 367), 17, MUTED)
 		_center("Shift 闪避 / 奔跑  ·  P / Esc 暂停  ·  F6 切换角色画面", Vector2(480, 398), 16, MUTED)
 		_center("按 J / 空格 或点击下方按钮开始", Vector2(480, 426), 14, MUTED)
 		_panel(START_BUTTON, GOLD)
-		_center("无尽模式", Vector2(480, 469), 20, GOLD)
+		_center("开始游戏", Vector2(480, 469), 20, GOLD)
 	_panel(META_BUTTON, CYAN)
 	_center("血脉传承 (T)  ·  余烬 %d" % run.meta.ember, Vector2(480, META_BUTTON.position.y + 25), 17, CYAN)
 
