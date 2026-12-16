@@ -40,6 +40,8 @@ func _test() -> void:
 		and is_equal_approx(Run.DT, 1.0 / float(Engine.physics_ticks_per_second)),
 		"Render cap and physics step must both use 60 Hz")
 	_check(scene.run.mode == Run.Mode.TITLE, "Main scene should open on the title")
+	while scene.boot_guard > 0.0:
+		await physics_frame
 	await _press(&"confirm")
 	_check(scene.run.mode == Run.Mode.PLAY, "Start input failed")
 	var initial: Vector2 = scene.run.player.pos
@@ -425,4 +427,6 @@ func _test_progression() -> void:
 					break
 	_check(bloodstone_floors == 3, "Bloodstone must span exactly 3 floors in the random pool")
 	_step(run, false, false, true)
+	_check(run.mode == Run.Mode.TITLE, "Victory settlement should return to the title")
+	_step(run, true)
 	_check(run.mode == Run.Mode.PLAY and run.dungeon.depth == 0, "Restart after victory failed")

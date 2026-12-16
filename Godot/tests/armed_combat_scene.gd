@@ -33,12 +33,13 @@ func _reset(classic: bool) -> void:
 	game.battlefield.update_walk_animation(-1)
 	game.battlefield.refresh(STEP)
 
-func _tick(move := Vector2.ZERO, aim := AIM, held := false, sprint := false, attack := false) -> void:
+func _tick(move := Vector2.ZERO, aim := AIM, held := false, sprint := false, attack := false,
+		dash := false, restart := false, confirm := false) -> void:
 	var run: Run = game.run
 	var revision := run.room_revision
 	var dt: float = game.combat_feedback.advance(STEP)
 	run.tick(dt, move, run.player.pos + Vector2.from_angle(aim) * 240.0,
-		attack, false, false, false, false, 0, false, sprint, held)
+		attack, confirm, false, false, restart, 0, dash, sprint, held)
 	if dt > 0.0:
 		game.battlefield.update_walk_animation(revision)
 	game.battlefield.refresh(STEP)
@@ -79,6 +80,20 @@ func _check_blade(move: int, progress: float) -> void:
 	peak_grip_error = maxf(peak_grip_error, grip.distance_to(expected_grip))
 	peak_tip_error = maxf(peak_tip_error, tip.distance_to(expected_tip))
 	blade_samples += 1
+
+func _check_defeat_grounding(motion: ArmedMotion) -> void:
+	var hips := motion._skeleton.to_global(motion._skeleton.get_bone_global_pose(motion._pelvis).origin)
+	_check(hips.y - ArmedMotion.FLOOR_HEIGHT < 0.25, "Defeat hips stayed too far above the floor")
+	var to_shadow := motion.defeat_shadow_transform().affine_inverse()
+	var pixels := motion.pixel_view.get_texture().get_image()
+	var bounds := pixels.get_used_rect()
+	var scale := ArmedMotion.SIZE / Vector2(pixels.get_size())
+	for y in range(bounds.position.y, bounds.end.y):
+		for x in range(bounds.position.x, bounds.end.x):
+			var point := (Vector2(x, y) + Vector2(0.5, 0.5)) * scale - ArmedMotion.ANCHOR
+			if (to_shadow * point).length_squared() <= 0.86 ** 2 and pixels.get_pixel(x, y).a > 0.5:
+				return
+	_check(false, "The grounded shadow is detached from the rendered body")
 
 func _attack(move: int, classic: bool) -> Array[int]:
 	_reset(classic)
@@ -214,6 +229,90 @@ func _check_all_facings() -> void:
 					if progress >= KatanaRig.STRIKE_FRAME_START and progress <= KatanaRig.STRIKE_FRAME_END:
 						_check_blade(move, progress)
 
+func _reactions() -> void:
+	_reset(false)
+	var run: Run = game.run
+	var motion: ArmedMotion = game.battlefield.armed_motion
+	var heading := AIM + PI
+	_tick(Vector2.ZERO, heading)
+	_tick(Vector2.ZERO, heading, false, true, false, true)
+	_check(motion._clip == ArmedMotion.DODGE and run.movement_delta.dot(Vector2.from_angle(heading)) > 0.0,
+		"Dodge should use aim when started without movement")
+	for i in 6:
+		_tick()
+	await _render_pose("Dodge launch", true)
+	_check(absf(angle_difference(motion._heading, heading)) < .001, "Dodge lost its starting direction")
+	for i in 10:
+		_tick()
+	await _render_pose("Dodge recovery", true)
+	for i in 6:
+		_tick()
+	_check(run.player.dash_time <= 0.0 and absf(angle_difference(motion._heading, heading)) < .001,
+		"Stationary recovery lost the dodge heading")
+	_tick(Vector2.ZERO, heading, false, false, true)
+	_check(run.swing.active and String(motion._clip).begins_with("Slash"), "Dash into attack did not switch poses")
+	for i in 12:
+		_tick()
+	_check(motion._blade_locked, "Hurt test never entered the locked blade pose")
+	run.player.invulnerable = 0.0
+	run.hurt_player(0.25)
+	_tick()
+	_check(motion._clip == ArmedMotion.HURT and not motion._blade_locked and not motion._weapon.top_level,
+		"Attack blade remained detached after hit reaction")
+
+	_reset(false)
+	_tick(Vector2.RIGHT, AIM, true)
+	_check(motion._clip == &"Charge_Forward", "Hurt test never entered charge")
+	run.player.invulnerable = 0.0
+	run.hurt_player(0.25)
+	_tick(Vector2.ZERO, AIM, true)
+	_check(motion._clip == ArmedMotion.HURT and run.player.charging, "Hit did not interrupt the charge pose")
+	await _render_pose("Hurt recoil", true)
+	for i in 100:
+		_tick()
+	_check(motion._clip == ArmedMotion.IDLE, "Hurt pose persisted after recovery")
+
+	for facing in [AIM, AIM + PI / 2.0, AIM + PI, AIM - PI / 2.0]:
+		_reset(false)
+		for i in 32:
+			_tick(Vector2.from_angle(facing))
+		var death_heading := motion._heading
+		run.player.invulnerable = 0.0
+		run.hurt_player(run.player.hp)
+		for i in 150:
+			_tick(Vector2.from_angle(facing + PI))
+			if i == 35:
+				await _render_pose("Falling", true)
+		_check(run.mode == Run.Mode.OVER and motion._clip == ArmedMotion.DEFEAT
+			and is_equal_approx(motion._animation.current_animation_position, motion._clip_length)
+			and is_equal_approx(motion._heading, death_heading), "Death did not hold its final pose and heading")
+		await _render_pose("Death results", true)
+		_check_defeat_grounding(motion)
+	_tick(Vector2.ZERO, AIM, false, false, false, false, true)
+	_check(run.mode == Run.Mode.TITLE and not motion.ready_to_draw,
+		"Returning to the title retained the death pose")
+	_tick(Vector2.ZERO, AIM, false, false, false, false, false, true)
+	_check(run.mode == Run.Mode.PLAY and motion._clip == ArmedMotion.IDLE and run.player.hp > 0.0,
+		"Starting a new run retained the death pose")
+
+	_reset(false)
+	run.player.branch = Run.BRANCH_DEMON
+	_tick(Vector2.RIGHT, AIM, false, false, false, true)
+	for i in 22:
+		_tick()
+	_check(run.player.blink > 0.0 and not motion.ready_to_draw, "Demon blink must hide the 3D body")
+	await RenderingServer.frame_post_draw
+	var afterimage := motion.pixel_view.get_texture().get_image()
+	_check(afterimage.get_used_rect().has_area(), "Demon blink lost the 3D afterimage")
+	for i in 65:
+		_tick()
+	_check(run.player.blink <= 0.0 and motion.ready_to_draw, "Demon blink did not restore the 3D body")
+	game.battlefield.armed_motion_enabled = false
+	run.player.invulnerable = 0.0
+	run.hurt_player(run.player.hp)
+	_tick()
+	_check(run.player.hp <= 0.0 and not motion.ready_to_draw, "Classic display activated a 3D death pose")
+
 func _test() -> void:
 	if DisplayServer.get_name() == "headless":
 		push_error("Use the desktop renderer for armed combat checks")
@@ -232,6 +331,7 @@ func _test() -> void:
 		_check(armed == classic, "3D and classic timing differs for move %d" % move)
 	await _charge()
 	_check_all_facings()
+	await _reactions()
 	_check(blade_samples > 40 and peak_grip_error < 0.35 and peak_tip_error < 0.35,
 		"Blade desync: %d samples, grip %.3f px, tip %.3f px" % [blade_samples, peak_grip_error, peak_tip_error])
 	_check(smallest_edge_alignment > .99, "Cutting edge faces away from the 2D sweep: %.3f" % smallest_edge_alignment)
@@ -247,4 +347,5 @@ func _test() -> void:
 		print("PASS %d blade samples: max grip %.4f px / tip %.4f px" % [blade_samples, peak_grip_error, peak_tip_error])
 		print("PASS cutting edge alignment: %.4f" % smallest_edge_alignment)
 		print("PASS 4 attacks: classic/3D timing, reverse sprint slash, hit stop, and wave; 5 charge poses, cancel, and charged release")
+		print("PASS dodge into attack, charge interrupted by hurt, four death facings, restart, demon blink, and classic fallback")
 	quit(1 if failed else 0)
