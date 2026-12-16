@@ -34,12 +34,12 @@ func _reset(classic: bool) -> void:
 	game.battlefield.refresh(STEP)
 
 func _tick(move := Vector2.ZERO, aim := AIM, held := false, sprint := false, attack := false,
-		dash := false, restart := false) -> void:
+		dash := false, restart := false, confirm := false) -> void:
 	var run: Run = game.run
 	var revision := run.room_revision
 	var dt: float = game.combat_feedback.advance(STEP)
 	run.tick(dt, move, run.player.pos + Vector2.from_angle(aim) * 240.0,
-		attack, false, false, false, restart, 0, dash, sprint, held)
+		attack, confirm, false, false, restart, 0, dash, sprint, held)
 	if dt > 0.0:
 		game.battlefield.update_walk_animation(revision)
 	game.battlefield.refresh(STEP)
@@ -289,8 +289,11 @@ func _reactions() -> void:
 		await _render_pose("Death results", true)
 		_check_defeat_grounding(motion)
 	_tick(Vector2.ZERO, AIM, false, false, false, false, true)
+	_check(run.mode == Run.Mode.TITLE and not motion.ready_to_draw,
+		"Returning to the title retained the death pose")
+	_tick(Vector2.ZERO, AIM, false, false, false, false, false, true)
 	_check(run.mode == Run.Mode.PLAY and motion._clip == ArmedMotion.IDLE and run.player.hp > 0.0,
-		"Restart from results retained the death pose")
+		"Starting a new run retained the death pose")
 
 	_reset(false)
 	run.player.branch = Run.BRANCH_DEMON
@@ -298,6 +301,9 @@ func _reactions() -> void:
 	for i in 22:
 		_tick()
 	_check(run.player.blink > 0.0 and not motion.ready_to_draw, "Demon blink must hide the 3D body")
+	await RenderingServer.frame_post_draw
+	var afterimage := motion.pixel_view.get_texture().get_image()
+	_check(afterimage.get_used_rect().has_area(), "Demon blink lost the 3D afterimage")
 	for i in 65:
 		_tick()
 	_check(run.player.blink <= 0.0 and motion.ready_to_draw, "Demon blink did not restore the 3D body")

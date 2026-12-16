@@ -17,7 +17,7 @@
 ## 常用扩展方式
 
 ### 1. 新增道具
-在 `items.json` 的 `items` 中新增条目并指定唯一 `id` 与 `modifiers`（支持 `lifesteal`、`reach`、`damage`、`crit`、`attack_speed`、`speed`、`wave_width` 及 `max_hp` 的 `add_cap_heal`），无需改动 `run.gd`。
+在 `items.json` 的 `items` 中新增条目并指定唯一 `id` 与 `modifiers`（支持 `lifesteal`、`reach`、`damage`、`crit`、`attack_speed`、`speed`、`wave_width`、`rage_duration`（血怒持续时间比例加成）及 `max_hp` 的 `add_cap_heal`），无需改动 `run.gd`。
 
 ### 2. 新增怪物或修改材质
 - 在 `enemies.json` 中调整 `hit_material`（如 `flesh`、`metal`、`chitin`、`bone`、`spirit`、`stone`、`wood`）。

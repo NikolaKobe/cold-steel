@@ -78,6 +78,8 @@ class Player:
 	var slash_time := 0.0
 	var slash_from := Vector2.ZERO
 	var slash_to := Vector2.ZERO
+	var dash_origin := Vector2.ZERO
+	var rage_duration_bonus := 0.0
 	var breath_dragon := 0.0
 	var breath_demon := 0.0
 	var dodge_check := 0.0
@@ -192,8 +194,16 @@ func start(seed_value: int) -> void:
 	mode = Mode.PLAY
 	_start_floor(0)
 
+func end_run() -> void:
+	# 暂停界面「结束游戏」：按阵亡规则结算余烬并落盘，然后回主界面
+	if mode != Mode.PAUSE:
+		return
+	ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
+	mode = Mode.TITLE
+
 func _start_floor(depth: int) -> void:
-	dungeon.generate(depth, rng)
+	# 十级觉醒血脉后不再生成血脉奇遇房
+	dungeon.generate(depth, rng, player.branch == 0)
 	_enter_room(0, Dungeon.START)
 	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_name(dungeon.theme)], 2.6)
 
@@ -246,8 +256,9 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		Mode.META:
 			return
 		Mode.OVER, Mode.WIN:
-			if restart:
-				start(randi())
+			# 结算后回主界面，不再直接重开第一层
+			if restart or confirm:
+				mode = Mode.TITLE
 			return
 	if pause:
 		mode = Mode.PAUSE
@@ -404,6 +415,9 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	if room.cleared or room.spawned:
 		return
 	room.spawned = true
+	# 血脉觉醒后，本层里还没进过的奇遇房改回普通战斗房
+	if room.kind == Dungeon.Kind.EVENT and player.branch != 0:
+		room.kind = Dungeon.Kind.FIGHT
 	match room.kind:
 		Dungeon.Kind.START, Dungeon.Kind.FIGHT:
 			var count := 3 + dungeon.depth + rng.randi_range(0, 1)
@@ -447,6 +461,12 @@ func _item_pool() -> Array[int]:
 	var pool: Array[int] = []
 	var items := Data.items()
 	for i in items.size():
+		var id: String = items[i].id
+		# 魔族的强化剑气道具（霜纹符）换成血怒符；龙族及未觉醒时不刷血怒符
+		if id == "frost_talisman" and player.branch == BRANCH_DEMON:
+			continue
+		if id == "blood_rage_charm" and player.branch != BRANCH_DEMON:
+			continue
 		var req_move: int = items[i].requires_move_index
 		if req_move >= 0 and player.level < Data.move(req_move).level:
 			continue
@@ -596,6 +616,7 @@ func _apply_modifier(mod: Dictionary) -> void:
 		"attack_speed": player.attack_speed += value
 		"speed": player.speed += value
 		"wave_width": player.wave_width += value
+		"rage_duration": player.rage_duration_bonus += value
 		_: push_error("Unknown item modifier stat: %s" % stat)
 
 func start_swing(move: int) -> void:
@@ -721,7 +742,8 @@ func _move_player(motion: Vector2) -> Vector2:
 	return player.pos
 
 func _start_demon_rage() -> void:
-	player.buff_max = 20.0 + (3.0 if meta.level_of("M2") > 0 else 0.0)
+	player.buff_max = (20.0 + (3.0 if meta.level_of("M2") > 0 else 0.0)) \
+		* (1.0 + player.rage_duration_bonus)
 	player.buff_time = player.buff_max
 	player.rage_kills = 0
 	notice.emit(player.pos, "血怒", Color(1.0, 0.42, 0.36))
@@ -749,36 +771,42 @@ func _blink_strike() -> void:
 	player.pos = _move_player(player.blink_dir * reach)
 	var to := player.pos
 	player.blink_trail.assign([from, to])
-	var span := (to - from).length()
-	if span < 4.0:
+	# 「影袭」没解锁时只位移，不伤路径上的敌人
+	if meta.level_of("M3") <= 0:
 		return
+	# 伤害路径从闪避起点一路算到落点，斩痕也拉满整段
+	var path_from := player.dash_origin
+	if path_from.distance_to(to) < 4.0:
+		path_from = from
+	var path_dir := (to - path_from).normalized()
+	if path_dir == Vector2.ZERO:
+		path_dir = player.blink_dir
 	var struck := false
 	var killed := 0
 	for enemy in enemies:
 		if enemy.hp <= 0.0:
 			continue
-		if _segment_distance(enemy.pos, from, to) <= _hurt_radius(enemy) + 18.0:
+		if _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0:
 			var was_alive: bool = enemy.hp > 0.0
-			damage_enemy(enemy, 30.0 * _damage_multiplier(),
-				(to - from).normalized() * 70.0, false)
+			damage_enemy(enemy, 30.0 * _damage_multiplier(), path_dir * 70.0, false)
 			struck = true
 			if was_alive and enemy.hp <= 0.0:
 				killed += 1
 	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 		if egg.broken:
 			continue
-		if _segment_distance(egg.pos, from, to) <= egg.radius + 18.0:
-			_damage_egg(egg, (to - from).normalized())
+		if _segment_distance(egg.pos, path_from, to) <= egg.radius + 18.0:
+			_damage_egg(egg, path_dir)
 			struck = true
 	# 砍中了才留一道斩痕，没中就直接现身
 	if struck:
-		player.slash_from = from
+		player.slash_from = path_from
 		player.slash_to = to
 		player.slash_time = 0.34
 	if killed > 0:
 		add_breath(0.0, 3.0 * killed)
-		# 斩掉人就把闪避收回来（需局外「影袭」），能接着连
-		if meta.level_of("M3") > 0:
+		# 影袭击杀后刷新闪避要靠局外「长影」
+		if meta.level_of("M4") > 0:
 			player.dash_cooldown = 0.0
 			notice.emit(to, "闪避重置", Color(1.0, 0.72, 0.6))
 
@@ -796,6 +824,7 @@ func _start_dash(movement: Vector2) -> void:
 	if direction.length() < 0.25:
 		direction = Vector2.from_angle(player.aim)
 	player.dash_dir = direction.normalized()
+	player.dash_origin = player.pos
 	player.dash_time = DASH_DURATION
 	player.dash_cooldown = DASH_COOLDOWN
 	if player.branch == BRANCH_DEMON:
@@ -996,9 +1025,8 @@ func _take_branch(choice: int, auto := false) -> void:
 	player.branch_level = 10
 	player.buff_time = 0.0
 	player.buff_cd = 0.0
-	# 局外传承只在选了对应血脉后生效：蓄势、广大开门即给
+	# 局外传承只在选了对应血脉后生效：广大开门即给，蓄势随等级成长见 _apply_branch_growth
 	if choice == BRANCH_DRAGON:
-		player.charge_speed += 0.04 * meta.level_of("D1")
 		player.wave_width += 0.03 * meta.level_of("D2")
 	_apply_branch_growth()
 	mode = Mode.PLAY
@@ -1016,7 +1044,8 @@ func _apply_branch_growth() -> void:
 	while player.branch_level < player.level:
 		player.branch_level += 1
 		if player.branch == BRANCH_DRAGON:
-			player.charge_speed += 0.02
+			# 基础每级 +2% 蓄力速度，局外「蓄势」每级再叠 +1%/级（最多 4 级）
+			player.charge_speed += 0.02 + 0.01 * meta.level_of("D1")
 			player.wave_width += 0.06
 		elif player.branch == BRANCH_DEMON:
 			player.attack_speed += 0.015 * meta.level_of("M1")

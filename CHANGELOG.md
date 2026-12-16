@@ -1,5 +1,10 @@
 # 开发记录
 
+## 2026-12-16 · 同步上游并验证 3D 主角动作
+
+- 合入上游 `0f21412`。上游将胜利和失败结算统一改为返回标题界面，并加入魔族的 3D 残影。更新 `Godot/tests/armed_combat_scene.gd` 和 `Godot/tests/migration_smoke.gd`，验证结算后从标题重新开始、魔族隐身时保留残影，以及启动输入保护到期后可开局。
+- Windows 桌面战斗回归通过四向倒地接地和 10,948 个刀刃采样。迁移冒烟通过 22,176 项房门检查，数据系统测试通过。
+
 ## 2026-12-16 · 修正 3D 倒地浮空感
 
 - 触发方式为开启 3D 显示后受到致命伤。旧倒地动作以围巾的最低点对齐地面，抬高了人体，阴影还有额外的屏幕纵向偏移。重新烘焙倒地动作，以身体网格作为接地基准，沿地面摊开围巾。`armed_motion.gd` 和 `battlefield.gd` 将倒地阴影投到同一地面，并沿身体方向展开。
@@ -11,6 +16,119 @@
 - `Godot/armed_motion.gd`、`Godot/battlefield.gd` 和主角 GLB 接入短冲刺起步及收步、受击后仰和倒地定格。无移动输入时闪避采用起步瞄准方向，收步后保留该朝向。受击可暂时接管蓄力或挥刀的显示，沿用原战斗规则。倒地后的阴影跟随髋部，结算画面保留终帧，重开恢复持刀待机。魔族隐身沿用残影，F6 可切回经典显示。
 - Blender 工程、导出脚本和游戏实拍分解图位于工作区 `art/style-test/armed-reactions/`。Windows 正式场景回归覆盖冲刺接招、受击时恢复持刀挂点、蓄力中受击、四个朝向倒地、重开、魔族隐身及经典显示，并重跑四招和 10,948 个刀刃采样。迁移冒烟通过 22,176 项房门检查。待审阅动作观感，触屏、Web 和 Android 待实测。
 - RTX 4080 SUPER 同房间重复采样闪避、受击和倒地进度，关闭垂直同步及帧率上限，经典／3D 各两轮、每轮 480 帧。刷新至渲染完成耗时中位数为 0.444–0.454／0.626–0.664 ms，P95 为 0.521–0.591／0.831–0.867 ms。
+
+## 2026-12-16 · 蜘蛛八腿步态按新规律重写（不改游戏版本）
+
+- `Godot/tools/build_spider_stalker.gd`：新增 `LEG_GAIT` 表，腿命名 L1..L4 / R1..R4（从前到后）：
+  R1/L1 左右反相（像人走路）；R4/L4 与 R1/L1 同频、摆动方向相反、推后 1 帧；R3/L3 与 R1/L1 状态一致推后 2 帧；R2/L2 与 R4/L4 状态一致、比 R4/L4 再推后 1 帧（共 2 帧）。
+  抬脚 `max(0,sin)`、前后摆 `-cos`（反向腿 `+cos`），抬脚时胫节屈起。
+- 重新导出 `assets/spiders/stalker.glb`（25 骨骼 + Walk）并重烘焙八向 `assets/spiders/baked/stalker_walk_*`（8 向 × 8 帧）与 `preview_stalker_8dir.mp4`。
+- 文档 `docs/蜘蛛三渲二资产规格-v2.md` 增加 3.1 八腿命名与步态表。
+- 未改游戏内绘制与版本号。
+
+
+## 2026-12-16 · 八向蜘蛛：规格 v2 与八向烘焙（第 1 步重做，不改游戏版本）
+
+- 新增 `docs/蜘蛛三渲二资产规格-v2.md`（v1 标记被取代）：推翻四向+左右镜像/上下沿用规则，改为 **八向移动**——方向索引 d0..d7 顺时针（右/右下/下/左下/左/左上/上/右上，每 45°），模型头朝 -X，第 d 向绕 Y 旋转 `180° - d*45°` 烘焙；运行时 `row = posmod(roundi(angle/(TAU/8)), 8)` 取行，不镜像；速度方向 8 向取整（斜向归一化）。
+- `Godot/tools/bake_spider_frames.gd`：新增 `--dirs`（默认 8）：逐方向旋转模型烘焙，图集改为 8 行 × frames 列，单帧命名 `<out>_d<dir>_<frame>.png`，meta 写入 `dirs` / `dir_order` / `row_is_direction: true` / `mirror_for_right: false`。
+- 用现有 `assets/spiders/stalker.glb`（8 腿 25 骨骼）实测烘焙：8 向 × 8 帧 = 64 张单帧 + `512×512` 图集 + meta；生成 `preview_stalker_8dir.mp4` 预览。
+- 未改动 `battlefield.gd`，未改版本号（游戏内仍是旧四向蜘蛛，第 3 步接入）。
+- 验证：八向图集逐行核对头朝向正确；预览视频逐向抽帧核对（右→右下→下→左下→左→左上→上→右上）无镜像复用。
+
+
+## 2026-12-16 · 小怪蜘蛛改为八条腿（第 2 步修正，不改游戏版本）
+
+- `Godot/tools/build_spider_stalker.gd`：按蜘蛛真实形态改为 8 条腿（每侧 4 条，slot 前/中前/中后/后），骨架 25 根骨骼（`body` + `leg0..7_{coxa,femur,tibia}`）；`Walk` 改为交替四足步态：左0+左2+右1+右3 ↔ 左1+左3+右0+右2 两组交替抬落。
+- 重新导出 `assets/spiders/stalker.glb`（含 25 骨骼与 Walk）并烘焙 `assets/spiders/baked/stalker_walk_*`（8 帧，cell 64，display 128，meta bones=25）。
+- 未改游戏内绘制与版本号。
+- 验证：GLB 重导后 meta bones=25；8 帧图集透明底、帧间抬腿有差异；已生成 `preview_stalker_walk.mp4` 预览。
+
+
+## 2026-12-16 · 小怪蜘蛛 3D 骨架与走路动画（第 2 步，不改游戏版本）
+
+- 新增 `Godot/tools/build_spider_stalker.gd`：程序化生成小怪蜘蛛（头朝 -X、身体中心在原点）——低面数平直着色网格（头胸部/腹部/腹背三条浅色横纹/螯牙/红眼 + 6 条腿各 3 节棱柱与关节球）、`Skeleton3D` 19 根骨骼（`body` + `leg{0..5}_{coxa,femur,tibia}`）、蒙皮 `Skin`、`AnimationPlayer` 的 `Walk`（8 键循环，长度 8/12 秒，三角步态：左前+左后+右中 ↔ 右前+右后+左中交替抬腿、前后摆、胫节屈伸，身体两次起伏）。
+- 产出 `Godot/assets/spiders/stalker.glb`（含骨架与 Walk 动画）与可编辑源 `stalker_rig.tscn`。
+- 用 `tools/bake_spider_frames.gd --profile=small --frames=8` 烘焙出 `assets/spiders/baked/stalker_walk_000..007.png`、`stalker_walk_atlas.png`、`stalker_walk_meta.json`（bones=19，cell=64，display=128）。
+- 修 `tools/spider_pixel.gdshader` 色阶改为取档位中点（原向下取整会让橄榄绿偏成荧光绿）；`spider_pixel.gdshader` 默认色阶 8。
+- 导出 GLB 前调用 `Skeleton3D.reset_bone_poses()`：glTF 导出读的是 pose 而非 rest，否则全部骨骼落在原点。
+- 未改动 `battlefield.gd`，未改游戏版本号。
+- 验证：GLB 重新导入后 `bones=19`、动画列表 `["Walk"]`；烘焙 8 帧帧间腿部抬落有差异、图集连续、透明底正常；临时调试脚本已删。
+
+
+## 2026-12-16 · 蜘蛛三渲二规格与离线烘焙工具（不改游戏版本）
+
+- 新增 `docs/蜘蛛三渲二资产规格-v1.md`：定稿 3D→2D 烘焙管线（正交 45° 俯视、4x 超采样、1 输出像素 = 2 屏幕像素）、`small`（64 格/显示 128）与 `boss`（128 格/显示 256）两档规格、只烘焙左向+运行时镜像/上下沿用上次朝向、锚点 `[grid/2, grid*0.62]`、动画命名（Walk/Idle/Windup/Attack/Hit/Death）与文件路径约定。
+- 新增 `Godot/tools/bake_spider_frames.gd` 与 `Godot/tools/spider_pixel.gdshader`：读取 .glb/.tscn 模型与 AnimationPlayer clip，离线输出单帧 PNG、横向图集 `*_atlas.png` 与 `*_meta.json`；降采样着色器做 4x4 alpha 加权平均、α<0.40 透明、邻格描墨线、5 级色阶。
+- 未改动 `battlefield.gd` 的 `_draw_spider`，未改游戏版本号。
+- 验证：临时方块骨架（Body+Leg+AnimationPlayer "Walk"）用 Xvfb 跑通 `--profile=small --frames=6`：输出 6 帧 + 384×64 图集 + meta，帧间有差异、描边/色阶正常；临时测试文件已清理。
+
+
+## 2026-12-16 · 魔族闪避残影增强（v1.39）
+
+- `Godot/battlefield.gd` `_draw_blink_afterimage()` 重写：残影改用主角当前 3D 渲染帧（`ArmedMotion.pixel_view`）而非旧 2D 剑士图集，先错位 8 次叠亮红描边，再以近白偏粉主体叠加，外加双层血色光晕与脚下余影，0.2 秒闪烁期间在暗色房间背景上清晰可见。
+- 同时修掉残影里误调用 `background.draw_colored_polygon`（在 `battlefield._draw` 内不允许）导致的绘制报错，改用自身 `draw_set_transform` + `draw_circle`。
+- 版本号 1.39（versionCode 40）。
+
+验证：
+- `tests/data_system_test.gd` PASS；Xvfb 截图核对残影（红边 + 光晕 + 主角剪影）可辨。
+
+
+## 2026-12-16 · 标题按钮文字改回「开始游戏」（v1.38）
+
+- `Godot/Main.gd`：主界面开始按钮文案「无尽模式」改回「开始游戏」（PC/触屏两处）；按钮区域、点击逻辑与 PC 提示行不变。
+- 版本号 1.38（versionCode 39）。
+
+验证：
+- `tests/data_system_test.gd` PASS；重新导出 Android APK 与 Windows EXE。
+
+
+## 2026-12-16 · 蓄势改为成长型（v1.37）
+
+- `Godot/data/meta.json` D1「蓄势」由一次性「蓄力速度 +4%」改为「每级蓄力速度成长 +1%」，可升 4 级，价格 15 / 25 / 40 / 60（无前置）。
+- `Godot/run.gd`：`_take_branch` 龙族不再一次性加 `0.04 * D1`；`_apply_branch_growth()` 龙族每级改为 `0.02 + 0.01 * D1 等级`，即满 4 级每级 +6%、10 级累计 +60%（20 级蓄满约 0.625 秒），1 级每级 +3%、累计 +30%（约 0.77 秒），不买则维持原基础 +2%/级。
+- `tests/data_system_test.gd` 补 D1 1 级 20 级蓄力速度 1.3 断言；版本号 1.37（versionCode 38）。
+
+验证：
+- `tests/data_system_test.gd` PASS；临时脚本核对 无蓄势 1.2 / 1 级 1.3 / 满 4 级 1.6，觉醒瞬间不再给固定加成。
+
+
+## 2026-12-16 · 道具栏、无尽模式标题、暂停结束游戏（v1.36）
+
+- HUD 生命面板下方新增已获道具栏（`Main.gd` `_draw_items()`）：按道具类型排列在 (82, 84) 起每格 26px，有图集的画图集图标、无图集的画首字，重复道具在右下角显示 `xN` 数量角标。
+- 主界面开始按钮文字由「轻触开始 / 按 J 开始」改为「无尽模式」，PC 端在按钮上方补充一行「按 J / 空格 或点击下方按钮开始」提示，按钮仍只认 `START_BUTTON` 区域。
+- 暂停界面改造（`_draw_pause()`）：保留按 P / Esc 或轻触空白处继续，新增「结束游戏」按钮（`PAUSE_END_BUTTON`，PC 也可按 R）：调用 `run.end_run()` 按阵亡规则结算余烬（`meta.settle(..., false, ...)`，保留 50% 并写入存档与统计）后回到主界面。
+- 验证：`tests/data_system_test.gd` PASS；临时脚本核对暂停 → 结束游戏 → 主界面、余烬按 50% 结算并记录局数；Xvfb 截图核对道具栏（含 x3 角标）、标题「无尽模式」按钮、暂停界面「结束游戏」按钮。
+- 版本号 1.36（versionCode 37）。
+
+
+## 2026-12-16 · 十级后不再出奇遇房；魔族道具池改为血怒符（v1.35）
+
+- 血脉奇遇房只在血脉未觉醒（十级前）出现：`Godot/dungeon.gd` 的 `generate(floor_index, rng, allow_event := true)` 新增开关，`run.gd` 在 `player.branch != 0` 时调用 `generate(..., false)`，不再生成 `Kind.EVENT`；本层已生成但还没进的奇遇房，在觉醒后进入时改回普通 `FIGHT` 房（地图标记与刷怪同步）。
+- 新增道具 `血怒符`（`Godot/data/items.json`，id `blood_rage_charm`，价 18，效果「血怒时间 +12%」，新 modifier stat `rage_duration`）：魔族血脉的道具池（行商、宝箱、奇遇随机道具）不再刷出强化剑气的「霜纹符」，改由「血怒符」占位；龙族及未觉醒时只刷霜纹符、不刷血怒符。`run.gd` `Player.rage_duration_bonus` 乘到血怒时长上（`(20 + M2 的 3 秒) × (1 + 加成)`），血怒进度条按实际时长归一。
+- `tests/data_system_test.gd` 更新道具数量为 9，并补充魔族道具池互斥、血怒 +12% 时长、觉醒后不生成奇遇房断言；`Godot/data/README.md` 补 `rage_duration` 说明。版本号 1.35（versionCode 36）。
+
+验证：
+- `tests/data_system_test.gd`：PASS。
+- 临时脚本：觉醒后进入本层残留奇遇房会变成战斗房并刷怪，未觉醒保持事件房。
+
+
+## 2026-12-16 · 死亡回主界面、启动停在主界面、影袭与长影调整（v1.34）
+
+- 死亡 / 通关结算后不再直接重开第一层：按 R / J 或轻触结果界面回到主界面（标题页），由玩家自己重新开始。结算提示文案同步改为「返回主界面」。
+- 启动更稳地停在主界面：启动最初 0.3 秒屏蔽输入；主界面左键 / 轻触只认「开始」按钮（`START_BUTTON`），点标题其他位置（如点击窗口获取焦点、模拟鼠标事件）不会再误触开局；键盘 J / 空格仍可直接开始。
+- 局外传承 `M3 影袭` 改为「回避时对路径敌人造成伤害」：魔族闪避的路径伤害与斩痕改由 M3 解锁，未解锁时闪避只位移不伤人；伤害段从闪避起点（新增 `player.dash_origin`）一直算到落点，斩痕同步拉满整段。
+- 局外传承 `M4 长影` 改为「十五级起闪避距离 ×1.5 · 影袭击杀刷新闪避」：十五级闪避距离 ×1.5 保留，影袭击杀后刷新闪避 CD 从原 M3 挪到 M4（拥有 M4 即可生效，不再要求等级）。
+- `Godot/data/meta.json` 同步更新 M3 / M4 描述；版本号 1.34（versionCode 35）。
+
+验证：
+- `tests/data_system_test.gd`：PASS。
+- 临时脚本校验：死亡 → OVER → 按 R 回 TITLE → 确认重新开局；M3 未解锁闪避不伤敌、M3 解锁后路径伤害且斩痕起点为闪避起点、M4 击杀刷新闪避、15 级闪避距离 ×1.5（15 级前不增距）。
+
+
+## 2026-12-16 · 合入主角持刀动作后重新构建（v1.33）
+
+- 拉取上游 `!4 feat: 接入主角全向持刀动作并保留收招朝向`（`ee09988`），版本号提到 1.33（versionCode 34），重新导出 Android APK 与 Windows 单文件 EXE。
+- 验证：`tests/data_system_test.gd` 通过（数据表、奇遇与局外传承、Main 场景实例化）。
 
 ## 2026-12-16 · 收招保留攻击朝向
 
