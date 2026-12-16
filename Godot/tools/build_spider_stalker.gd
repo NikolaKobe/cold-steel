@@ -10,8 +10,8 @@ extends SceneTree
 ## 设计与规格见 docs/蜘蛛三渲二资产规格-v1.md：
 ##   - 正交斜 45° 俯视，模型头朝 -X（屏幕左）
 ##   - 身体中心在原点，脚底约 y = -0.55
-##   - 六条腿（每侧前/中/后三条），每条 3 节：基节/腿节/胫节
-##   - Walk：8 帧循环 @12fps，三角步态（左前+左后+右中 ↔ 右前+右后+左中）交替抬落
+##   - 八条腿（每侧四条），每条 3 节：基节/腿节/胫节
+##   - Walk：8 帧循环 @12fps，交替四足步态（左0+左2+右1+右3 ↔ 其余四条）交替抬落
 
 const OUT_GLB := "res://assets/spiders/stalker.glb"
 const OUT_TSCN := "res://assets/spiders/stalker_rig.tscn"
@@ -28,12 +28,12 @@ const COL_JOINT := Color("#737a70")
 const COL_EYE := Color("#d1292b")
 const COL_FANG := Color("#cdd0bb")
 
-# 六条腿：side +1 = +Z 侧（左），-1 = -Z 侧（右）；slot 0 前 1 中 2 后
-const LEG_X := [-0.34, 0.02, 0.36]
-const LEG_SPREAD := [-0.95, 0.05, 0.85]   # 前腿朝前(-X)伸，后腿朝后(+X)伸
+# 八条腿：side +1 = +Z 侧（左），-1 = -Z 侧（右）；slot 0 前 1 中前 2 中后 3 后
+const LEG_X := [-0.36, -0.12, 0.12, 0.38]
+const LEG_SPREAD := [-1.15, -0.45, 0.30, 1.05]   # 前腿朝前(-X)伸，后腿朝后(+X)伸
 const LEG_ROOTS := [
-	[0, 1], [1, 1], [2, 1],
-	[0, -1], [1, -1], [2, -1],
+	[0, 1], [1, 1], [2, 1], [3, 1],
+	[0, -1], [1, -1], [2, -1], [3, -1],
 ]
 
 var _verts := PackedVector3Array()
@@ -307,9 +307,9 @@ func _add_walk_animation(root_node: Node3D) -> void:
 	var body_rot := anim.add_track(Animation.TYPE_ROTATION_3D)
 	anim.track_set_path(body_rot, NodePath("Skeleton3D:body"))
 
-	# 六条腿的根节（整条腿抬起+前后摆）和胫节（屈伸）
+	# 八条腿的根节（整条腿抬起+前后摆）和胫节（屈伸）
 	var leg_tracks: Array = []
-	for leg in 6:
+	for leg in LEG_ROOTS.size():
 		var root_idx: int = _leg_bone_idx[leg][0]
 		var tibia_idx: int = _leg_bone_idx[leg][2]
 		var t_root := anim.add_track(Animation.TYPE_ROTATION_3D)
@@ -332,8 +332,8 @@ func _add_walk_animation(root_node: Node3D) -> void:
 			var t_tibia: int = entry[2]
 			var side: float = float(LEG_ROOTS[leg][1])
 			var slot: int = LEG_ROOTS[leg][0]
-			# 三角步态：左前(leg0)、左后(leg2)、右中(leg4) 同组
-			var group_a := (leg == 0 or leg == 2 or leg == 4)
+			# 交替四足步态（蜘蛛常见步序）：左0+左2+右1+右3 同组，其余四条为另一组
+			var group_a := (leg == 0 or leg == 2 or leg == 5 or leg == 7)
 			var phase := t * TAU + (0.0 if group_a else PI)
 			var swing_wave := cos(phase)          # 前后摆动
 			var lift_wave := sin(phase)            # 抬起（正半周抬脚）

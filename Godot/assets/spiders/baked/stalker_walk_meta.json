@@ -5,7 +5,7 @@
   ],
   "animation": "Walk",
   "atlas": "stalker_walk_atlas.png",
-  "bones": 19,
+  "bones": 25,
   "cell": 64,
   "display": 128,
   "elevation_deg": 45.0,

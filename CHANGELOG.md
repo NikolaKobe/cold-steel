@@ -1,5 +1,13 @@
 # 开发记录
 
+## 2026-12-16 · 小怪蜘蛛改为八条腿（第 2 步修正，不改游戏版本）
+
+- `Godot/tools/build_spider_stalker.gd`：按蜘蛛真实形态改为 8 条腿（每侧 4 条，slot 前/中前/中后/后），骨架 25 根骨骼（`body` + `leg0..7_{coxa,femur,tibia}`）；`Walk` 改为交替四足步态：左0+左2+右1+右3 ↔ 左1+左3+右0+右2 两组交替抬落。
+- 重新导出 `assets/spiders/stalker.glb`（含 25 骨骼与 Walk）并烘焙 `assets/spiders/baked/stalker_walk_*`（8 帧，cell 64，display 128，meta bones=25）。
+- 未改游戏内绘制与版本号。
+- 验证：GLB 重导后 meta bones=25；8 帧图集透明底、帧间抬腿有差异；已生成 `preview_stalker_walk.mp4` 预览。
+
+
 ## 2026-12-16 · 小怪蜘蛛 3D 骨架与走路动画（第 2 步，不改游戏版本）
 
 - 新增 `Godot/tools/build_spider_stalker.gd`：程序化生成小怪蜘蛛（头朝 -X、身体中心在原点）——低面数平直着色网格（头胸部/腹部/腹背三条浅色横纹/螯牙/红眼 + 6 条腿各 3 节棱柱与关节球）、`Skeleton3D` 19 根骨骼（`body` + `leg{0..5}_{coxa,femur,tibia}`）、蒙皮 `Skin`、`AnimationPlayer` 的 `Walk`（8 键循环，长度 8/12 秒，三角步态：左前+左后+右中 ↔ 右前+右后+左中交替抬腿、前后摆、胫节屈伸，身体两次起伏）。
