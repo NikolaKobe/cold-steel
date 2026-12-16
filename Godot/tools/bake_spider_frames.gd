@@ -1,3 +1,19 @@
+## 蜘蛛三渲二离线烘焙工具（v2：八向行走）。
+##
+## 用法（需要真实渲染设备，无桌面环境用 Xvfb）：
+##   DISPLAY=:99 godot --path Godot --script res://tools/bake_spider_frames.gd -- \
+##       --model=res://assets/spiders/stalker.glb --anim=Walk --frames=8 --fps=12 \
+##       --dirs=8 --profile=small --out=res://assets/spiders/baked/stalker_walk
+##
+## 产出：
+##   <out>_d<0..7>_<000..007>.png   单帧（网格 64 或 128，透明底）；dirs=1 时为 <out>_000.png
+##   <out>_atlas.png               帧图集：宽 frames*cell，高 dirs*cell，行 = 朝向
+##   <out>_meta.json               运行时需要的尺寸/锚点/帧率/朝向说明
+##
+## 朝向索引 d = 0..7 顺时针：右、右下、下、左下、左、左上、上、右上（d*45°）
+## 模型头朝 -X，按 φ = 180° - d*45° 绕 Y 轴旋转模型烘焙各向。
+## 规格来源：docs/蜘蛛三渲二资产规格-v2.md
+
 extends SceneTree
 ## 蜘蛛三渲二离线烘焙工具（第 1 步：只出图，不改游戏绘制）。
 ##
@@ -44,9 +60,10 @@ func _init() -> void:
 	var frames := int(args.get("frames", "8"))
 	var fps := float(args.get("fps", "12"))
 	var loop := String(args.get("loop", "true")) != "false"
+	var dirs := int(args.get("dirs", "8"))
 	var out_prefix := String(args["out"])
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_prefix.get_base_dir()))
-	await _bake(String(args["model"]), out_prefix, profile, anim_name, frames, fps, loop)
+	await _bake(String(args["model"]), out_prefix, profile, anim_name, frames, fps, loop, dirs)
 	quit(0)
 
 
@@ -97,7 +114,7 @@ func _make_pixel_view(model_view: SubViewport, profile: Dictionary) -> SubViewpo
 
 
 func _bake(model_path: String, out_prefix: String, profile: Dictionary, anim_name: String,
-		frames: int, fps: float, loop: bool) -> void:
+		frames: int, fps: float, loop: bool, dirs: int) -> void:
 	var packed: PackedScene = load(model_path)
 	if packed == null:
 		push_error("找不到模型: %s" % model_path)
@@ -127,24 +144,37 @@ func _bake(model_path: String, out_prefix: String, profile: Dictionary, anim_nam
 	await RenderingServer.frame_post_draw
 
 	var grid := int(profile["grid"])
-	var atlas := Image.create(grid * frames, grid, false, Image.FORMAT_RGBA8)
+	dirs = maxi(1, mini(8, dirs))
+	var atlas := Image.create(grid * frames, grid * dirs, false, Image.FORMAT_RGBA8)
 	atlas.fill(Color(0, 0, 0, 0))
-	for i in frames:
-		# 循环动画采样 [0, length) 均匀分布，不重复首尾帧
-		var t := (float(i) / float(frames)) * anim.length if loop else float(i) / maxf(1.0, float(frames - 1)) * anim.length
-		anim_player.play(anim_name)
-		anim_player.seek(t, true)
-		anim_player.advance(0.0)
+	for d in dirs:
+		# 模型初始头朝 -X（游戏角 180°）；第 d 向目标游戏角 d*45°（顺时针：右=0 下=90）
+		# 绕 Y 旋转 φ 后朝向角 = 180° - φ，因此 φ = 180° - d*45°
+		model.rotation.y = PI - float(d) * TAU / 8.0 * (1.0 if dirs == 8 else 0.0)
+		if dirs != 8:
+			model.rotation.y = 0.0
 		_model_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-		_pixel_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		await process_frame
 		await RenderingServer.frame_post_draw
-		await RenderingServer.frame_post_draw
-		var image := _pixel_view.get_texture().get_image()
-		image.convert(Image.FORMAT_RGBA8)
-		image.resize(grid, grid, Image.INTERPOLATE_NEAREST)
-		image.save_png("%s_%03d.png" % [out_prefix, i])
-		atlas.blit_rect(image, Rect2i(0, 0, grid, grid), Vector2i(i * grid, 0))
+		for i in frames:
+			# 循环动画采样 [0, length) 均匀分布，不重复首尾帧
+			var t := (float(i) / float(frames)) * anim.length if loop else float(i) / maxf(1.0, float(frames - 1)) * anim.length
+			anim_player.play(anim_name)
+			anim_player.seek(t, true)
+			anim_player.advance(0.0)
+			_model_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+			_pixel_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+			await process_frame
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+			var image := _pixel_view.get_texture().get_image()
+			image.convert(Image.FORMAT_RGBA8)
+			image.resize(grid, grid, Image.INTERPOLATE_NEAREST)
+			if dirs == 1:
+				image.save_png("%s_%03d.png" % [out_prefix, i])
+			else:
+				image.save_png("%s_d%d_%03d.png" % [out_prefix, d, i])
+			atlas.blit_rect(image, Rect2i(0, 0, grid, grid), Vector2i(i * grid, d * grid))
 	var atlas_path := out_prefix + "_atlas.png"
 	atlas.save_png(atlas_path)
 
@@ -160,9 +190,11 @@ func _bake(model_path: String, out_prefix: String, profile: Dictionary, anim_nam
 		"display": int(profile["display"]),
 		"scale": int(profile["display"]) / grid,
 		"anchor": [grid * 0.5, grid * ANCHOR_Y_RATIO],
-		"facing": "left",
-		"mirror_for_right": true,
-		"up_down": "reuse_last_left_or_right",
+		"dirs": dirs,
+		"dir_order": ["E", "SE", "S", "SW", "W", "NW", "N", "NE"].slice(0, dirs),
+		"direction_deg": 45,
+		"row_is_direction": true,
+		"mirror_for_right": false,
 		"ortho_size": float(profile["ortho"]),
 		"elevation_deg": ELEVATION_DEG,
 		"atlas": atlas_path.get_file(),
@@ -171,7 +203,7 @@ func _bake(model_path: String, out_prefix: String, profile: Dictionary, anim_nam
 	var file := FileAccess.open(out_prefix + "_meta.json", FileAccess.WRITE)
 	file.store_string(JSON.stringify(meta, "  ") + "\n")
 	file.close()
-	print("BAKE OK: %s (%d 帧, %dx%d, 显示 %dpx, 动画 %s)" % [out_prefix, frames, grid, grid, int(profile["display"]), anim_name])
+	print("BAKE OK: %s (%d 向 × %d 帧, %dx%d, 显示 %dpx, 动画 %s)" % [out_prefix, dirs, frames, grid, grid, int(profile["display"]), anim_name])
 
 
 func _setup_environment() -> void:

@@ -1,5 +1,14 @@
 # 开发记录
 
+## 2026-12-16 · 八向蜘蛛：规格 v2 与八向烘焙（第 1 步重做，不改游戏版本）
+
+- 新增 `docs/蜘蛛三渲二资产规格-v2.md`（v1 标记被取代）：推翻四向+左右镜像/上下沿用规则，改为 **八向移动**——方向索引 d0..d7 顺时针（右/右下/下/左下/左/左上/上/右上，每 45°），模型头朝 -X，第 d 向绕 Y 旋转 `180° - d*45°` 烘焙；运行时 `row = posmod(roundi(angle/(TAU/8)), 8)` 取行，不镜像；速度方向 8 向取整（斜向归一化）。
+- `Godot/tools/bake_spider_frames.gd`：新增 `--dirs`（默认 8）：逐方向旋转模型烘焙，图集改为 8 行 × frames 列，单帧命名 `<out>_d<dir>_<frame>.png`，meta 写入 `dirs` / `dir_order` / `row_is_direction: true` / `mirror_for_right: false`。
+- 用现有 `assets/spiders/stalker.glb`（8 腿 25 骨骼）实测烘焙：8 向 × 8 帧 = 64 张单帧 + `512×512` 图集 + meta；生成 `preview_stalker_8dir.mp4` 预览。
+- 未改动 `battlefield.gd`，未改版本号（游戏内仍是旧四向蜘蛛，第 3 步接入）。
+- 验证：八向图集逐行核对头朝向正确；预览视频逐向抽帧核对（右→右下→下→左下→左→左上→上→右上）无镜像复用。
+
+
 ## 2026-12-16 · 小怪蜘蛛改为八条腿（第 2 步修正，不改游戏版本）
 
 - `Godot/tools/build_spider_stalker.gd`：按蜘蛛真实形态改为 8 条腿（每侧 4 条，slot 前/中前/中后/后），骨架 25 根骨骼（`body` + `leg0..7_{coxa,femur,tibia}`）；`Walk` 改为交替四足步态：左0+左2+右1+右3 ↔ 左1+左3+右0+右2 两组交替抬落。
