@@ -1,5 +1,13 @@
 # 开发记录
 
+## 2026-12-16 · 蜘蛛三渲二规格与离线烘焙工具（不改游戏版本）
+
+- 新增 `docs/蜘蛛三渲二资产规格-v1.md`：定稿 3D→2D 烘焙管线（正交 45° 俯视、4x 超采样、1 输出像素 = 2 屏幕像素）、`small`（64 格/显示 128）与 `boss`（128 格/显示 256）两档规格、只烘焙左向+运行时镜像/上下沿用上次朝向、锚点 `[grid/2, grid*0.62]`、动画命名（Walk/Idle/Windup/Attack/Hit/Death）与文件路径约定。
+- 新增 `Godot/tools/bake_spider_frames.gd` 与 `Godot/tools/spider_pixel.gdshader`：读取 .glb/.tscn 模型与 AnimationPlayer clip，离线输出单帧 PNG、横向图集 `*_atlas.png` 与 `*_meta.json`；降采样着色器做 4x4 alpha 加权平均、α<0.40 透明、邻格描墨线、5 级色阶。
+- 未改动 `battlefield.gd` 的 `_draw_spider`，未改游戏版本号。
+- 验证：临时方块骨架（Body+Leg+AnimationPlayer "Walk"）用 Xvfb 跑通 `--profile=small --frames=6`：输出 6 帧 + 384×64 图集 + meta，帧间有差异、描边/色阶正常；临时测试文件已清理。
+
+
 ## 2026-12-16 · 魔族闪避残影增强（v1.39）
 
 - `Godot/battlefield.gd` `_draw_blink_afterimage()` 重写：残影改用主角当前 3D 渲染帧（`ArmedMotion.pixel_view`）而非旧 2D 剑士图集，先错位 8 次叠亮红描边，再以近白偏粉主体叠加，外加双层血色光晕与脚下余影，0.2 秒闪烁期间在暗色房间背景上清晰可见。
