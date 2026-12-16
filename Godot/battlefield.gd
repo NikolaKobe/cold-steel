@@ -773,17 +773,32 @@ func _draw_blink_afterimage() -> void:
 	var player := run.player
 	if player.afterimage_time <= 0.0:
 		return
-	# 0.2 秒内一闪一闪，越到后面越淡，像人刚被抽走留下的余影
+	# 0.2 秒内一闪一闪，越到后面越淡；用主角当前渲染帧叠亮红描边，暗底上也能一眼看清
 	var flash := absf(sin(player.afterimage_time * 26.0))
 	var fade := clampf(player.afterimage_time / 0.2, 0.0, 1.0)
-	var facing := _facing_row(player.blink_dir.angle())
-	var glow := (0.10 + 0.34 * flash) * fade
-	# 脚下一点血色余光，让残影不是一片糊掉的红
-	_draw_ground_shadow(player.afterimage_pos + Vector2(0, 10), 22.0, 8.0, glow * 0.5)
-	draw_circle(player.afterimage_pos + Vector2(0, -18), 26.0 + 6.0 * flash,
-		Color(0.92, 0.26, 0.30, glow * 0.34), true, -1.0, true)
-	var tint := Color(1.0, 0.46, 0.52, (0.20 + 0.62 * flash) * fade)
-	_draw_swordsman(player.afterimage_pos, facing, 0, tint)
+	var pulse := 0.45 + 0.55 * flash
+	var center := player.afterimage_pos + Vector2(0, -16)
+	draw_circle(center, 42.0 + 8.0 * flash, Color(0.95, 0.16, 0.20, 0.18 * pulse * fade), true, -1.0, true)
+	draw_circle(center, 28.0 + 5.0 * flash, Color(1.0, 0.30, 0.28, 0.24 * pulse * fade), true, -1.0, true)
+	draw_set_transform(player.afterimage_pos + Vector2(0, 10), 0.0, Vector2(1.0, 0.40))
+	draw_circle(Vector2.ZERO, 24.0, Color(0.02, 0.01, 0.03, 0.34 * pulse * fade))
+	draw_set_transform(Vector2.ZERO)
+	var tex: Texture2D = null
+	if armed_motion != null and armed_motion.pixel_view != null:
+		tex = armed_motion.pixel_view.get_texture()
+	if tex != null:
+		var dest := Rect2(player.afterimage_pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE)
+		# 一圈亮红描边：把主角当前帧错位叠几次
+		var rim := Color(1.0, 0.24, 0.22, (0.62 + 0.38 * flash) * fade)
+		for offset: Vector2 in [Vector2(-3, 0), Vector2(3, 0), Vector2(0, -3), Vector2(0, 3),
+				Vector2(-2, -2), Vector2(2, -2), Vector2(-2, 2), Vector2(2, 2)]:
+			draw_texture_rect(tex, Rect2(dest.position + offset, dest.size), false, rim)
+		# 主体近白偏粉，闪烁时更亮
+		draw_texture_rect(tex, dest, false, Color(1.0, 0.78, 0.76, (0.78 + 0.22 * flash) * fade))
+	else:
+		var facing := _facing_row(player.blink_dir.angle())
+		var tint := Color(1.0, 0.42, 0.46, (0.55 + 0.45 * flash) * fade)
+		_draw_swordsman(player.afterimage_pos, facing, 0, tint)
 
 func _draw_swordsman(pos: Vector2, direction: int, frame: int, tint: Color) -> void:
 	var cell_size := Vector2.ONE * SWORDSMAN_CELL

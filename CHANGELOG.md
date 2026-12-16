@@ -1,5 +1,15 @@
 # 开发记录
 
+## 2026-12-16 · 魔族闪避残影增强（v1.39）
+
+- `Godot/battlefield.gd` `_draw_blink_afterimage()` 重写：残影改用主角当前 3D 渲染帧（`ArmedMotion.pixel_view`）而非旧 2D 剑士图集，先错位 8 次叠亮红描边，再以近白偏粉主体叠加，外加双层血色光晕与脚下余影，0.2 秒闪烁期间在暗色房间背景上清晰可见。
+- 同时修掉残影里误调用 `background.draw_colored_polygon`（在 `battlefield._draw` 内不允许）导致的绘制报错，改用自身 `draw_set_transform` + `draw_circle`。
+- 版本号 1.39（versionCode 40）。
+
+验证：
+- `tests/data_system_test.gd` PASS；Xvfb 截图核对残影（红边 + 光晕 + 主角剪影）可辨。
+
+
 ## 2026-12-16 · 标题按钮文字改回「开始游戏」（v1.38）
 
 - `Godot/Main.gd`：主界面开始按钮文案「无尽模式」改回「开始游戏」（PC/触屏两处）；按钮区域、点击逻辑与 PC 提示行不变。
