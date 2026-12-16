@@ -1,5 +1,15 @@
 # 开发记录
 
+## 2026-12-17 · 母蛛卵囊改为腹部背部平铺满卵 + 合并远端主角 3D 动作（v1.53）
+
+- 母蛛卵囊（`Godot/tools/build_spider_broodmother.gd`）：
+  - 删除蛛网及旧的 4 层金字塔堆卵；改为贴合腹部椭球表面的单层交错卵阵，共 29 颗，范围覆盖腹部背部、两侧脚旁与尾部末端（按要求不考虑与腿部穿模）。
+  - 每颗卵增加深色底托与更明显三档明暗，平铺后仍能分辨颗粒；移除旧 2D 卵贴图方案。
+  - 母蛛 Walk/Hit/Death/Windup/Attack 五套八向图集全部重烘，逐帧检查 8 方向无边缘裁切。
+- 合并 GitHub 远端 `840529a`：接入主角 3D 闪避、受击、倒地动作与结算返回标题界面等改动；`CHANGELOG.md` 双方记录均保留。
+- 版本号 1.53（versionCode 54）。
+
+
 ## 2026-12-16 · 同步上游并验证 3D 主角动作
 
 - 合入上游 `0f21412`。上游将胜利和失败结算统一改为返回标题界面，并加入魔族的 3D 残影。更新 `Godot/tests/armed_combat_scene.gd` 和 `Godot/tests/migration_smoke.gd`，验证结算后从标题重新开始、魔族隐身时保留残影，以及启动输入保护到期后可开局。
@@ -16,6 +26,150 @@
 - `Godot/armed_motion.gd`、`Godot/battlefield.gd` 和主角 GLB 接入短冲刺起步及收步、受击后仰和倒地定格。无移动输入时闪避采用起步瞄准方向，收步后保留该朝向。受击可暂时接管蓄力或挥刀的显示，沿用原战斗规则。倒地后的阴影跟随髋部，结算画面保留终帧，重开恢复持刀待机。魔族隐身沿用残影，F6 可切回经典显示。
 - Blender 工程、导出脚本和游戏实拍分解图位于工作区 `art/style-test/armed-reactions/`。Windows 正式场景回归覆盖冲刺接招、受击时恢复持刀挂点、蓄力中受击、四个朝向倒地、重开、魔族隐身及经典显示，并重跑四招和 10,948 个刀刃采样。迁移冒烟通过 22,176 项房门检查。待审阅动作观感，触屏、Web 和 Android 待实测。
 - RTX 4080 SUPER 同房间重复采样闪避、受击和倒地进度，关闭垂直同步及帧率上限，经典／3D 各两轮、每轮 480 帧。刷新至渲染完成耗时中位数为 0.444–0.454／0.626–0.664 ms，P95 为 0.521–0.591／0.831–0.867 ms。
+
+
+## 2026-12-16 · 母蛛卵囊放大并蠕动 + 扑击撞边立即停住（v1.52）
+
+- 虫卵强化（`Godot/tools/build_spider_broodmother.gd`）：
+  - `EGG_SCALE` 1.42→1.76，卵粒整体放大一圈，卵色提亮（`#fff3dc` / `#f0d4a6`），背上卵囊更醒目；蛛丝同步外移到卵囊表面。
+  - 骨架新增 `eggs_l` / `eggs_r` 左右两根卵团子骨骼，卵粒按左右分配权重并加入反向扭动/交替鼓缩轨道；`eggs` 主骨骼保留整体呼吸脉动、上下起伏与摇摆，Walk/Windup/Attack/Hit/Death 五套动画均带卵囊运动。
+  - 母蛛五套八向图集全部重烘；烘焙取景 ortho 4.0→4.5 并微调 Attack 幅度，保证放大卵囊后所有帧无裁切。
+- 扑击撞边停止（`Godot/run.gd`）：
+  - Enemy 新增 `pounce_stuck`，触发扑击与进入俯冲时重置。
+  - `_pounce_move` 删除撞墙后沿切线滑行的分支：当一帧实际位移不足预期 90%（斜向撞底边/侧边时 `move_circle` 会放行另一轴，45° 只剩 70.7%）即判定撞边，立即原地停住并清空冲量/击退，剩余俯冲时间原地收势；`charge_angle`/`facing` 仍保持锁定。
+- 版本号 1.52（versionCode 53）。
+- 验证：地图底边 45° 斜扑与正下扑、侧墙 45° 斜扑，撞边后 `pounce_stuck=true` 且之后 25 帧位移均为 0；五套图集 8 方向全部帧无边缘裁切。
+
+
+## 2026-12-16 · 母蛛扑击改回起手锁定，整招期间方向不变（v1.51）
+
+- `Godot/run.gd` `_charge`：撤掉 v1.50 的“蓄力期间跟踪主角、蓄力结束才锁定”机制，恢复到从前的起手锁定——扑击触发（phase 0→1）时就把 `charge_angle` 与 `facing` 对准主角并锁定，蓄力、俯冲、收势硬直全程不再修改方向。
+- 保留 v1.50 的方向保护：俯冲阶段直线位移不受击退影响；`_pounce_move` 撞墙滑行只改位置不改方向；BOSS 在 phase 1~3 跳过通用朝向更新；非扑击阶段朝向只跟随主动靠近方向，受击击退不会翻转朝向。
+- 验证：起手方向朝右后，蓄力中主角移到下方并施加受击、俯冲中主角绕后+700 击退冲量、收势阶段主角再换位，`charge_angle` 与 `facing` 均保持不变。
+- 版本号 1.51（versionCode 52）。
+
+
+## 2026-12-16 · BOSS 扑击方向锁定 + 阴影随形态变化 + 跃起更高（v1.50）
+
+- `Godot/run.gd` 扑击方向：
+  - 母蛛蓄力（phase 1）期间每帧面向并跟踪主角；蓄力结束进入俯冲（phase 2）的瞬间才把方向取整到八向并锁定 `charge_angle` 与 `facing`，整个俯冲过程不再转向。
+  - `_pounce_move` 撞墙切线滑行只改位移，不再改写 `charge_angle` / `facing` / `impulse`（取代 v1.49 中“把方向转到滑行方向”的做法）。
+  - phase 2 运动强制沿锁定方向直线俯冲，不受受击击退/冲量影响；phase 1~3 跳过通用朝向更新，防止受击/击退把朝向翻过去。
+  - 母蛛非扑击阶段朝向只跟随主动靠近方向，受击击退不会把朝向翻成背对主角，修复“受击后扑击屁股对着主角”。
+- `Godot/battlefield.gd` 阴影：
+  - 普通状态阴影位置不变；受击时阴影沿后退方向跟随身体后缩并略收；扑击跃起时阴影随高度曲线放大（最大 +40% 宽 / +32% 高）并变淡；死亡时阴影随身体塌陷缩小淡出。
+- 扑击跃起更高：`build_spider_stalker.gd` / `build_spider_broodmother.gd` 的 Attack 关键帧第 2、3 行提升高度（0.34→0.40、0.40→0.70，且不超过图集上边界无裁切），小怪与母蛛 Attack 图集已重建重烘。
+- 版本号 1.50（versionCode 51）。
+- 验证：无头模拟——蓄力中改主角方向会跟踪、进入 phase 2 后主角瞬移反向+施加 900 击退冲量，方向与朝向保持不变并直线位移 180px；受击后不再因击退翻转朝向；三态截图确认阴影变化，Attack 图集 8 方向顶部无裁切。
+
+
+## 2026-12-16 · 修复 BOSS 扑击撞边急停：改为沿边缘切向滑行漂移（v1.49）
+
+- 原因：扑击 `phase==2` 撞到地图边缘时位移被 `move_circle` 挡住，触发普通敌人的“被阻挡→侧身绕行”逻辑（`avoid_time=1.0`、`avoid_dir` 切成 1.15× 慢速），且正面撞墙时 `move_circle` 的两个轴分量都无法前进，扑击剩余 0.5s 位移被直接吞掉。
+- `Godot/run.gd`：新增 `_pounce_move(enemy, step)`——BOSS 扑击阶段若完整位移被挡住超过 28%，按垂直于俯冲方向的切向尝试同长度位移（双向取走得通的一侧），成功则把 `charge_angle`、`facing`、`impulse` 转到滑行方向继续俯冲，剩余时长内沿边漂移；两方向都不通则停住。`update_enemies` 在扑击阶段跳过普通绕行检测，不再把冲势切成慢速绕行。
+- 版本号 1.49（versionCode 50）。
+- 验证：`data_system_test` PASS；无头模拟 BOSS 距右墙 75px 正对墙俯冲：`phase==2` 全程 `avoid_time=0`，路径长 247px（原约 75px 止步），沿墙切向滑行 Y 位移 76.5px 后停在边缘。
+
+
+## 2026-12-16 · BOSS 阴影改为运行时软渐变贴图（v1.48）
+
+- 撤销 v1.47 烘焙进图集的做法：母蛛 Walk/Hit/Death/Windup/Attack 五套八向图集重新以**无烘焙阴影**参数烘焙。
+- 新增 `Godot/assets/spiders/boss_shadow_soft.png`（192×128 径向渐变椭圆，平滑衰减，最深 α≈0.78，暗部色 `#040A09`）。
+- `Godot/battlefield.gd`：`_draw_spider_sheet` 对 BOSS 在角色下方先画这张软阴影贴图（显示尺寸 `side×1.95` × `side×0.78`，位置 `pos + (-sw/2, r×0.02)`，紧贴身体与脚掌下方），随死亡淡出；小怪沿用原动态椭圆阴影。
+- 版本号 1.48（versionCode 49）；APK/EXE 已构建交付。
+
+
+## 2026-12-16 · BOSS 阴影改为烘焙进八向图集（v1.47）
+
+- `Godot/tools/bake_spider_frames.gd`：新增 `--bake_shadow=1`，像素化降采样后对每一帧做 2D 阴影合成 `_composite_shadow`（宽扁椭圆：中心格内 `0.5, 0.775`，半径 `0.315 / 0.110` 格，深墨绿 `#08120F`、核心 α0.50、边缘柔化，画在角色像素下层）。
+- 用 `--bake_shadow=1 --profile=boss` 重新烘焙母蛛全部 5 套八向图集：`broodmother_walk / hit / death / windup / attack`，阴影随帧自带（受击/死亡/前摇/扑击同样带阴影，整体淡出时一起淡出）。
+- `Godot/battlefield.gd`：移除 BOSS 运行时 `_draw_local_shadow` 调用（只给小怪保留动态阴影），避免叠两层。
+- 版本号 1.47（versionCode 48）；APK/EXE 已构建并交付。
+
+
+## 2026-12-16 · BOSS 朝向迟滞防鬼畜 + 阴影放大柔化（v1.46）
+
+- `Godot/run.gd` 朝向去抖：`update_enemies` 取整前保留 `raw_motion`，朝向更新改为带迟滞——未取整移动方向偏离当前朝向超过 30°（点积 < 0.866）才切换到新的八向行；目标压在 45° 分界线上逐帧临界抖动时不再两行来回跳。母蛛扑击对齐判断改用未取整的玩家方向与朝向点积 > 0.924（±22.5°），避免八向取整临界闪烁。
+- `Godot/battlefield.gd` 阴影：BOSS 改用两层扁宽软阴影（外圈 `side×0.95 / 0.32` α0.30 + 内圈 `side×0.62 / 0.22` α0.16），中心下移到身体下方 `r×0.52` 覆盖八腿投影范围；小怪阴影保持原样。
+- 版本号 1.46（versionCode 47）。
+- 验证：`data_system_test` PASS；无头模拟玩家在 22.5° 分界线附近每帧 ±1.2px 抖动 90 帧，BOSS 朝向切换 0 次；Xvfb 游戏内截图确认四朝向 BOSS 阴影自然、贴地、不再是一小块。
+- APK/EXE 已重新构建并交付。
+
+
+## 2026-12-16 · 卵囊母蛛出招逻辑调整：取消弹幕、八向对齐才扑击（v1.45）
+
+- `Godot/run.gd`：卵囊母蛛（ranged 变体 1）不再调用 `_ranged_boss` 放弹幕，改为慢速向玩家靠近（冲刺冷却期 0.95 倍速 / 狂暴 1.15 倍速）。
+- 扑击触发条件：冷却到点 + 距离 34~300px + **玩家正好落在母蛛当前八向朝向扇区内（±22.5°，八向点积 > 0.92）** 才进入蓄力；触发瞬间把 `facing` 和 `charge_angle` 都设为朝玩家方向的八向（面朝主角才扑），之后照旧 0.70s 蓄力 → 245px 俯冲 → 落地砸击 → 0.75s 硬直。
+- 版本号 1.45（versionCode 46）。
+- 验证：无头模拟——背对玩家 90 帧 `phase=0` 不触发、`bullets=0`；转向玩家后立即 `phase 0→1`，`charge_angle=-180°`（正对玩家），俯冲 245px、`slam_time=0.30`，全程无弹幕。`data_system_test` PASS。
+
+
+## 2026-12-16 · 卵囊母蛛新增扑击流程（蓄力→俯冲→砸击→硬直）（v1.44）
+
+- 原因：蛛巢主题 `_boss_variant()` 固定返回 1（远程弹幕变体），BOSS 走 `_ranged_boss` 只放弹幕；旧扑击只靠一次衰减冲量，实际位移仅约 70px，也没有落地砸击判定。
+- `Godot/run.gd`：
+  - `Enemy` 新增 `pounce_time`（攻击间隔计时，初始 2.4~3.6s）与 `slam_time`（砸击特效计时）。
+  - 卵囊母蛛（`spider_boss := boss and variant == 1`）平时边走位边放弹幕；`pounce_time` 到点且玩家在 360px 内时进入 `phase=1` 蓄力前摇 0.70s（锁定方向），之后 `phase=2` 扑击、`phase=3` 落地硬直 0.75s，结束后回到弹幕循环。
+  - `_charge`：BOSS 在 `phase=2` 期间持续以 `360 ×（1.25 狂暴）` 速度沿锁定方向真实俯冲 0.5s（实测位移约 245px），并保留起步冲量；`phase=2→3` 时若为砸击调用 `_boss_slam`。
+  - `_boss_slam`：落地半径 `radius × 3.3` 内造成 `1.15×`（狂暴 `1.35×`）伤害并提示“砸击”。
+- `Godot/battlefield.gd`：
+  - 落地砸击按 `slam_time` 绘制两圈金色扩散冲击环 + 八方向尘线；`phase==3` 显示 Attack 第 5~6 帧收势硬直。
+  - 重写 Attack 6 帧：蓄势下压 → 蹬地起跳前探 → 腾空俯冲 → 落地重砸（压低、头朝下、前腿砸地、后腿蹬开）→ 回弹 → 归位；重新烘焙 `stalker_attack_atlas.png` / `broodmother_attack_atlas.png`。
+- 版本号 1.44（versionCode 45）。
+- 验证：无头模拟 BOSS 从 `pounce_time` 触发：`phase 0→1→2→3→0`，pounce 阶段 0.52s 位移约 245px，`slam_time=0.30` 正常写入，之后 6.48s 再次进入蓄力；Xvfb 游戏内截图确认蓄力红线、俯冲姿态、金色砸击冲击环与收势姿态正确。
+
+
+## 2026-12-16 · 第五步（2/2）：蜘蛛前摇 Windup 与扑击 Attack 动画（v1.43）
+
+- `Godot/tools/build_spider_stalker.gd` / `build_spider_broodmother.gd`：两个模型新增 `Windup`（4 帧 @12fps，非循环：身体后缩下压、前半身微抬仰头，前两对腿高高抬起张开，后两对腿撑地蓄力）与 `Attack`（6 帧 @12fps，非循环：前压俯冲、身体先跃起再砸下，前两对腿向前下方抓咬、后两对腿向后蹬；BOSS 卵囊随动作滞后摆动），重新导出两个 glb。
+- 八向烘焙（`--dirs=8 --loop=false`）：`stalker_windup_atlas.png`（64×4 帧）、`stalker_attack_atlas.png`（64×6 帧）、`broodmother_windup_atlas.png`（256×4 帧）、`broodmother_attack_atlas.png`（256×6 帧）。
+- `Godot/run.gd`：`Enemy` 新增 `attack_time`（远程 BOSS 射弹、施法者出手后 0.35~0.5s 的挥击动作计时），每帧递减；远程 BOSS 开火与 CASTER 射弹命中时写入。
+- `Godot/battlefield.gd`：`_draw_spider_sheet` 接入 Windup/Attack 图集，状态优先级 死亡 > 受击 > 前摇 > 扑击 > 走路：`phase==1`（冲刺怪/近战 BOSS 蓄力）与 `telegraph>0`（施法前摇）播 Windup 并停在蓄力末帧；`phase==2`（冲刺扑击）与 `attack_time>0`（远程出手）播 Attack；其余按走路循环。蓄力红线/前摇弧提示保留。
+- 版本号 1.43（versionCode 44）；仍未提交 Gitee（等待用户确认提交）。
+- 验证：`data_system_test` PASS；Xvfb 游戏内截图 BOSS 蓄力/扑击与小怪前摇/扑击/出手姿态正确。
+
+
+## 2026-12-16 · 第五步（1/2）：蜘蛛受击 Hit 与死亡 Death 动画（v1.42）
+
+- `Godot/tools/build_spider_stalker.gd` / `build_spider_broodmother.gd`：两个模型都新增 `Hit`（2 帧 @15fps，身体被顶退下沉侧倾、八腿缩一下再回弹）与 `Death`（6 帧 @12fps，身体侧翻沉地、八腿先外张再蜷缩收拢；母蛛卵囊子骨随倒伏摆动）两条非循环动画，重新导出 `stalker.glb` / `broodmother.glb`。
+- 八向烘焙（`--dirs=8`，`--loop=false`，行=朝向、列=帧）：`stalker_hit_atlas.png`（64 格 × 2 帧）、`stalker_death_atlas.png`（64 格 × 6 帧）、`broodmother_hit_atlas.png`（256 格 × 2 帧）、`broodmother_death_atlas.png`（256 格 × 6 帧）。
+- `Godot/run.gd`：`Enemy` 新增 `hurt` 字段；`damage_enemy` 每次受击置 `hurt = 0.22`，`update_enemies` 每帧递减。
+- `Godot/battlefield.gd`：`_draw_spider_sheet` 增加 Hit/Death 图集参数，状态优先级 死亡 > 受击 > 走路：`hp<=0` 按 `1 - death/0.5` 取死亡帧、最后 0.12s 才淡出（不再提前缩小消失）；`hurt>0` 按受击时间取 Hit 两帧并叠加提亮闪白；其余按走路循环。小怪与 BOSS 共用。
+- 版本号 1.42（versionCode 43）；仍未提交 Gitee、未重新构建 APK/EXE（等待用户确认）。
+- 验证：`data_system_test` PASS；Xvfb 游戏内截图两只母蛛（受击 / 死亡）与三只小蜘蛛（受击 / 死亡早段 / 死亡后段）状态帧正确。
+
+
+## 2026-12-16 · 小怪避让 + 第四步：BOSS 卵囊母蛛八向烘焙接入（v1.41）
+
+- `Godot/run.gd` 小怪避让：
+  - `update_enemies` 中非 BOSS 敌人加入软避让 `_separation_push`（间距小于期望间距时按反方向加权修正移动向量）与移动后硬分离 `_resolve_enemy_overlap`（重叠时各推一半并用 `dungeon.move_circle` 防止被推进墙里），避免小怪追人时模型叠在一起。
+  - 期望间距按体型换算 `_enemy_spacing_ratio()`：蛛巢主题 2.5 倍半径和，其余主题 1.15 倍。
+  - 临时测试：8 只蜘蛛围追 300 步最小间距比 2.17（阈值 2.25），基本不重叠。
+- 第四步 BOSS 卵囊母蛛：
+  - 新增 `Godot/tools/build_spider_broodmother.gd`：程序化生成大号母蛛 `assets/spiders/broodmother.glb`（26 骨骼：body + 八腿×3 节 + 卵囊子骨骼 `eggs`；Walk 10 帧 @10fps）。按用户反馈"作为 BOSS 可以更精细"做了细化：八腿张开角度加大露出完整轮廓，腿节加浅色膝环、硬刺、尖细跗节与关节球；头胸部加背甲脊线，八只红眼带深色眼窝，螯肢加弯毒牙与触肢，腹后加纺绩器；腹部改为面片上色的四道人字背纹（不再叠外壳防闪烁）；卵囊增至 23 颗带斑点/底阴的卵粒并缠绕 4 条蛛丝。
+  - BOSS 烘焙配置升到 `grid 256 / render 1024 / display 512`，用 `bake_spider_frames.gd --dirs=8 --profile=boss --frames=10 --fps=10` 烘焙 `assets/spiders/baked/broodmother_walk_atlas.png`（8 行 × 10 帧，256 格），`battlefield.gd` 的 `BROOD_CELL` 改 256、锚点 `[128, 158.72]`。母蛛配色按用户参考图改为黑金琥珀主题：近黑褐躯干与腿节、琥珀金腿节环带（腿节/胫节各两道窄环）、琥珀人字背纹与关节、琥珀色眼、米金卵粒与暗金底阴、米白蛛丝；BOSS 提亮系数改为独立的 `Color(1.04, 1.02, 0.96)`。（此前试过红紫配色，用户觉得与背景不搭已替换。）
+  - `Godot/battlefield.gd`：合并为通用 `_draw_spider_sheet()`，小怪与 BOSS 共用八向图集绘制（行=朝向、列=走路帧）；BOSS 用 `BROOD_SHEET`、放大系数 3.0、节点半径系数 2.9、描边/受击淡出与阴影保留；删除旧的 `SPIDER_BROOD` 三帧贴图、`SPIDER_BOB` 与 `_spider_footfalls`。
+- 修复 BOSS 残影：`_draw_spider_sheet` 去掉了四方向偏移的半透明淡描边层（小怪 1.6px 还行，BOSS 偏移达 4.6px 又叠 4 层，放大后看成重影/残影）；烘焙帧本身已带 1px 墨线描边，删掉后边缘清晰。
+- 版本号 1.41（versionCode 42）；按用户要求**暂未提交 Gitee、尚未重新构建 APK/EXE，等待确认**。
+- 验证：Xvfb 游戏内截图 6 只朝向不同的母蛛，左右/斜向/上下朝向正确，卵囊与红眼清晰可辨，体型明显大于小怪。
+
+
+## 2026-12-16 · 第三步：小怪蜘蛛八向绘制与八向移动接入（v1.40）
+
+- `Godot/run.gd`：
+  - 敌方移动去掉蛛巢专属的十字取整 `_snap_cardinal`（已删除），蜘蛛与其他敌人统一走 `_snap_octant`（45° 步进八向，斜向速度保持不变）；`enemy.facing = motion / pace` 因此天然落在 8 个方向上。
+  - `Enemy` 新增 `walk_time` 字段，每帧 `+= dt * stride`，作为八向序列帧 12fps × 8 帧的时间轴（停住回到第 0 帧）。
+- `Godot/battlefield.gd`：
+  - 新增 `STALKER_SHEET` 图集常量与 `_draw_stalker_sheet()`：行号 `posmod(roundi(facing.angle() / (TAU/8)), 8)` 取朝向（0=右, 2=下, 4=左, 6=上），列号 `int(walk_time * 12) % 8`；不再镜像 `flip`、不再沿用旧侧姿；保留阴影、蓄力/攻击前摇提示、受击/死亡淡出与四向淡描边；去掉旧的脚掌假影子。
+  - 烘焙帧在 64 格中实际内容约占 72%，显示框放大为 `body = side * 2.6`，锚点 `[32, 39.68]` 对齐 `enemy.pos`；敌人色相混合从 0.45 降到 0.25，保持烘焙的灰绿体色。
+  - BOSS 分支（`SPIDER_BROOD` 与 `SPIDER_BOB`）原样保留，第 4 步再替换。
+- 版本号 1.40（versionCode 41）；按用户要求**暂未提交 Gitee，等待确认**。
+- 验证：
+  - `tests/data_system_test.gd` PASS。
+  - 临时棋盘测试：对角追逐 120 步 `enemy.facing` 角度均为 45° 整数倍，只出现 0°/45° 两档。
+  - Xvfb 游戏内截图：蛛巢深渊房间摆放 8 只朝向不同的蜘蛛，各行贴图朝向正确、大小与旧贴图观感相当、清晰可辨。
+  - 注：`tests/migration_smoke.gd` 在无头/Xvfb 下仍报旧的输入类失败（Start input failed 等），与本次改动无关。
+
 
 ## 2026-12-16 · 蜘蛛八腿步态按新规律重写（不改游戏版本）
 

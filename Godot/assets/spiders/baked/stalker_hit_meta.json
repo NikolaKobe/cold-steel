@@ -1,0 +1,33 @@
+{
+  "anchor": [
+    32.0,
+    39.68
+  ],
+  "animation": "Hit",
+  "atlas": "stalker_hit_atlas.png",
+  "bones": 25,
+  "cell": 64,
+  "dir_order": [
+    "E",
+    "SE",
+    "S",
+    "SW",
+    "W",
+    "NW",
+    "N",
+    "NE"
+  ],
+  "direction_deg": 45,
+  "dirs": 8,
+  "display": 128,
+  "elevation_deg": 45.0,
+  "fps": 15.0,
+  "frames": 2,
+  "loop": false,
+  "mirror_for_right": false,
+  "name": "stalker_hit",
+  "ortho_size": 2.2,
+  "row_is_direction": true,
+  "scale": 2,
+  "source": "res://assets/spiders/stalker.glb"
+}

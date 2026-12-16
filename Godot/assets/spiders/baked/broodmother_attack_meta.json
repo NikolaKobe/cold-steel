@@ -1,0 +1,33 @@
+{
+  "anchor": [
+    128.0,
+    158.72
+  ],
+  "animation": "Attack",
+  "atlas": "broodmother_attack_atlas.png",
+  "bones": 28,
+  "cell": 256,
+  "dir_order": [
+    "E",
+    "SE",
+    "S",
+    "SW",
+    "W",
+    "NW",
+    "N",
+    "NE"
+  ],
+  "direction_deg": 45,
+  "dirs": 8,
+  "display": 512,
+  "elevation_deg": 45.0,
+  "fps": 12.0,
+  "frames": 6,
+  "loop": false,
+  "mirror_for_right": false,
+  "name": "broodmother_attack",
+  "ortho_size": 4.5,
+  "row_is_direction": true,
+  "scale": 2,
+  "source": "res://assets/spiders/broodmother.glb"
+}

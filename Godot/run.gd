@@ -115,6 +115,12 @@ class Enemy:
 	var facing := Vector2(0.0, 1.0)
 	var gait := 0.0
 	var stride := 0.0
+	var walk_time := 0.0
+	var hurt := 0.0
+	var attack_time := 0.0
+	var pounce_time := 2.6
+	var slam_time := 0.0
+	var pounce_stuck := false
 	var spin := 0.0
 	var last_flip := 1.0
 	var avoid_time := 0.0
@@ -915,6 +921,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool) -> voi
 	if enemy.hp <= 0.0 or damage <= 0.0:
 		return
 	enemy.hp -= damage
+	enemy.hurt = 0.22
 	if player.hp > 0.0:
 		player.hp = minf(player.max_hp, player.hp + damage * player.lifesteal)
 	var def := Data.enemy(enemy.type)
@@ -1098,13 +1105,56 @@ func spawn_enemy(type: EnemyType, position: Vector2) -> Enemy:
 	enemy.contact = rng.randf_range(0.0, 0.4)
 	enemy.age = rng.randf_range(0.4, 1.6)
 	enemy.phase_time = rng.randf_range(0.6, 1.4)
+	enemy.pounce_time = rng.randf_range(2.4, 3.6)
 	enemy.offset = rng.randf_range(0.0, TAU)
 	enemies.append(enemy)
 	return enemy
 
+# 小怪之间保持的体距系数：蛛巢按八向烘焙贴图的实际体宽，其余敌人按碰撞半径
+func _enemy_spacing_ratio() -> float:
+	return 2.5 if dungeon.theme == 1 else 1.15
+
+# 软避让：离其他小怪太近时产生反向推力（越近推力越大，用于并入移动方向）
+func _separation_push(enemy: Enemy) -> Vector2:
+	var push := Vector2.ZERO
+	var ratio := _enemy_spacing_ratio()
+	for other in enemies:
+		if other == enemy or other.hp <= 0.0:
+			continue
+		var diff := enemy.pos - other.pos
+		var gap := diff.length()
+		var keep := (enemy.radius + other.radius) * ratio
+		if gap >= keep:
+			continue
+		if gap < 0.5:
+			# 完全重合时给一个稳定方向，避免除零和来回抖
+			diff = Vector2.from_angle(float(enemies.find(enemy) + enemies.find(other)) * 2.399)
+			gap = 0.5
+		push += diff / gap * (1.0 - gap / keep)
+	return push
+
+# 硬分离：软避让来不及分开时，把重叠部分推开一半（贴墙时用 move_circle 防止被推进阻挡物）
+func _resolve_enemy_overlap(enemy: Enemy) -> Vector2:
+	var ratio := _enemy_spacing_ratio() * 0.9
+	var pos := enemy.pos
+	for other in enemies:
+		if other == enemy or other.hp <= 0.0:
+			continue
+		var diff := pos - other.pos
+		var gap := diff.length()
+		var keep := (enemy.radius + other.radius) * ratio
+		if gap >= keep:
+			continue
+		var dir := diff / gap if gap > 0.01 else Vector2.from_angle(float(enemies.find(other)) * 2.399)
+		pos = dungeon.move_circle(pos, enemy.radius, dir * (keep - gap) * 0.5)
+	return pos
+
 func update_enemies(dt: float) -> void:
 	var pending: Array[Vector3] = []
 	for enemy in enemies:
+		enemy.hurt = maxf(0.0, enemy.hurt - dt)
+		enemy.attack_time = maxf(0.0, enemy.attack_time - dt)
+		enemy.slam_time = maxf(0.0, enemy.slam_time - dt)
 		if enemy.hp <= 0.0:
 			var def := Data.enemy(enemy.type)
 			if def.has("split_spawn_index") and not enemy.split:
@@ -1128,8 +1178,29 @@ func update_enemies(dt: float) -> void:
 				enemy.summon = float(bvar.summon_rage_cd if rage else bvar.summon_cd)
 				_queue_summons(pending, int(bvar.summon_index) as EnemyType, enemy.pos, float(bvar.summon_spread))
 				notice.emit(enemy.pos, str(bvar.summon_notice), Color.KHAKI)
+		var spider_boss := boss and variant == 1
 		if enemy.type == EnemyType.CHARGER or (boss and variant == 0):
 			velocity = _charge(enemy, angle, boss, rage, dt)
+		elif spider_boss:
+			# 卵囊母蛛：不放弹幕，只靠近并调整八向朝向；仅当主角正好落在它当前八向扇区（±22.5°）内、
+			# 距离合适且冷却就绪时才压身蓄力→朝主角方向俯冲→落地砸击→硬直收势
+			if enemy.phase != 0:
+				velocity = _charge(enemy, angle, boss, rage, dt, true)
+			else:
+				enemy.pounce_time -= dt
+				var face_dir := enemy.facing
+				var to_player := _snap_octant(delta)
+				var aligned := distance > 0.01 and face_dir.length() > 0.01 \
+					and face_dir.normalized().dot(delta / maxf(distance, 0.01)) > 0.924
+				if enemy.pounce_time <= 0.0 and distance <= 300.0 and distance >= 34.0 and aligned:
+					enemy.phase = 1
+					enemy.phase_time = 0.70
+					enemy.pounce_stuck = false
+					enemy.charge_angle = to_player.angle()
+					enemy.facing = to_player.normalized()
+					enemy.pounce_time = 2.6 if rage else 3.6
+				else:
+					velocity = Vector2.from_angle(angle) * enemy.speed * (1.15 if rage else 0.95)
 		elif boss:
 			velocity = _ranged_boss(enemy, angle, distance, variant, rage, dt)
 		elif enemy.type == EnemyType.CASTER:
@@ -1143,6 +1214,7 @@ func update_enemies(dt: float) -> void:
 				if enemy.telegraph <= 0.0:
 					spawn_bullet(enemy.pos + Vector2.from_angle(angle) * 14.0,
 						angle, 175.0, 0.5, Color.LIGHT_STEEL_BLUE)
+					enemy.attack_time = 0.35
 		elif enemy.type == EnemyType.WISP:
 			enemy.age += dt
 			velocity = Vector2.from_angle(angle + 0.85 * sin(enemy.age * 9.0 + enemy.offset)) * enemy.speed
@@ -1152,19 +1224,28 @@ func update_enemies(dt: float) -> void:
 			velocity = Vector2.from_angle(angle + 0.25 * sin(time * 6.0 + enemy.offset)) * enemy.speed
 		var steering := 1.0 - minf(enemy.knockback.length() / MAX_KNOCKBACK_SPEED, 0.88)
 		var motion := velocity * steering + enemy.impulse + enemy.knockback
-		# 蜘蛛只会走十字方向，斜着追人时取主轴
-		if dungeon.theme == 1:
-			motion = _snap_cardinal(motion, enemy.facing)
-		else:
-			motion = _snap_octant(motion)
+		# 小怪之间互相让位：追同一个目标时按视觉体宽保持间距，避免模型叠在一起
+		if not boss:
+			motion += _separation_push(enemy) * enemy.speed * 1.5
+		# 八向移动：蜘蛛与其余敌人一样按 45° 步进取整方向（斜向速度不变）
+		var raw_motion := motion
+		motion = _snap_octant(motion)
+		if boss and enemy.phase == 2:
+			# 扑击阶段：只沿蓄力锁定的方向直线俯冲，不受受击击退/避让侧移影响而中途转向
+			motion = Vector2.from_angle(enemy.charge_angle) * (velocity.length() + enemy.impulse.length())
 		# 被阻挡物卡住就侧身绕开，别原地磨墙
 		var step := motion * dt
 		if enemy.avoid_time > 0.0:
 			enemy.avoid_time -= dt
 			step = enemy.avoid_dir * enemy.speed * 1.15 * dt
 		var before := enemy.pos
-		var after := dungeon.move_circle(enemy.pos, enemy.radius, step)
-		if enemy.avoid_time <= 0.0 and motion.length() > 6.0:
+		var after: Vector2
+		var pouncing := boss and enemy.phase == 2
+		if pouncing:
+			after = _pounce_move(enemy, step)
+		else:
+			after = dungeon.move_circle(enemy.pos, enemy.radius, step)
+		if enemy.avoid_time <= 0.0 and motion.length() > 6.0 and not pouncing:
 			var wanted: float = (motion * dt).length()
 			if after.distance_to(before) < wanted * 0.45 and wanted > 0.05:
 				var perp := Vector2(-motion.y, motion.x)
@@ -1183,11 +1264,25 @@ func update_enemies(dt: float) -> void:
 					enemy.avoid_dir = side
 					enemy.avoid_time = 1.0
 		enemy.pos = after
+		if not boss:
+			enemy.pos = _resolve_enemy_overlap(enemy)
 		var pace := motion.length()
 		enemy.stride = lerpf(enemy.stride, 1.0 if pace > 8.0 else 0.0, 1.0 - exp(-8.0 * dt))
 		enemy.gait += dt * (5.0 + 3.0 * enemy.stride)
-		if pace > 1.0:
-			enemy.facing = motion / pace
+		# 八向蜘蛛序列帧时间轴（12fps × 8 帧）：只在走动时推进
+		enemy.walk_time += dt * enemy.stride
+		if not (boss and enemy.phase != 0):
+			# 朝向带迟滞：未取整的移动方向要偏离当前朝向 30° 以上才换八向行，
+			# 避免目标正好压在 45° 分界线上时逐帧在相邻两行之间来回跳（鬼畜）
+			# BOSS 在蓄力/俯冲/收势期间朝向由 _charge 锁定，不被击退改写
+			# 卵囊母蛛非扑击阶段只看它主动靠近的方向：受击击退/冲量不会把朝向翻成背对主角
+			var face_src := raw_motion
+			if boss and variant == 1:
+				face_src = velocity
+			if face_src.length() > 1.0:
+				var desired := face_src / face_src.length()
+				if enemy.facing.length() < 0.1 or enemy.facing.normalized().dot(desired) < 0.866:
+					enemy.facing = _snap_octant(desired).normalized()
 		enemy.impulse *= exp(-6.0 * dt)
 		enemy.knockback *= exp(-KNOCKBACK_DECAY * dt)
 		if enemy.contact <= 0.0 and enemy.pos.distance_to(player.pos) < enemy.radius + PLAYER_RADIUS + 1.0:
@@ -1213,27 +1308,6 @@ func _snap_octant(v: Vector2) -> Vector2:
 	var step := PI / 4.0
 	return Vector2.from_angle(roundf(v.angle() / step) * step) * v.length()
 
-func _snap_cardinal(v: Vector2, hint: Vector2) -> Vector2:
-	var span := v.length()
-	if span < 0.001:
-		return Vector2.ZERO
-	var ax := absf(v.x)
-	var ay := absf(v.y)
-	# 斜着追人时按上一帧的主轴走，不然会在 45° 上左右打摆
-	var horizontal: bool
-	if ax > ay * 1.15:
-		horizontal = true
-	elif ay > ax * 1.15:
-		horizontal = false
-	else:
-		horizontal = absf(hint.x) >= absf(hint.y)
-	if horizontal:
-		var dir_x := v.x if ax > 0.001 else hint.x
-		return Vector2(signf(dir_x) * span, 0.0)
-	var dir_y := v.y if ay > 0.001 else hint.y
-	return Vector2(0.0, signf(dir_y) * span)
-
-
 func _queue_summons(pending: Array[Vector3], type: EnemyType, origin: Vector2, spread: float) -> void:
 	for i in 2:
 		var position := origin
@@ -1244,7 +1318,35 @@ func _queue_summons(pending: Array[Vector3], type: EnemyType, origin: Vector2, s
 				break
 		pending.append(Vector3(position.x, position.y, type))
 
-func _charge(enemy: Enemy, angle: float, boss: bool, rage: bool, dt: float) -> Vector2:
+
+# 扑击撞墙/边缘时的位移：不原地急停，而是把剩余冲势转到墙的切向沿边漂移（滑不动才停）
+func _pounce_move(enemy: Enemy, step: Vector2) -> Vector2:
+	# 扑击撞到地图边缘/阻挡物就立即停住：不再沿切线滑行漂移，剩余俯冲时间原地收势
+	var before := enemy.pos
+	if enemy.pounce_stuck:
+		return before
+	var wanted := step.length()
+	if wanted < 0.001:
+		return before
+	var full := dungeon.move_circle(before, enemy.radius, step)
+	# 八向俯冲在斜向撞边时 move_circle 会放行另一个轴（45° 时只剩 70.7% 位移），
+	# 按 90% 阈值判定被挡，直接停在原地，避免沿底边/侧边慢慢蹭出去
+	if full.distance_to(before) < wanted * 0.90:
+		enemy.pounce_stuck = true
+		enemy.impulse = Vector2.ZERO
+		enemy.knockback = Vector2.ZERO
+		return before
+	return full
+
+func _boss_slam(enemy: Enemy, rage: bool) -> void:
+	# 落地砸击：范围伤害 + 冲击环特效（battlefield 按 slam_time 画扩散环）
+	enemy.slam_time = 0.30
+	var reach := enemy.radius * 3.3
+	if player.pos.distance_to(enemy.pos) < reach:
+		hurt_player(enemy.damage * (1.35 if rage else 1.15))
+	notice.emit(enemy.pos, "砸击", Color("#f2b06a"))
+
+func _charge(enemy: Enemy, angle: float, boss: bool, rage: bool, dt: float, slam := false) -> Vector2:
 	enemy.phase_time -= dt
 	match enemy.phase:
 		0:
@@ -1255,17 +1357,28 @@ func _charge(enemy: Enemy, angle: float, boss: bool, rage: bool, dt: float) -> V
 			var factor := (1.45 if rage else 1.0) if boss else 0.6
 			return Vector2.from_angle(angle) * enemy.speed * factor
 		1:
+			# 小怪实时锁定；BOSS 方向在扑击触发瞬间就已对准主角并锁定，蓄力/俯冲/收势期间不再修改
 			if not boss:
 				enemy.charge_angle = angle
 			if enemy.phase_time <= 0.0:
 				enemy.phase = 2
 				enemy.phase_time = 0.50 if boss else 0.42
+				enemy.pounce_stuck = false
 				var speed := (430.0 * (1.45 if rage else 1.0)) if boss else 400.0
 				enemy.impulse = Vector2.from_angle(enemy.charge_angle) * speed
 		2:
-			if enemy.phase_time <= 0.0:
+			# BOSS 扑击期间持续沿锁定方向俯冲（不是只靠一次衰减冲量原地抖一下）
+			if boss:
+				if enemy.phase_time <= 0.0:
+					enemy.phase = 3
+					enemy.phase_time = 0.75 if slam else 0.55
+					if slam:
+						_boss_slam(enemy, rage)
+				else:
+					return Vector2.from_angle(enemy.charge_angle) * (360.0 * (1.25 if rage else 1.0))
+			elif enemy.phase_time <= 0.0:
 				enemy.phase = 3
-				enemy.phase_time = 0.55 if boss else 0.90
+				enemy.phase_time = 0.90
 		3:
 			if enemy.phase_time <= 0.0:
 				enemy.phase = 0
@@ -1295,6 +1408,7 @@ func _ranged_boss(enemy: Enemy, angle: float, distance: float, variant: int, rag
 					break
 	enemy.shoot -= dt
 	if enemy.shoot <= 0.0:
+		enemy.attack_time = 0.5
 		var spider := variant == 1
 		enemy.shoot = (1.7 if rage else 2.5) if spider else (1.8 if rage else 2.7)
 		var count := (14 if rage else 10) if spider else 12

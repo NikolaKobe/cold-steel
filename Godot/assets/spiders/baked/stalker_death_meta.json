@@ -1,0 +1,33 @@
+{
+  "anchor": [
+    32.0,
+    39.68
+  ],
+  "animation": "Death",
+  "atlas": "stalker_death_atlas.png",
+  "bones": 25,
+  "cell": 64,
+  "dir_order": [
+    "E",
+    "SE",
+    "S",
+    "SW",
+    "W",
+    "NW",
+    "N",
+    "NE"
+  ],
+  "direction_deg": 45,
+  "dirs": 8,
+  "display": 128,
+  "elevation_deg": 45.0,
+  "fps": 12.0,
+  "frames": 6,
+  "loop": false,
+  "mirror_for_right": false,
+  "name": "stalker_death",
+  "ortho_size": 2.2,
+  "row_is_direction": true,
+  "scale": 2,
+  "source": "res://assets/spiders/stalker.glb"
+}
