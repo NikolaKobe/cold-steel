@@ -7,11 +7,13 @@ extends SceneTree
 ## 产出：
 ##   Godot/assets/spiders/stalker.glb  （模型 + 骨架 + AnimationPlayer: Walk）
 ##
-## 设计与规格见 docs/蜘蛛三渲二资产规格-v1.md：
+## 设计与规格见 docs/蜘蛛三渲二资产规格-v2.md：
 ##   - 正交斜 45° 俯视，模型头朝 -X（屏幕左）
 ##   - 身体中心在原点，脚底约 y = -0.55
 ##   - 八条腿（每侧四条），每条 3 节：基节/腿节/胫节
-##   - Walk：8 帧循环 @12fps，交替四足步态（左0+左2+右1+右3 ↔ 其余四条）交替抬落
+##   - Walk：8 帧循环 @12fps。腿命名 L1..L4 / R1..R4（左/右侧从前到后）：
+##   R1/L1 像人走路一样左右交替；R4/L4 与 R1/L1 同频但摆动方向相反、比 R1/L1 推后 1 帧；
+##   R3/L3 跟随 R1/L1 推后 2 帧；R2/L2 跟随 R4/L4 再推后 1 帧（共 2 帧）。
 
 const OUT_GLB := "res://assets/spiders/stalker.glb"
 const OUT_TSCN := "res://assets/spiders/stalker_rig.tscn"
@@ -32,8 +34,21 @@ const COL_FANG := Color("#cdd0bb")
 const LEG_X := [-0.36, -0.12, 0.12, 0.38]
 const LEG_SPREAD := [-1.15, -0.45, 0.30, 1.05]   # 前腿朝前(-X)伸，后腿朝后(+X)伸
 const LEG_ROOTS := [
-	[0, 1], [1, 1], [2, 1], [3, 1],
-	[0, -1], [1, -1], [2, -1], [3, -1],
+	[0, 1], [1, 1], [2, 1], [3, 1],      # leg0..3 = L1..L4（+Z 一侧，从前到后）
+	[0, -1], [1, -1], [2, -1], [3, -1],  # leg4..7 = R1..R4（-Z 一侧，从前到后）
+]
+# 每条腿的步态参数：[相位偏移(周期比例), 推后帧数(8帧循环里), 摆动方向反转]
+# 规则：R1/L1 左右反相像人走路；R4/L4 与 R1/L1 同频、反向、推后 1 帧；
+#       R3/L3 跟随 R1/L1 推后 2 帧；R2/L2 跟随 R4/L4 再推后 1 帧。
+const LEG_GAIT := [
+	[0.5, 0.0, false],  # L1
+	[0.5, 2.0, true],   # L2 = L4 再推后 1 帧（R4/L4 本身推后 1 帧）
+	[0.5, 2.0, false],  # L3 = L1 推后 2 帧
+	[0.5, 1.0, true],   # L4 反向，推后 1 帧
+	[0.0, 0.0, false],  # R1
+	[0.0, 2.0, true],   # R2 = R4 再推后 1 帧
+	[0.0, 2.0, false],  # R3 = R1 推后 2 帧
+	[0.0, 1.0, true],   # R4 反向，推后 1 帧
 ]
 
 var _verts := PackedVector3Array()
@@ -331,17 +346,18 @@ func _add_walk_animation(root_node: Node3D) -> void:
 			var t_root: int = entry[1]
 			var t_tibia: int = entry[2]
 			var side: float = float(LEG_ROOTS[leg][1])
-			var slot: int = LEG_ROOTS[leg][0]
-			# 交替四足步态（蜘蛛常见步序）：左0+左2+右1+右3 同组，其余四条为另一组
-			var group_a := (leg == 0 or leg == 2 or leg == 5 or leg == 7)
-			var phase := t * TAU + (0.0 if group_a else PI)
-			var swing_wave := cos(phase)          # 前后摆动
-			var lift_wave := sin(phase)            # 抬起（正半周抬脚）
-			var lift := maxf(0.0, lift_wave) * 0.58
+			var gait: Array = LEG_GAIT[leg]
+			# 相位 = 当前周期位置 + 左右反相偏移 - 推后帧数/8
+			var phase := (t + float(gait[0]) - float(gait[1]) / float(WALK_KEYS)) * TAU
+			var reversed: bool = gait[2]
+			var lift_wave := sin(phase)
+			# 正常腿：抬脚时向前摆（-X）；反向腿：抬脚时向后摆
+			var forward := -cos(phase) * (-1.0 if reversed else 1.0)
+			var lift := maxf(0.0, lift_wave)
 			# 绕世界 X 抬腿：+Z 侧腿需要负角才向上
-			var rot_x := Basis(Vector3.RIGHT, -side * lift)
-			# 绕世界 Y 把腿向前(-X)后摆：+Z 侧腿正角向后，所以向前给负角
-			var rot_y := Basis(Vector3.UP, -side * swing_wave * 0.32)
+			var rot_x := Basis(Vector3.RIGHT, -side * lift * 0.55)
+			# 绕世界 Y 前后摆：+Z 侧腿正角向后，所以向前给负角
+			var rot_y := Basis(Vector3.UP, -side * forward * 0.30)
 			var world_rot := rot_y * rot_x
 			var root_bone: int = _leg_bone_idx[leg][0]
 			var root_rest := _bone_rest_global[root_bone].basis
