@@ -194,6 +194,13 @@ func start(seed_value: int) -> void:
 	mode = Mode.PLAY
 	_start_floor(0)
 
+func end_run() -> void:
+	# 暂停界面「结束游戏」：按阵亡规则结算余烬并落盘，然后回主界面
+	if mode != Mode.PAUSE:
+		return
+	ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
+	mode = Mode.TITLE
+
 func _start_floor(depth: int) -> void:
 	# 十级觉醒血脉后不再生成血脉奇遇房
 	dungeon.generate(depth, rng, player.branch == 0)

@@ -20,6 +20,7 @@ const CARD_RECTS := [Rect2(173, 221, 286, 204), Rect2(501, 221, 286, 204)]
 const EVENT_RECTS := [Rect2(150, 324, 310, 104), Rect2(500, 324, 310, 104)]
 const START_BUTTON := Rect2(370, 442, 220, 43)
 const META_BUTTON := Rect2(340, 494, 280, 38)
+const PAUSE_END_BUTTON := Rect2(360, 348, 240, 44)
 const META_BACK := Rect2(360, 548, 240, 36)
 const META_CARDS := [
 	Rect2(52, 118, 404, 56), Rect2(52, 186, 404, 56), Rect2(52, 254, 404, 56), Rect2(52, 322, 404, 56),
@@ -142,7 +143,8 @@ func _physics_process(dt: float) -> void:
 			aim_point = _resolve_aim(aim_dir)
 		if tap.x >= 0.0:
 			if run.mode == Run.Mode.PAUSE:
-				pause = true
+				if not PAUSE_END_BUTTON.has_point(tap):
+					pause = true
 			elif run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN:
 				restart = true
 			elif run.mode == Run.Mode.PLAY:
@@ -232,6 +234,16 @@ func _physics_process(dt: float) -> void:
 				_meta_click(hit_meta)
 		pause = false
 		confirm = false
+	if run.mode == Run.Mode.PAUSE:
+		var hit_pause := Vector2(-1.0, -1.0)
+		if tap.x >= 0.0:
+			hit_pause = tap
+		elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			hit_pause = mouse_pos
+		if restart or (hit_pause.x >= 0.0 and PAUSE_END_BUTTON.has_point(hit_pause)):
+			run.end_run()
+			pause = false
+			confirm = false
 	var previous_room_revision := run.room_revision
 	var simulation_dt := combat_feedback.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
@@ -305,6 +317,7 @@ func _draw_hud() -> void:
 	if p.branch == 0:
 		_draw_breath_bar(Rect2(128, 68, 204, 9), p.breath_dragon, Color("#f0c66b"), "龙息")
 		_draw_breath_bar(Rect2(664, 68, 208, 9), p.breath_demon, Color("#dd6259"), "魔息")
+	_draw_items()
 	_draw_minimap()
 	_draw_moves()
 	_draw_shop_hint()
@@ -323,7 +336,7 @@ func _draw_hud() -> void:
 		_center(run.banner, Vector2(480, 111), 17, CYAN)
 	match run.mode:
 		Run.Mode.PAUSE:
-			_modal("暂停", "轻触屏幕继续" if touch != null else "按 P 或 Esc 继续")
+			_draw_pause()
 		Run.Mode.REWARD:
 			_draw_rewards()
 		Run.Mode.BRANCH:
@@ -332,6 +345,33 @@ func _draw_hud() -> void:
 			_draw_event()
 		Run.Mode.OVER, Run.Mode.WIN:
 			_draw_results()
+
+func _draw_items() -> void:
+	var inventory: Array[int] = run.player.inventory
+	if inventory.is_empty():
+		return
+	var counts := {}
+	for item in inventory:
+		counts[item] = int(counts.get(item, 0)) + 1
+	var kinds: Array = counts.keys()
+	kinds.sort()
+	for index in kinds.size():
+		var item: int = kinds[index]
+		var cell := Rect2(82 + index * 28, 84, 26, 26)
+		hud.draw_rect(cell, Color(0.07, 0.06, 0.10, 0.78))
+		hud.draw_rect(cell, EDGE, false, 1)
+		var center := cell.get_center()
+		if Data.has_item_art(item):
+			_draw_atlas_icon(Data.item_art_cell(item), center, 21.0)
+		else:
+			_center(Data.item(item).name.substr(0, 1), center + Vector2(0, 5), 13, CYAN)
+		var count: int = counts[item]
+		if count > 1:
+			var badge := "x%d" % count
+			var bw := font.get_string_size(badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+			var bx := cell.end.x - bw - 1.0
+			hud.draw_rect(Rect2(bx - 2.0, cell.end.y - 12.0, bw + 4.0, 12.0), Color(0.07, 0.06, 0.10, 0.95))
+			_label(badge, Vector2(bx, cell.end.y - 2.0), 11, GOLD)
 
 func _draw_breath_bar(bar: Rect2, value: float, color: Color, title: String) -> void:
 	_label(title, bar.position + Vector2(-34, 10), 13, Color(color.r, color.g, color.b, 0.88))
@@ -430,13 +470,14 @@ func _draw_title() -> void:
 	if touch != null:
 		_center("左下摇杆移动  ·  右下「斩」出刀  ·  「闪」闪避", Vector2(480, 367), 17, MUTED)
 		_center("按住「闪」奔跑  ·  轻触自动瞄最近的敌人", Vector2(480, 398), 16, MUTED)
-		_panel(Rect2(370, 442, 220, 43), GOLD)
-		_center("轻触开始", Vector2(480, 469), 20, GOLD)
+		_panel(START_BUTTON, GOLD)
+		_center("无尽模式", Vector2(480, 469), 20, GOLD)
 	else:
 		_center("WASD 移动  ·  鼠标瞄准  ·  J / 空格 / 左键出刀", Vector2(480, 367), 17, MUTED)
 		_center("Shift 闪避 / 奔跑  ·  P / Esc 暂停  ·  F6 切换角色画面", Vector2(480, 398), 16, MUTED)
-		_panel(Rect2(370, 442, 220, 43), GOLD)
-		_center("按 J 开始", Vector2(480, 469), 20, GOLD)
+		_center("按 J / 空格 或点击下方按钮开始", Vector2(480, 426), 14, MUTED)
+		_panel(START_BUTTON, GOLD)
+		_center("无尽模式", Vector2(480, 469), 20, GOLD)
 	_panel(META_BUTTON, CYAN)
 	_center("血脉传承 (T)  ·  余烬 %d" % run.meta.ember, Vector2(480, META_BUTTON.position.y + 25), 17, CYAN)
 
@@ -593,11 +634,14 @@ func _draw_results() -> void:
 	else:
 		_center("按 R / J 返回主界面", Vector2(480, 395), 21, CYAN)
 
-func _modal(title: String, subtitle: String) -> void:
+func _draw_pause() -> void:
 	_overlay()
-	_panel(Rect2(312, 211, 336, 175))
-	_center(title, Vector2(480, 284), 42, TEXT)
-	_center(subtitle, Vector2(480, 335), 18, CYAN)
+	_panel(Rect2(312, 196, 336, 238))
+	_center("暂停", Vector2(480, 268), 42, TEXT)
+	_center("轻触屏幕继续" if touch != null else "按 P 或 Esc 继续", Vector2(480, 314), 18, CYAN)
+	_panel(PAUSE_END_BUTTON, Color("#e4828b"))
+	_center("结束游戏" if touch != null else "结束游戏（按 R）",
+		Vector2(480, PAUSE_END_BUTTON.position.y + 29), 20, Color("#f0a0a6"))
 
 func _overlay() -> void:
 	hud.draw_rect(Rect2(Vector2.ZERO, SIZE), Color(0.03, 0.02, 0.05, 0.82))
