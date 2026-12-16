@@ -11,6 +11,12 @@ const WALK := &"Armed_Walk"
 const RUN := &"Armed_Run"
 const TURN_LEFT := &"Turn_Left"
 const TURN_RIGHT := &"Turn_Right"
+const DODGE := &"Dodge"
+const HURT := &"Hurt"
+const DEFEAT := &"Defeat"
+const DEFEAT_DURATION := 0.68
+# Armature-space height of the studio floor used to bake the defeat clip.
+const FLOOR_HEIGHT := -0.476
 const TURN_SPEED_SCALE := 1.3
 const ATTACKS := [
 	[&"Slash_Left", &"Slash_Right"], [&"Thrust_Left", &"Thrust_Right"],
@@ -40,6 +46,8 @@ var _blade_axes_inverse: Basis
 var _upper_arm: int
 var _forearm: int
 var _hand: int
+var _pelvis: int
+var _head: int
 var _upper_length: float
 var _forearm_length: float
 var _blade_locked := false
@@ -76,6 +84,8 @@ func _ready() -> void:
 	_upper_arm = _skeleton.find_bone("upper_arm.R")
 	_forearm = _skeleton.find_bone("forearm.R")
 	_hand = _skeleton.find_bone("hand.R")
+	_pelvis = _skeleton.find_bone("pelvis")
+	_head = _skeleton.find_bone("head")
 	_upper_length = _skeleton.get_bone_rest(_forearm).origin.length()
 	_forearm_length = _skeleton.get_bone_rest(_hand).origin.length()
 	_animation = model.find_children("*", "AnimationPlayer", true, false)[0]
@@ -137,9 +147,26 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 	var delta := angle_difference(_heading, heading)
 	var clip := IDLE
 	var playback := 0.0
-	var attacking := run != null and run.swing.active
-	var charging := run != null and run.player.charging
-	if attacking:
+	var defeated := run != null and run.player.hp <= 0.0
+	var hurt := run != null and run.player.hurt > 0.0 and not defeated
+	var attacking := run != null and run.swing.active and not defeated and not hurt
+	var dodging := run != null and run.player.dash_time > 0.0 and not attacking and not defeated
+	var charging := run != null and run.player.charging and not defeated and not hurt and not dodging
+	var reacting := defeated or dodging or hurt
+	if reacting:
+		_turn_length = 0.0
+		_idle_time = 0.0
+		if defeated:
+			clip = DEFEAT
+			playback = clampf(run.player.death_time / DEFEAT_DURATION, 0.0, 1.0)
+		elif dodging:
+			clip = DODGE
+			_heading = run.player.dash_dir.angle()
+			playback = 1.0 - run.player.dash_time / Run.DASH_DURATION
+		else:
+			clip = HURT
+			playback = 1.0 - run.player.hurt
+	elif attacking:
 		var swing := run.swing
 		var move := swing.move
 		var side := 0 if swing.direction < 0 else 1
@@ -179,7 +206,7 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		_turn_time = 0.0
 		_turn_length = clampf(absf(delta) / 8.0, 0.23, 0.48) / TURN_SPEED_SCALE
 
-	if not moving and not attacking and not charging:
+	if not moving and not attacking and not charging and not reacting:
 		if _turn_length > 0.0:
 			_turn_time = minf(_turn_time + dt, _turn_length)
 			var progress := _turn_time / _turn_length
@@ -201,11 +228,13 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 
 	var clip_changed := clip != _clip
 	if clip_changed:
-		if _clip != &"":
+		if _clip != &"" and not hurt and not defeated:
 			_blend_from.clear()
 			for index in _skeleton.get_bone_count():
 				_blend_from.append(_skeleton.get_bone_pose(index))
 			_blend_age = 0.0
+		else:
+			_blend_from.clear()
 		_clip = clip
 		_clip_length = _animation.get_animation(clip).length
 		_animation.play(clip)
@@ -226,7 +255,7 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		_animation.seek(playback_time, true)
 	if not _blend_from.is_empty():
 		_blend_age = run.swing.elapsed if attacking else _blend_age + dt
-		var weight := smoothstep(0.0, 0.035 if attacking else 0.09, _blend_age)
+		var weight := smoothstep(0.0, 0.035 if attacking or dodging else 0.09, _blend_age)
 		if weight >= 1.0:
 			_blend_from.clear()
 		else:
@@ -245,6 +274,21 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		_weapon.transform = _weapon_rest
 		_blade_locked = false
 	ready_to_draw = true
+
+func defeat_shadow_transform() -> Transform2D:
+	var hips := _skeleton.to_global(_skeleton.get_bone_global_pose(_pelvis).origin)
+	var head := _skeleton.to_global(_skeleton.get_bone_global_pose(_head).origin)
+	var center := hips.lerp(head, 0.16)
+	center.y = FLOOR_HEIGHT
+	var along := head - hips
+	along.y = 0.0
+	along = along.normalized()
+	var across := along.cross(Vector3.UP)
+	var origin := _camera.unproject_position(center)
+	var scale := SIZE.x / _model_view.size.x
+	var length := (_camera.unproject_position(center + along * 0.42) - origin) * scale
+	var width := (_camera.unproject_position(center + across * 0.23) - origin) * scale
+	return Transform2D(length, width, origin * scale - ANCHOR)
 
 func _align_attack_blade(grip: Vector2, angle: float, length: float, sweep_direction: int, weight: float) -> void:
 	_blade_locked = true

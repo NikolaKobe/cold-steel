@@ -158,6 +158,9 @@ func update_walk_animation(previous_room_revision: int) -> void:
 		last_facing_swing_direction = run.swing.direction
 		player_motion_heading = run.swing.angle
 		player_facing_row = _facing_row(player_motion_heading)
+	elif armed_motion_enabled and run.mode == Run.Mode.PLAY and run.player.hp > 0.0 \
+		and run.player.dash_time > 0.0 and not run.swing.active:
+		player_motion_heading = run.player.dash_dir.angle()
 	elif run.mode == Run.Mode.PLAY and not _show_attack_pose() and not run.movement_input.is_zero_approx():
 		player_motion_heading = run.movement_input.angle()
 		player_facing_row = _facing_row(player_motion_heading)
@@ -194,9 +197,9 @@ func refresh(dt: float) -> void:
 
 func _refresh_armed_motion(dt: float) -> void:
 	var player := run.player
-	var active := armed_motion_enabled and run.mode == Run.Mode.PLAY and player.hp > 0.0 \
-		and player.dash_time <= 0.0 and player.blink <= 0.0 \
-		and player.hurt <= 0.0
+	var defeated := player.hp <= 0.0
+	var active := armed_motion_enabled and (run.mode == Run.Mode.PLAY or (defeated and run.mode == Run.Mode.OVER)) \
+		and (defeated or player.blink <= 0.0)
 	if armed_motion == null and active and DisplayServer.get_name() != "headless":
 		armed_motion = ArmedMotion.new()
 		add_child(armed_motion)
@@ -204,7 +207,8 @@ func _refresh_armed_motion(dt: float) -> void:
 		if motion_revision != run.room_revision:
 			motion_revision = run.room_revision
 			armed_motion.update_pose(false, player_motion_heading, 0.0, false, false, 0.0, Color.WHITE)
-		var attack_grip := _attack_grip_at(run.swing_progress()) if active and run.swing.active else Vector2.ZERO
+		var attack_grip := _attack_grip_at(run.swing_progress()) \
+			if active and not defeated and player.hurt <= 0.0 and run.swing.active else Vector2.ZERO
 		armed_motion.update_pose(active, player_motion_heading, player_travel, walking, player.sprinting,
 			dt, run.blade_skin(), run, player_travel_heading, attack_grip)
 	player_travel = 0.0
@@ -553,8 +557,23 @@ func _draw_player() -> void:
 	var player := run.player
 	var pos := player.pos
 	# 魔族闪避斩：人消失期间影子、拖尾与速度线全部断开，只留原地闪烁的残影
-	if player.blink > 0.0:
+	if player.blink > 0.0 and player.hp > 0.0:
 		_draw_blink_afterimage()
+		return
+	if player.hp <= 0.0 and armed_motion != null and armed_motion.ready_to_draw:
+		var landed := smoothstep(0.18, 0.49, player.death_time)
+		if landed < 1.0:
+			draw_ellipse_shadow(pos + Vector2(0, 3), 14, 0.7 * (1.0 - landed))
+		if landed > 0.0:
+			var shadow := armed_motion.defeat_shadow_transform()
+			shadow.origin += pos.round()
+			draw_set_transform_matrix(shadow)
+			draw_circle(Vector2.ZERO, 1.12, Color(0.03, 0.02, 0.05, 0.24 * landed))
+			draw_circle(Vector2.ZERO, 0.86, Color(0.03, 0.02, 0.05, 0.49 * landed))
+			draw_set_transform(Vector2.ZERO)
+		var defeat_tint := Color.WHITE.lerp(Color("#957b8c"), smoothstep(0.0, 0.38, player.death_time))
+		draw_texture_rect(armed_motion.pixel_view.get_texture(),
+			Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), false, defeat_tint)
 		return
 	draw_ellipse_shadow(pos + Vector2(0, 3), 14)
 	var trail: Array[Vector2] = run.player.dash_trail
@@ -901,9 +920,9 @@ func _draw_enemy(enemy: Run.Enemy) -> void:
 		bar.size.x *= enemy.hp / enemy.max_hp
 		draw_rect(bar, color)
 
-func draw_ellipse_shadow(pos: Vector2, radius: float) -> void:
+func draw_ellipse_shadow(pos: Vector2, radius: float, opacity := 0.7) -> void:
 	draw_set_transform(pos + Vector2(0, radius * 0.45), 0.0, Vector2(1.0, 0.46))
-	draw_circle(Vector2.ZERO, radius, Color(0.03, 0.02, 0.05, 0.7))
+	draw_circle(Vector2.ZERO, radius, Color(0.03, 0.02, 0.05, opacity))
 	draw_set_transform(Vector2.ZERO)
 
 func _draw_eggs() -> void:
