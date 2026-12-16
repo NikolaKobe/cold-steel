@@ -8,7 +8,11 @@
       "price": 12,
       "color": "#de7a81",
       "modifiers": [
-        { "stat": "lifesteal", "op": "add", "value": 0.05 }
+        {
+          "stat": "lifesteal",
+          "op": "add",
+          "value": 0.05
+        }
       ]
     },
     {
@@ -18,7 +22,11 @@
       "price": 12,
       "color": "#d1a477",
       "modifiers": [
-        { "stat": "reach", "op": "add", "value": 0.16 }
+        {
+          "stat": "reach",
+          "op": "add",
+          "value": 0.16
+        }
       ]
     },
     {
@@ -27,9 +35,16 @@
       "effect": "伤害 +15%",
       "price": 14,
       "color": "#87ceeb",
-      "art_cell": [0, 4],
+      "art_cell": [
+        0,
+        4
+      ],
       "modifiers": [
-        { "stat": "damage", "op": "add", "value": 0.15 }
+        {
+          "stat": "damage",
+          "op": "add",
+          "value": 0.15
+        }
       ]
     },
     {
@@ -39,7 +54,12 @@
       "price": 16,
       "color": "#de7a81",
       "modifiers": [
-        { "stat": "max_hp", "op": "add_cap_heal", "value": 1.0, "cap": 10.0 }
+        {
+          "stat": "max_hp",
+          "op": "add_cap_heal",
+          "value": 1.0,
+          "cap": 10.0
+        }
       ]
     },
     {
@@ -48,9 +68,16 @@
       "effect": "暴击率 +8%",
       "price": 12,
       "color": "#ee82ee",
-      "art_cell": [1, 4],
+      "art_cell": [
+        1,
+        4
+      ],
       "modifiers": [
-        { "stat": "crit", "op": "add", "value": 0.08 }
+        {
+          "stat": "crit",
+          "op": "add",
+          "value": 0.08
+        }
       ]
     },
     {
@@ -60,7 +87,11 @@
       "price": 13,
       "color": "#99c898",
       "modifiers": [
-        { "stat": "attack_speed", "op": "add", "value": 0.12 }
+        {
+          "stat": "attack_speed",
+          "op": "add",
+          "value": 0.12
+        }
       ]
     },
     {
@@ -70,7 +101,11 @@
       "price": 10,
       "color": "#a6cee2",
       "modifiers": [
-        { "stat": "speed", "op": "add", "value": 0.12 }
+        {
+          "stat": "speed",
+          "op": "add",
+          "value": 0.12
+        }
       ]
     },
     {
@@ -79,10 +114,31 @@
       "effect": "剑气宽度 +18%",
       "price": 18,
       "color": "#66e0f2",
-      "art_cell": [2, 3],
+      "art_cell": [
+        2,
+        3
+      ],
       "requires_move": "wave",
       "modifiers": [
-        { "stat": "wave_width", "op": "add", "value": 0.18 }
+        {
+          "stat": "wave_width",
+          "op": "add",
+          "value": 0.18
+        }
+      ]
+    },
+    {
+      "id": "blood_rage_charm",
+      "name": "血怒符",
+      "effect": "血怒时间 +12%",
+      "price": 18,
+      "color": "#d1605c",
+      "modifiers": [
+        {
+          "stat": "rage_duration",
+          "op": "add",
+          "value": 0.12
+        }
       ]
     }
   ]

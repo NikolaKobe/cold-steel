@@ -71,7 +71,7 @@ func has_boss() -> bool:
 		return false
 	return true
 
-func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
+func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true) -> void:
 	depth = floor_index
 	if depth == 0:
 		_roll_themes(rng)
@@ -124,13 +124,14 @@ func generate(floor_index: int, rng: RandomNumberGenerator) -> void:
 		var rest := pool[rng.randi_range(0, pool.size() - 1)]
 		if rooms[rest].kind == Kind.FIGHT:
 			rooms[rest].kind = Kind.REST
-	# 每层再留一间奇遇房，给血脉气息的抉择用
-	var event_pool: Array[int] = []
-	for index in pool:
-		if rooms[index].kind == Kind.FIGHT:
-			event_pool.append(index)
-	if not event_pool.is_empty():
-		rooms[event_pool[rng.randi_range(0, event_pool.size() - 1)]].kind = Kind.EVENT
+	# 每层再留一间奇遇房，给血脉气息的抉择用；已觉醒血脉的层不再生成
+	if allow_event:
+		var event_pool: Array[int] = []
+		for index in pool:
+			if rooms[index].kind == Kind.FIGHT:
+				event_pool.append(index)
+		if not event_pool.is_empty():
+			rooms[event_pool[rng.randi_range(0, event_pool.size() - 1)]].kind = Kind.EVENT
 	rooms[0].cleared = depth > 0
 	# 每层 10 套房间变体，洗牌后依次分配，同一层内尽量不重复
 	var deck: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]

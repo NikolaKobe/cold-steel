@@ -79,6 +79,7 @@ class Player:
 	var slash_from := Vector2.ZERO
 	var slash_to := Vector2.ZERO
 	var dash_origin := Vector2.ZERO
+	var rage_duration_bonus := 0.0
 	var breath_dragon := 0.0
 	var breath_demon := 0.0
 	var dodge_check := 0.0
@@ -194,7 +195,8 @@ func start(seed_value: int) -> void:
 	_start_floor(0)
 
 func _start_floor(depth: int) -> void:
-	dungeon.generate(depth, rng)
+	# 十级觉醒血脉后不再生成血脉奇遇房
+	dungeon.generate(depth, rng, player.branch == 0)
 	_enter_room(0, Dungeon.START)
 	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_name(dungeon.theme)], 2.6)
 
@@ -406,6 +408,9 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	if room.cleared or room.spawned:
 		return
 	room.spawned = true
+	# 血脉觉醒后，本层里还没进过的奇遇房改回普通战斗房
+	if room.kind == Dungeon.Kind.EVENT and player.branch != 0:
+		room.kind = Dungeon.Kind.FIGHT
 	match room.kind:
 		Dungeon.Kind.START, Dungeon.Kind.FIGHT:
 			var count := 3 + dungeon.depth + rng.randi_range(0, 1)
@@ -449,6 +454,12 @@ func _item_pool() -> Array[int]:
 	var pool: Array[int] = []
 	var items := Data.items()
 	for i in items.size():
+		var id: String = items[i].id
+		# 魔族的强化剑气道具（霜纹符）换成血怒符；龙族及未觉醒时不刷血怒符
+		if id == "frost_talisman" and player.branch == BRANCH_DEMON:
+			continue
+		if id == "blood_rage_charm" and player.branch != BRANCH_DEMON:
+			continue
 		var req_move: int = items[i].requires_move_index
 		if req_move >= 0 and player.level < Data.move(req_move).level:
 			continue
@@ -598,6 +609,7 @@ func _apply_modifier(mod: Dictionary) -> void:
 		"attack_speed": player.attack_speed += value
 		"speed": player.speed += value
 		"wave_width": player.wave_width += value
+		"rage_duration": player.rage_duration_bonus += value
 		_: push_error("Unknown item modifier stat: %s" % stat)
 
 func start_swing(move: int) -> void:
@@ -723,7 +735,8 @@ func _move_player(motion: Vector2) -> Vector2:
 	return player.pos
 
 func _start_demon_rage() -> void:
-	player.buff_max = 20.0 + (3.0 if meta.level_of("M2") > 0 else 0.0)
+	player.buff_max = (20.0 + (3.0 if meta.level_of("M2") > 0 else 0.0)) \
+		* (1.0 + player.rage_duration_bonus)
 	player.buff_time = player.buff_max
 	player.rage_kills = 0
 	notice.emit(player.pos, "血怒", Color(1.0, 0.42, 0.36))

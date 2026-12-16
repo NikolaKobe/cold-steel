@@ -23,7 +23,7 @@ func _test() -> void:
 	var errors := Data.validate()
 	_check(errors.is_empty(), "DataRegistry validation failed: %s" % ", ".join(errors))
 
-	_check(Data.items().size() == 8, "Expected 8 items in items.json")
+	_check(Data.items().size() == 9, "Expected 9 items in items.json")
 	_check(Data.enemies().size() == 8, "Expected 8 enemies in enemies.json")
 	_check(Data.moves().size() == 4, "Expected 4 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
@@ -86,6 +86,26 @@ func _test() -> void:
 	var base_wave_w := p.wave_width
 	run.apply_item(wave_item_idx)
 	_check(is_equal_approx(p.wave_width, base_wave_w + 0.18), "frost_talisman failed")
+
+	# 魔族道具池：不出霜纹符，改出血怒符；血怒符让血怒时长 +12%
+	var rage_item_idx := Data.item_index("blood_rage_charm")
+	_check(not (rage_item_idx in run._item_pool()), "blood_rage_charm must not appear before demon branch")
+	run.player.branch = Run.BRANCH_DEMON
+	_check(not (wave_item_idx in run._item_pool()), "demon item pool must exclude frost_talisman")
+	_check(rage_item_idx in run._item_pool(), "demon item pool must include blood_rage_charm")
+	run.apply_item(rage_item_idx)
+	run._start_demon_rage()
+	_check(is_equal_approx(run.player.buff_max, 20.0 * 1.12), "blood_rage_charm must extend rage duration by 12%")
+	run.player.buff_time = 0.0
+	run.player.branch = 0
+
+	# 血脉觉醒后的层不再生成奇遇房
+	run.dungeon.generate(0, run.rng, false)
+	var no_event := true
+	for room in run.dungeon.rooms:
+		if room.kind == Dungeon.Kind.EVENT:
+			no_event = false
+	_check(no_event, "no EVENT room should be generated after bloodline awakening")
 
 	# Verify enemy spawning, depth scaling, XP gain, and splitter spawn from JSON
 	run.enemies.clear()

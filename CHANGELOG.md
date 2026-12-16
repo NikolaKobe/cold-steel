@@ -1,5 +1,16 @@
 # 开发记录
 
+## 2026-12-16 · 十级后不再出奇遇房；魔族道具池改为血怒符（v1.35）
+
+- 血脉奇遇房只在血脉未觉醒（十级前）出现：`Godot/dungeon.gd` 的 `generate(floor_index, rng, allow_event := true)` 新增开关，`run.gd` 在 `player.branch != 0` 时调用 `generate(..., false)`，不再生成 `Kind.EVENT`；本层已生成但还没进的奇遇房，在觉醒后进入时改回普通 `FIGHT` 房（地图标记与刷怪同步）。
+- 新增道具 `血怒符`（`Godot/data/items.json`，id `blood_rage_charm`，价 18，效果「血怒时间 +12%」，新 modifier stat `rage_duration`）：魔族血脉的道具池（行商、宝箱、奇遇随机道具）不再刷出强化剑气的「霜纹符」，改由「血怒符」占位；龙族及未觉醒时只刷霜纹符、不刷血怒符。`run.gd` `Player.rage_duration_bonus` 乘到血怒时长上（`(20 + M2 的 3 秒) × (1 + 加成)`），血怒进度条按实际时长归一。
+- `tests/data_system_test.gd` 更新道具数量为 9，并补充魔族道具池互斥、血怒 +12% 时长、觉醒后不生成奇遇房断言；`Godot/data/README.md` 补 `rage_duration` 说明。版本号 1.35（versionCode 36）。
+
+验证：
+- `tests/data_system_test.gd`：PASS。
+- 临时脚本：觉醒后进入本层残留奇遇房会变成战斗房并刷怪，未觉醒保持事件房。
+
+
 ## 2026-12-16 · 死亡回主界面、启动停在主界面、影袭与长影调整（v1.34）
 
 - 死亡 / 通关结算后不再直接重开第一层：按 R / J 或轻触结果界面回到主界面（标题页），由玩家自己重新开始。结算提示文案同步改为「返回主界面」。
