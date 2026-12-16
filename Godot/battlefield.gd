@@ -3,6 +3,7 @@ extends Node2D
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
 const Run = preload("res://run.gd")
+const ArmedMotion = preload("res://armed_motion.gd")
 const SideRun = preload("res://side_run.gd")
 const KatanaRig = preload("res://katana_rig.gd")
 const CombatFeedback = preload("res://combat_feedback.gd")
@@ -110,10 +111,17 @@ var katana := KatanaRig.new()
 var walk_distance := 0.0
 var walking := false
 var player_facing_row := 2
+var player_motion_heading := PI / 2.0
+var last_facing_swing_direction := 0
+var player_travel_heading := PI / 2.0
+var player_travel := 0.0
+var motion_revision := -1
 var side_run_distance := 0.0
 var side_run := SideRun.new()
 var side_run_view := SubViewport.new()
 var side_run_active := false
+var armed_motion_enabled := true
+var armed_motion: ArmedMotion
 
 func _ready() -> void:
 	texture_filter = TEXTURE_FILTER_NEAREST
@@ -133,17 +141,29 @@ func _ready() -> void:
 
 func update_walk_animation(previous_room_revision: int) -> void:
 	if previous_room_revision != run.room_revision:
+		player_travel = 0.0
 		walk_distance = 0.0
 		side_run_distance = 0.0
 		walking = false
 		player_facing_row = 2
+		player_motion_heading = PI / 2.0
+		player_travel_heading = player_motion_heading
+		last_facing_swing_direction = 0
 		return
 	var displacement := run.movement_delta
 	var distance := displacement.length()
 	walking = run.mode == Run.Mode.PLAY and distance > 0.01
+	var previous_facing := player_facing_row
+	if run.swing.active and run.swing.direction != last_facing_swing_direction:
+		last_facing_swing_direction = run.swing.direction
+		player_motion_heading = run.swing.angle
+		player_facing_row = _facing_row(player_motion_heading)
+	elif run.mode == Run.Mode.PLAY and not _show_attack_pose() and not run.movement_input.is_zero_approx():
+		player_motion_heading = run.movement_input.angle()
+		player_facing_row = _facing_row(player_motion_heading)
 	if walking:
-		var previous_facing := player_facing_row
-		player_facing_row = _facing_row(displacement.angle())
+		player_travel += distance
+		player_travel_heading = displacement.angle()
 		walk_distance = fposmod(walk_distance + distance, WALK_FRAME_COUNT * WALK_DISTANCE_PER_FRAME)
 		if player_facing_row in [0, 4]:
 			if previous_facing != player_facing_row:
@@ -151,6 +171,8 @@ func update_walk_animation(previous_room_revision: int) -> void:
 			side_run_distance = fposmod(side_run_distance + absf(displacement.x), SideRun.CYCLE_DISTANCE)
 
 func refresh(dt: float) -> void:
+	if run.dungeon.rooms.is_empty():
+		return
 	if revision != run.room_revision:
 		revision = run.room_revision
 		messages.clear()
@@ -166,11 +188,29 @@ func refresh(dt: float) -> void:
 			messages[i].age += dt
 			if messages[i].age >= 0.8:
 				messages.remove_at(i)
+	_refresh_armed_motion(dt)
 	_refresh_side_run()
 	queue_redraw()
 
+func _refresh_armed_motion(dt: float) -> void:
+	var player := run.player
+	var active := armed_motion_enabled and run.mode == Run.Mode.PLAY and player.hp > 0.0 \
+		and player.dash_time <= 0.0 and player.blink <= 0.0 \
+		and player.hurt <= 0.0
+	if armed_motion == null and active and DisplayServer.get_name() != "headless":
+		armed_motion = ArmedMotion.new()
+		add_child(armed_motion)
+	if armed_motion != null:
+		if motion_revision != run.room_revision:
+			motion_revision = run.room_revision
+			armed_motion.update_pose(false, player_motion_heading, 0.0, false, false, 0.0, Color.WHITE)
+		var attack_grip := _attack_grip_at(run.swing_progress()) if active and run.swing.active else Vector2.ZERO
+		armed_motion.update_pose(active, player_motion_heading, player_travel, walking, player.sprinting,
+			dt, run.blade_skin(), run, player_travel_heading, attack_grip)
+	player_travel = 0.0
+
 func _refresh_side_run() -> void:
-	var active := walking and run.mode == Run.Mode.PLAY and run.player.hp > 0.0 \
+	var active := (armed_motion == null or not armed_motion.ready_to_draw) and walking and run.mode == Run.Mode.PLAY and run.player.hp > 0.0 \
 		and run.player.blink <= 0.0 and not _show_attack_pose() and player_facing_row in [0, 4]
 	if active != side_run_active:
 		side_run_active = active
@@ -496,7 +536,8 @@ func _draw_branch_fx() -> void:
 		draw_arc(player.slash_to, 4.0 + 16.0 * grow, 0.0, TAU, 20,
 			Color(1.0, 0.66, 0.52, 0.78 * t), 2.0, true)
 	# 刀光跟着血脉变色：龙族偏金，魔族偏猩红，等级越高越浓
-	if run.swing.active:
+	# The 3D sword uses the tinted primary trail for both bloodlines.
+	if run.swing.active and (armed_motion == null or not armed_motion.ready_to_draw):
 		var p: float = run.swing_progress()
 		if p > 0.10 and p < 0.55:
 			var tint: Color = Color("#f2d489") if player.branch == Run.BRANCH_DRAGON else Color("#ee5b4e")
@@ -544,6 +585,18 @@ func _draw_player() -> void:
 		return
 	if player.invulnerable > 0.0 and int(player.invulnerable * 20) % 2 == 0:
 		draw_arc(pos, 17, 0, TAU, 24, Color("#da7377"), 2, true)
+	if armed_motion != null and armed_motion.ready_to_draw:
+		if _show_attack_pose():
+			var progress := run.swing_progress()
+			if run.swing.move == 2:
+				_draw_spin_air(pos, progress)
+			katana.draw_smear(self, run.swing.move, run.swing.angle, float(run.swing.direction),
+				progress, run.blade_tint(), _attack_grip_at.bind(pos.round()))
+		draw_texture_rect(armed_motion.pixel_view.get_texture(),
+			Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), false, _player_tint())
+		if run.swing.active and run.swing.move == 2:
+			_draw_spin_ring(pos)
+		return
 	if side_run_active:
 		var mirror := -1.0 if direction == 4 else 1.0
 		var center := pos.round()
@@ -589,8 +642,7 @@ func _draw_spin_ring(pos: Vector2) -> void:
 	draw_arc(pos, radius, 0.0, TAU, 44, Color(glow.r, glow.g, glow.b, 0.42 * ring_fade), 4.5, true)
 	draw_arc(pos, radius, 0.0, TAU, 44, Color(core.r, core.g, core.b, 0.62 * ring_fade), 1.4, true)
 
-func _draw_spin_trail(pos: Vector2, frame: int, tint: Color) -> void:
-	var progress := run.swing_progress()
+func _draw_spin_air(pos: Vector2, progress: float) -> void:
 	var side := float(run.swing.direction)
 	# 旋转气流线：绕身一圈的短弧，读感就是人甩着身体转了大半圈
 	var spin := KatanaRig.attack_angle(2, run.swing.angle, side, progress)
@@ -600,6 +652,11 @@ func _draw_spin_trail(pos: Vector2, frame: int, tint: Color) -> void:
 		var radius := 25.0 + 3.4 * float(i)
 		draw_arc(pos, radius, trail_angle - 0.62, trail_angle, 14,
 			Color(swirl.r, swirl.g, swirl.b, 0.20 - 0.045 * float(i)), 2.0, true)
+
+func _draw_spin_trail(pos: Vector2, frame: int, tint: Color) -> void:
+	var progress := run.swing_progress()
+	var side := float(run.swing.direction)
+	_draw_spin_air(pos, progress)
 	for i in range(1, 4):
 		var back := progress - 0.055 * float(i)
 		if back <= KatanaRig.STRIKE_FRAME_START:
@@ -619,7 +676,23 @@ func _draw_armed_pose(pos: Vector2, direction: int, frame: int, tint: Color, pro
 	_draw_swordsman(pos, direction, frame, tint)
 	katana.draw_blade(self, projection, KatanaRig.BladePart.GUARD_AND_EDGE, run.blade_skin())
 
-func _draw_attack(pos: Vector2, direction: int, frame: int, tint: Color) -> void:
+func _attack_grip_at(progress: float, origin := Vector2.ZERO) -> Vector2:
+	var swing := run.swing
+	var side := float(swing.direction)
+	var angle := KatanaRig.attack_angle(2, swing.angle, side, progress) if swing.move == 2 else swing.angle
+	var row := fposmod(angle / (TAU / 8.0), 8.0)
+	var lower := floori(row)
+	var upper := (lower + 1) % 8
+	var fraction := row - lower
+	var shoulder: Vector2 = ATTACK_SHOULDERS[lower]
+	var windup: Vector2 = SWORDSMAN_GRIPS[lower][5]
+	var recovery: Vector2 = SWORDSMAN_GRIPS[lower][0]
+	# Interpolate the classic offsets so a spin crosses sprite rows continuously.
+	return origin + KatanaRig.attack_grip(shoulder.lerp(ATTACK_SHOULDERS[upper], fraction),
+		windup.lerp(SWORDSMAN_GRIPS[upper][5], fraction), recovery.lerp(SWORDSMAN_GRIPS[upper][0], fraction),
+		swing.move, swing.angle, side, progress)
+
+func _draw_attack_smear(pos: Vector2, direction: int) -> Vector2:
 	var side := float(run.swing.direction)
 	var move := run.swing.move
 	var aim := run.swing.angle
@@ -639,6 +712,10 @@ func _draw_attack(pos: Vector2, direction: int, frame: int, tint: Color) -> void
 	projection.y = maxf(absf(projection.y), 0.34) * (-1.0 if projection.y < 0.0 else 1.0)
 	katana.pose_attack(shoulder, windup, recovery, move, aim, side, progress, angle)
 	katana.draw_smear(self, move, aim, side, progress, run.blade_tint())
+	return projection
+
+func _draw_attack(pos: Vector2, direction: int, frame: int, tint: Color) -> void:
+	var projection := _draw_attack_smear(pos, direction)
 	if frame != 6:
 		_draw_armed_pose(pos, direction, frame, tint, projection)
 		return
