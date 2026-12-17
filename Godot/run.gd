@@ -24,6 +24,8 @@ const BRANCH_DEMON := 2
 const CHARGE_WIDTH := 1.65
 const CHARGE_DAMAGE := 1.45
 const CHARGE_OVERHOLD := 1.8
+# 任一侧血脉气息达到该值就立即觉醒对应血脉
+const BREATH_THRESHOLD := 60.0
 const WAVE_RELEASE_PROGRESS := 0.30
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
@@ -208,7 +210,7 @@ func end_run() -> void:
 	mode = Mode.TITLE
 
 func _start_floor(depth: int) -> void:
-	# 十级觉醒血脉后不再生成血脉奇遇房
+	# 血脉觉醒后不再生成血脉奇遇房
 	dungeon.generate(depth, rng, player.branch == 0)
 	_enter_room(0, Dungeon.START)
 	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_name(dungeon.theme)], 2.6)
@@ -468,8 +470,8 @@ func _item_pool() -> Array[int]:
 	var items := Data.items()
 	for i in items.size():
 		var id: String = items[i].id
-		# 魔族的强化剑气道具（霜纹符）换成血怒符；龙族及未觉醒时不刷血怒符
-		if id == "frost_talisman" and player.branch == BRANCH_DEMON:
+		# 剑气强化道具（霜纹符）只在觉醒龙族后出现；血怒符只在觉醒魔族后出现
+		if id == "frost_talisman" and player.branch != BRANCH_DRAGON:
 			continue
 		if id == "blood_rage_charm" and player.branch != BRANCH_DEMON:
 			continue
@@ -966,28 +968,17 @@ func _gain_xp(amount: float) -> void:
 		# 九级以后放缓曲线，二十级不至于刷到天荒地老
 		player.xp_need = roundf(player.xp_need * (1.11 if player.level >= 10 else 1.18))
 		notice.emit(player.pos, "等级 %d" % player.level, Color.KHAKI)
-		for move: Dictionary in Data.moves():
-			if move.level == player.level:
-				_set_banner("解锁 · " + move.name, 2.4)
-		if player.level == 10 and player.branch == 0:
-			# 气息过线就自动觉醒，两股气息都没到 60 才让玩家自己选
-			var auto := _auto_branch()
-			if auto != 0:
-				_take_branch(auto, true)
-			else:
-				branch_pick = 0
-				mode = Mode.BRANCH
-				return
 		_apply_branch_growth()
 	if player.level >= MAX_LEVEL:
 		player.xp = player.xp_need
 
+# 任意一侧血脉气息达到阈值即觉醒对应血脉（不再看等级）
 func _auto_branch() -> int:
 	var d := player.breath_dragon
 	var m := player.breath_demon
-	if d >= 60.0 and d > m:
+	if d >= BREATH_THRESHOLD and d >= m:
 		return BRANCH_DRAGON
-	if m >= 60.0 and m > d:
+	if m >= BREATH_THRESHOLD and m > d:
 		return BRANCH_DEMON
 	return 0
 
@@ -996,6 +987,10 @@ func add_breath(dragon: float, demon: float) -> void:
 		player.breath_dragon = clampf(player.breath_dragon + dragon, 0.0, 100.0)
 	if demon != 0.0:
 		player.breath_demon = clampf(player.breath_demon + demon, 0.0, 100.0)
+	if player.branch == 0:
+		var auto := _auto_branch()
+		if auto != 0:
+			_take_branch(auto, true)
 
 func _start_event() -> void:
 	event_index = rng.randi_range(0, Data.event_count() - 1)
@@ -1039,7 +1034,7 @@ func _take_branch(choice: int, auto := false) -> void:
 	mode = Mode.PLAY
 	var name_text := "龙族血脉" if choice == BRANCH_DRAGON else "魔族后裔"
 	if auto:
-		_set_banner(("龙息已满 · " if choice == BRANCH_DRAGON else "魔息已满 · ") + name_text, 2.8)
+		_set_banner("血脉觉醒 · " + name_text, 2.8)
 	else:
 		_set_banner("血脉觉醒 · " + name_text, 2.6)
 	notice.emit(player.pos, "血脉觉醒", Color(1.0, 0.86, 0.52))

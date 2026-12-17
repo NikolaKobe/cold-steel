@@ -29,7 +29,7 @@
 3. 战斗或环境碰撞触发时，发送 `run.material_hit` 或直接调用 `CombatFeedback.on_material_hit(target, pos, dir, material_id, apply_hit_stop)`。
 
 ### 4. 新增奇遇事件或局外传承节点
-- 奇遇事件写在 `events.json` 的 `events` 中：每条恰好两个互斥选项，`dragon` / `demon` 是给对应血脉气息的增减（0~100 钳制），`hp`（±1 生命，扣血最低留 1）、`coins`、`attack`（本局攻速 +x）、`xp`（经验，可能触发升级与十级判定）、`item`（随机一件道具）为可选效果；`fx` 是卡面显示的收益摘要。
+- 奇遇事件写在 `events.json` 的 `events` 中：每条恰好两个互斥选项，`dragon` / `demon` 是给对应血脉气息的增减（0~100 钳制），`hp`（±1 生命，扣血最低留 1）、`coins`、`attack`（本局攻速 +x）、`xp`（经验，可能触发升级）；龙息/魔息达到 60 时会立即觉醒对应血脉、`item`（随机一件道具）为可选效果；`fx` 是卡面显示的收益摘要。
 - 局外节点写在 `meta.json` 的 `nodes` 中，`req` 必须是已有节点 id（或留空），`costs` 为逐级价格；新机制在 `run.gd` 中通过 `meta.level_of("节点id")` 读取后生效，保证「局外只解锁机制，选了对应血脉才生效」。
 
 ## 校验测试

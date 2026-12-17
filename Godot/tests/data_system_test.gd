@@ -45,12 +45,12 @@ func _test() -> void:
 	var run := Run.new()
 	run.start(42)
 
-	# Item pool gating before and after wave unlock level
+	# 所有普攻招式（包括剑气）从开局即解锁
 	var wave_item_idx := Data.item_index("frost_talisman")
 	run.player.level = 1
-	_check(not (wave_item_idx in run._item_pool()), "Wave item must be gated before Lv.9")
-	run.player.level = Data.move_by_id("wave").level
-	_check(wave_item_idx in run._item_pool(), "Wave item must appear once wave is unlocked")
+	for m in Data.moves():
+		_check(int(m.level) == 1, "Move %s must be unlocked from Lv.1" % m.id)
+	_check(not (wave_item_idx in run._item_pool()), "frost_talisman must not appear before dragon branch")
 
 	# Verify all 8 data-driven item modifiers
 	var p := run.player
@@ -83,9 +83,12 @@ func _test() -> void:
 	run.apply_item(Data.item_index("snow_boots"))
 	_check(is_equal_approx(p.speed, base_spd + 0.12), "snow_boots failed")
 
+	run.player.branch = Run.BRANCH_DRAGON
+	_check(wave_item_idx in run._item_pool(), "frost_talisman must appear after dragon branch")
 	var base_wave_w := p.wave_width
 	run.apply_item(wave_item_idx)
 	_check(is_equal_approx(p.wave_width, base_wave_w + 0.18), "frost_talisman failed")
+	run.player.branch = 0
 
 	# 魔族道具池：不出霜纹符，改出血怒符；血怒符让血怒时长 +12%
 	var rage_item_idx := Data.item_index("blood_rage_charm")
@@ -181,19 +184,33 @@ func _test() -> void:
 		_check(run.mode == Run.Mode.PLAY and run.event_index == -1, "Choosing an event option must return to PLAY")
 		_check(run.player.breath_dragon + run.player.breath_demon > before_breath, "Event option must change breath")
 
-	# Breath auto-awakening at Lv.10 and meta node gating
+	# 血脉气息达到阈值就觉醒，与等级无关；十级本身不再触发分支
+	var run_below := Run.new()
+	run_below.meta.persist = false
+	run_below.start(9)
+	run_below.player.level = 9
+	run_below.player.xp = run_below.player.xp_need - 1.0
+	run_below._gain_xp(5.0)
+	_check(run_below.player.level == 10 and run_below.player.branch == 0
+		and run_below.mode == Run.Mode.PLAY,
+		"Reaching Lv.10 without enough breath must not unlock a bloodline")
 	var run_meta := Run.new()
 	run_meta.meta.persist = false
 	run_meta.meta.levels = {}
 	run_meta.meta.ember = 1000
 	run_meta.start(7)
-	run_meta.add_breath(62.0, 0.0)
-	run_meta.player.level = 9
-	run_meta.player.xp = run_meta.player.xp_need - 1.0
-	run_meta._gain_xp(5.0)
-	_check(run_meta.player.level == 10 and run_meta.player.branch == Run.BRANCH_DRAGON
-		and run_meta.mode == Run.Mode.PLAY,
-		"Breath >= 60 at Lv.10 must auto-awaken the dragon bloodline")
+	run_meta.add_breath(59.0, 0.0)
+	_check(run_meta.player.branch == 0, "Breath below threshold must not awaken a bloodline")
+	run_meta.add_breath(2.0, 0.0)
+	_check(run_meta.player.branch == Run.BRANCH_DRAGON and run_meta.mode == Run.Mode.PLAY
+		and run_meta.banner.begins_with("血脉觉醒"),
+		"Dragon breath reaching threshold must awaken the dragon bloodline with a banner")
+	var run_demon := Run.new()
+	run_demon.meta.persist = false
+	run_demon.start(8)
+	run_demon.add_breath(0.0, 60.0)
+	_check(run_demon.player.branch == Run.BRANCH_DEMON and run_demon.banner.begins_with("血脉觉醒"),
+		"Demon breath reaching threshold must awaken the demon bloodline with a banner")
 	run_meta.player.dash_dir = Vector2.RIGHT
 	run_meta.swing.active = false
 	run_meta._on_dash_end()

@@ -5,7 +5,7 @@
       "id": "slash",
       "name": "月斩",
       "damage": 16.0,
-      "cooldown": 0.50,
+      "cooldown": 0.5,
       "arc": 150.0,
       "reach": 46.0,
       "push": 96.0,
@@ -22,23 +22,23 @@
       "arc": 26.0,
       "reach": 84.0,
       "push": 130.0,
-      "duration": 0.30,
+      "duration": 0.3,
       "contact_start": 0.21,
       "lunge": 250.0,
-      "level": 3
+      "level": 1
     },
     {
       "id": "spin",
       "name": "环斩",
       "damage": 13.0,
-      "cooldown": 0.70,
+      "cooldown": 0.7,
       "arc": 340.0,
       "reach": 50.0,
       "push": 76.0,
       "duration": 0.46,
       "contact_start": 0.25,
       "lunge": 0.0,
-      "level": 6
+      "level": 1
     },
     {
       "id": "wave",
@@ -51,7 +51,7 @@
       "duration": 0.52,
       "contact_start": 0.31,
       "lunge": 70.0,
-      "level": 9
+      "level": 1
     }
   ]
 }

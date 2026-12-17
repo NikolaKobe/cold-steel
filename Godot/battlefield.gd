@@ -104,6 +104,10 @@ const SPIDER_HIT_TIME := 2.0 / 15.0
 const SPIDER_DEATH_TIME := 6.0 / 12.0
 const SPIDER_WINDUP_TIME := 4.0 / 12.0
 const SPIDER_ATTACK_TIME := 6.0 / 12.0
+# 剑气整体不透明度（恢复 100%）
+const WAVE_OPACITY := 1.0
+# 剑气离刃后的渐入时长（秒）
+const WAVE_FADE_IN := 0.14
 const FLOOR_COLORS := [Color("#201a2d"), Color("#172421"), Color("#27231e"),
 	Color("#281c1a"), Color("#18232f"), Color("#211b30"), Color("#151d2b")]
 # 每层的铺地节奏（砖宽、砖高），与底图叠在一起形成各自的材质感
@@ -402,7 +406,8 @@ func _draw_wave(wave: Run.Shot) -> void:
 	var dir := wave.velocity / speed
 	var angle := dir.angle()
 	var age := 1.0 - clampf(wave.life / maxf(wave.max_life, 0.001), 0.0, 1.0)
-	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * clampf(age / 0.05, 0.0, 1.0)
+	var fade_in := smoothstep(0.0, WAVE_FADE_IN, age)
+	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * fade_in * WAVE_OPACITY
 	if fade <= 0.01:
 		return
 	var blood: bool = run.player.branch != 0
@@ -417,11 +422,8 @@ func _draw_wave(wave: Run.Shot) -> void:
 		fade * 0.13, 12.0)
 	# 外层辉光
 	_blade_petal(center, radius + 4.0, angle, span * 1.04, tint, fade * 0.22, 30.0 * girth)
-	# 主体
-	_blade_petal(center, radius, angle, span, tint, fade, 17.0 * girth)
-	# 内芯亮线：跟着血脉走色，不再刷白
-	draw_arc(center, radius - 5.0, angle - span * 0.58, angle + span * 0.58, 18,
-		Color(tint.r, tint.g, tint.b, 0.55 * fade).lightened(0.25), 1.6, true)
+	# 主体：内缘、亮脊、外缘三层羽化，边缘透明度平滑收至 0
+	_blade_petal(center, radius, angle, span, tint, fade, 19.0 * girth)
 	# 飞散碎光
 	for i in 4:
 		var spark_angle := angle + (float(i) - 1.5) * span * 0.46 + sin(age * 11.0 + float(i)) * 0.10
@@ -433,37 +435,45 @@ func _draw_wave(wave: Run.Shot) -> void:
 	if age < 0.10:
 		var burst := center + dir * radius
 		var strength := 1.0 - age / 0.10
-		draw_circle(burst, 7.0 * strength + 3.0, Color(tint, 0.30 * strength), true, -1.0, true)
-		draw_circle(burst, 3.0 * strength + 1.0, Color(1.0, 1.0, 1.0, 0.75 * strength), true, -1.0, true)
+		draw_circle(burst, 7.0 * strength + 3.0, Color(tint, 0.30 * strength * WAVE_OPACITY), true, -1.0, true)
+		draw_circle(burst, 3.0 * strength + 1.0, Color(1.0, 1.0, 1.0, 0.75 * strength * WAVE_OPACITY), true, -1.0, true)
 
 func _blade_petal(center: Vector2, radius: float, angle: float, span: float,
 		tint: Color, strength: float, thickness: float) -> void:
-	# 沿弧拆成三角带：内缘亮、外缘透、两端收尖。段数压到 8，够圆也不费
-	const STEPS := 8
+	# 沿弧拆成三层三角带：内缘透明 → 亮脊 → 外缘透明，两侧边缘羽化收尖
+	const STEPS := 10
 	var inner := PackedVector2Array()
+	var ridge := PackedVector2Array()
 	var outer := PackedVector2Array()
 	var shade := PackedFloat32Array()
 	for i in STEPS + 1:
 		var t := -span + 2.0 * span * float(i) / float(STEPS)
 		var taper := sin(PI * float(i) / float(STEPS))
 		var axis := Vector2.from_angle(angle + t)
-		inner.append(center + axis * (radius - thickness * taper))
+		var half := thickness * taper * 0.5
+		inner.append(center + axis * (radius - half * 2.0))
+		ridge.append(center + axis * (radius - half))
 		outer.append(center + axis * radius)
-		shade.append(0.30 + 0.70 * sin(PI * float(i) / float(STEPS)))
+		shade.append(0.28 + 0.72 * sin(PI * float(i) / float(STEPS)))
 	var core := tint.lightened(0.45)
+	var clear_in := Color(tint, 0.0)
+	var clear_out := Color(tint, 0.0)
 	for i in STEPS:
 		var a0 := strength * shade[i]
 		var a1 := strength * shade[i + 1]
-		var i0 := Color(core, a0)
-		var i1 := Color(core, a1)
-		var o0 := Color(tint, a0 * 0.14)
-		var o1 := Color(tint, a1 * 0.14)
-		draw_primitive(PackedVector2Array([inner[i], outer[i], outer[i + 1]]),
-			PackedColorArray([i0, o0, o1]),
-			PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
-		draw_primitive(PackedVector2Array([inner[i], outer[i + 1], inner[i + 1]]),
-			PackedColorArray([i0, o1, i1]),
-			PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
+		var r0 := Color(core, a0)
+		var r1 := Color(core, a1)
+		# 内侧斜面：透明内缘 → 亮脊
+		_draw_grad_tri(inner[i], ridge[i], ridge[i + 1], clear_in, r0, r1)
+		_draw_grad_tri(inner[i], ridge[i + 1], inner[i + 1], clear_in, r1, clear_in)
+		# 外侧斜面：亮脊 → 透明外缘
+		_draw_grad_tri(ridge[i], outer[i], outer[i + 1], r0, clear_out, clear_out)
+		_draw_grad_tri(ridge[i], outer[i + 1], ridge[i + 1], r0, clear_out, r1)
+
+func _draw_grad_tri(a: Vector2, b: Vector2, c: Vector2, ca: Color, cb: Color, cc: Color) -> void:
+	draw_primitive(PackedVector2Array([a, b, c]),
+		PackedColorArray([ca, cb, cc]),
+		PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
 
 func _draw_charge() -> void:
 	var pos := run.player.pos
