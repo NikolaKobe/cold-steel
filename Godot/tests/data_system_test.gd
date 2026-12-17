@@ -102,6 +102,18 @@ func _test() -> void:
 	run.player.buff_time = 0.0
 	run.player.branch = 0
 
+	# 普攻击杀敌人：魔息 +1；非普攻来源（如影袭）不触发
+	run.player.branch = 0
+	run.player.breath_demon = 0.0
+	var basic_target := run.spawn_enemy(Run.EnemyType.CORPSE, Vector2(400, 300))
+	basic_target.hp = 1.0
+	run.damage_enemy(basic_target, 5.0, Vector2.ZERO, false, true)
+	_check(is_equal_approx(run.player.breath_demon, 1.0), "Basic attack kill must grant +1 demon breath")
+	var skill_target := run.spawn_enemy(Run.EnemyType.CORPSE, Vector2(430, 300))
+	skill_target.hp = 1.0
+	run.damage_enemy(skill_target, 5.0, Vector2.ZERO, false, false)
+	_check(is_equal_approx(run.player.breath_demon, 1.0), "Non-basic kill must not grant demon breath")
+
 	# 血脉觉醒后的层不再生成奇遇房
 	run.dungeon.generate(0, run.rng, false)
 	var no_event := true

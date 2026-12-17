@@ -674,7 +674,7 @@ func update_swing(dt: float) -> void:
 			swing.hits.append(enemy)
 			var crit := rng.randf() < player.crit
 			var damage: float = move.damage * _damage_multiplier() * (2.0 if crit else 1.0)
-			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit)
+			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit, true)
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 			if egg.broken or egg in swing.egg_hits or not _in_swing(egg.pos, egg.radius, reach, half_arc):
 				continue
@@ -896,7 +896,7 @@ func update_waves(dt: float) -> void:
 			if enemy.hp > 0.0 and enemy not in wave.hits \
 					and enemy.pos.distance_to(wave.pos) <= 28.0 * sqrt(wave.width) + _hurt_radius(enemy):
 				wave.hits.append(enemy)
-				damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false)
+				damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false, not wave.charged)
 				if wave.charged and not wave.breath_done and wave.hits.size() >= 3:
 					wave.breath_done = true
 					add_breath(2.0, 0.0)
@@ -917,7 +917,7 @@ func hurt_player(damage: float) -> void:
 	hurt_slowdown = maxf(hurt_slowdown, 0.06)
 	notice.emit(player.pos, "-%s" % str(snappedf(damage, 0.01)), Color.LIGHT_CORAL)
 
-func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool) -> void:
+func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_hit := false) -> void:
 	if player.buff_time > 0.0:
 		player.hp = minf(player.max_hp, player.hp + 0.09)
 	if enemy.hp <= 0.0 or damage <= 0.0:
@@ -940,6 +940,9 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool) -> voi
 	notice.emit(enemy.pos, str(roundi(damage)), Color.KHAKI if crit else Color.WHITE)
 	if enemy.hp > 0.0:
 		return
+	if basic_hit:
+		# 普攻（含剑气）击杀敌人：魔息 +1
+		add_breath(0.0, 1.0)
 	kills += 1
 	combo = mini(30, combo + 1)
 	combo_time = 3.5
