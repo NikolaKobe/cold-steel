@@ -892,9 +892,9 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
 	var dir := posmod(roundi(heading.angle() / (TAU / 8.0)), 8)
 	if enemy.type == Run.EnemyType.BOSS:
-		# BOSS 软阴影：径向渐变贴图运行时叠在地砖上，透出地砖纹理且边缘无硬切
-		var sw := side * 1.95
-		var sh := side * 0.78
+		# BOSS 软阴影：方形柔边贴图按 0° 绘制，边缘与地砖缝平行、贴合俯视地面
+		var sw := side * 2.85
+		var sh := side * 1.62
 		var shadow_pos := pos
 		var shadow_alpha := fade
 		if dead:
@@ -903,8 +903,8 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 			sw *= 1.0 - 0.20 * dp
 			sh *= 1.0 - 0.20 * dp
 			shadow_alpha *= 1.0 - 0.85 * dp
-		elif enemy.hurt > 0.0:
-			# 受击身体被顶退：阴影跟着往后退并略收
+		elif enemy.hurt > 0.0 and enemy.type != Run.EnemyType.BOSS:
+			# 小怪受击身体被顶退：阴影跟着往后退并略收（BOSS 已取消受击动画，阴影不再后缩）
 			shadow_pos -= heading.normalized() * 11.0 * hit_flash
 			sw *= 1.0 - 0.05 * hit_flash
 			sh *= 1.0 - 0.05 * hit_flash
@@ -915,8 +915,8 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 			sw *= 1.0 + 0.40 * air
 			sh *= 1.0 + 0.32 * air
 			shadow_alpha *= 1.0 - 0.25 * air
-			shadow_pos.y += r * 0.08 * air
-		var srect := Rect2(shadow_pos + Vector2(-sw * 0.5, r * 0.02), Vector2(sw, sh))
+		# 阴影中心固定在脚底正下方；旋转固定为 0，不随朝向或跳跃漂移
+		var srect := Rect2(shadow_pos + Vector2(-sw * 0.5, r * 0.22 - sh * 0.5), Vector2(sw, sh))
 		draw_texture_rect(BROOD_SHADOW_TEX, srect, false, Color(1.0, 1.0, 1.0, shadow_alpha))
 	else:
 		_draw_local_shadow(pos + Vector2(0.0, r * 0.5), side * 0.42, side * 0.15, 0.42 * fade)
@@ -947,7 +947,8 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 		tex = death_sheet
 		var elapsed := clampf(1.0 - enemy.death / SPIDER_DEATH_TIME, 0.0, 1.0)
 		frame = clampi(int(elapsed * SPIDER_DEATH_FRAMES), 0, SPIDER_DEATH_FRAMES - 1)
-	elif enemy.hurt > 0.0:
+	elif enemy.hurt > 0.0 and enemy.type != Run.EnemyType.BOSS:
+		# BOSS 取消受击动画：继续播放当前行动动画，仅保留受击提亮反馈
 		tex = hit_sheet
 		var elapsed := clampf(1.0 - enemy.hurt / SPIDER_HIT_TIME, 0.0, 1.0)
 		frame = clampi(int(elapsed * SPIDER_HIT_FRAMES), 0, SPIDER_HIT_FRAMES - 1)
