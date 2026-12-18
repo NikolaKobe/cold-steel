@@ -102,6 +102,68 @@ func _test() -> void:
 	run.player.buff_time = 0.0
 	run.player.branch = 0
 
+	# 龙族所有普攻都会放出剑气，第四下剑气保持原尺寸 ×1.0
+	var dg := Run.new()
+	dg.meta.persist = false
+	dg.meta.levels = {}
+	dg.start(11)
+	dg.enemies.clear()
+	dg.player.branch = Run.BRANCH_DRAGON
+	dg.player.wave_width = 1.0
+	dg.waves.clear()
+	dg.start_swing(0)
+	dg.swing.elapsed = Data.move(0).duration * 0.4
+	dg.update_swing(0.0)
+	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 0.55), "Dragon moon slash must emit a small wave")
+	dg.waves.clear()
+	dg.start_swing(2)
+	dg.swing.elapsed = Data.move(2).duration * 0.4
+	dg.update_swing(0.0)
+	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 0.75), "Dragon spin slash must emit a medium wave")
+	dg.waves.clear()
+	dg.start_swing(3)
+	dg.swing.elapsed = Data.move(3).duration * 0.4
+	dg.update_swing(0.0)
+	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 1.0), "Dragon wave must keep base 1.0 width")
+	var normal_run := Run.new()
+	normal_run.meta.persist = false
+	normal_run.meta.levels = {}
+	normal_run.start(12)
+	normal_run.enemies.clear()
+	normal_run.waves.clear()
+	normal_run.start_swing(0)
+	normal_run.swing.elapsed = Data.move(0).duration * 0.4
+	normal_run.update_swing(0.0)
+	_check(normal_run.waves.is_empty(), "Non-dragon moon slash must not emit a wave")
+
+	# 一发剑气穿透多个敌人时：每个敌人都会受伤，但只触发一次卡肉（避免连续顿帧卡顿）
+	dg.swing.active = false
+	dg.waves.clear()
+	dg.enemies.clear()
+	dg.player.pos = Vector2(300, 340)
+	var wave_targets: Array = []
+	for wx in [365.0, 420.0, 475.0]:
+		var wt := dg.spawn_enemy(Run.EnemyType.CORPSE, Vector2(wx, 340))
+		wt.speed = 0.0
+		wt.contact = 999.0
+		wt.hp = 999.0
+		wt.max_hp = 999.0
+		wave_targets.append(wt)
+	var stop_flags: Array = []
+	dg.material_hit.connect(func(_target, _pos, _dir, _mat, apply_stop): stop_flags.append(apply_stop))
+	var pierce_wave := dg._make_shot(Vector2(330, 340), 0.0, 520.0, 10.0, Color.WHITE, 2.0)
+	pierce_wave.pierce = true
+	pierce_wave.width = 1.0
+	dg.waves.append(pierce_wave)
+	for i in 40:
+		dg.tick(1.0 / 60.0, Vector2.ZERO, Vector2(700, 340), false, false, false, false, false, 0)
+	_check(stop_flags.size() >= 3 and stop_flags.count(true) == 1, "A piercing wave must trigger hit-stop only once across multiple enemies")
+	var all_wave_hit := true
+	for wt in wave_targets:
+		if wt.hp >= 999.0:
+			all_wave_hit = false
+	_check(all_wave_hit, "A piercing wave must still damage every enemy it crosses")
+
 	# 普攻击杀敌人：魔息 +1；非普攻来源（如影袭）不触发
 	run.player.branch = 0
 	run.player.breath_demon = 0.0

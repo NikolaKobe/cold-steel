@@ -55,6 +55,20 @@ const SWORDSMAN_ANCHOR := Vector2(36, 55)
 const WALK_FRAME_COUNT := 20
 const WALK_DISTANCE_PER_FRAME := 2.0
 const WALK_FRAMES_PER_POSE := 5
+# 蓄力「拔刀·刀藏身后」像素动画：8 个朝向 × 96 帧，每帧 80×80，和 ArmedMotion 的像素视图同一套渲染管线、同一锚点。
+# 图集按 24 列排帧：第 k 个朝向占 4 行，帧号 = 列 + 行内偏移 × 24。
+const CHARGE_BREATH_SHEET = preload("res://assets/swordsman-charge-breath.png")
+const CHARGE_BREATH_CELL := 80
+const CHARGE_BREATH_COLUMNS := 24
+const CHARGE_BREATH_ROWS_PER_DIR := 4
+const CHARGE_BREATH_FRAMES := 96
+# 蓄力动画节奏（和 1.0 秒蓄满对齐，用户要求缩短到 45 帧并加快）：
+# 蓄满前把素材第 0~44 帧线性压进 1.0 秒（等效 45fps，比之前 35fps 更快；第 35 帧「刀藏身后」定格在 0.78 秒出现，44 帧在蓄满时收完）；
+# 满蓄之后循环播剩下的第 45~95 帧（51 帧，按原 30fps ≈ 1.7 秒一圈）当尾段呼吸，一直按住就一直转。
+const CHARGE_BREATH_CHARGE_FRAMES := 45
+const CHARGE_BREATH_TAIL_START := 45
+const CHARGE_BREATH_TAIL_FPS := 30.0
+# 蓄力气焰已停用（用户要求取消蓄力时的气焰）；素材 res://assets/charge-aura-6f.png 暂留图集里，需要时再启用。
 # Sword-hand offsets from the character pivot for idle, four run poses and windup.
 const SWORDSMAN_GRIPS := [
 	[Vector2(4, -7), Vector2(-2, -7), Vector2(-2, -7), Vector2(4, -9), Vector2(6, -11), Vector2(2, -7)],
@@ -132,6 +146,7 @@ var font: Font
 var background := Node2D.new()
 var revision := -1
 var open_doors := false
+const MAX_MESSAGES := 20
 var messages: Array[Dictionary] = []
 var katana := KatanaRig.new()
 var walk_distance := 0.0
@@ -392,7 +407,7 @@ func _draw() -> void:
 	_draw_player()
 	_draw_branch_fx()
 	if run.player.charging:
-		_draw_charge()
+		_draw_charge_bar()
 	combat_feedback.draw_impacts(self)
 	for message in messages:
 		var color := Color(message.color, 1.0 - message.age / 0.8)
@@ -475,44 +490,51 @@ func _draw_grad_tri(a: Vector2, b: Vector2, c: Vector2, ca: Color, cb: Color, cc
 		PackedColorArray([ca, cb, cc]),
 		PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
 
-func _draw_charge() -> void:
-	var pos := run.player.pos
-	var ratio := clampf(run.player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
-	var tint := Color("#7fe7ff")
-	# 收拢的光环：越接近满蓄越收紧越亮
-	for i in 3:
-		var radius := lerpf(54.0 - 9.0 * float(i), 18.0, ratio)
-		draw_arc(pos, radius, 0.0, TAU, 40, Color(tint, 0.10 + 0.18 * ratio), 2.0, true)
-	var spin := fmod(run.time * 5.0, TAU)
-	for i in 6:
-		var angle := spin + TAU * float(i) / 6.0
-		var inner := pos + Vector2.from_angle(angle) * (46.0 - 24.0 * ratio)
-		draw_line(inner, inner + Vector2.from_angle(angle + 1.2) * (10.0 + 8.0 * ratio),
-			Color(tint, 0.22 + 0.35 * ratio), 2.0, true)
-	# 瞄准指示：剑气会朝这边出去，满蓄时更实
-	var aim_dir := Vector2.from_angle(run.player.aim)
-	var reach := 34.0 + 24.0 * ratio
-	var head := pos + aim_dir * reach
-	draw_line(pos + aim_dir * 17.0, head, Color(tint, 0.22 + 0.42 * ratio), 1.8 + 1.1 * ratio, true)
-	var wing := aim_dir.orthogonal() * (4.0 + 2.6 * ratio)
-	draw_colored_polygon(PackedVector2Array([head + aim_dir * (7.0 + 5.0 * ratio), head + wing, head - wing]),
-		Color(tint, 0.28 + 0.46 * ratio))
-	# 边走边蓄时脚后扬一点浮尘，别让它看着像在原地
-	if walking:
-		for i in 2:
-			var back := pos - run.player.move_dir * (10.0 + 10.0 * float(i)) + Vector2(0.0, 6.0 + 2.0 * float(i))
-			var fade := 0.5 + 0.5 * sin(run.time * 11.0 + float(i) * 2.2)
-			draw_circle(back, 3.4 - 1.0 * float(i), Color(0.74, 0.88, 0.94, 0.09 + 0.07 * fade))
-	# 头顶蓄力条
-	var bar := Rect2(pos + Vector2(-31.0, -46.0), Vector2(62.0, 6.0))
-	draw_rect(bar.grow(2.0), Color(0.03, 0.04, 0.07, 0.85))
+func _draw_charge_bar() -> void:
+	# 蓄力条：画在人物脚下（影子和血怒条的位置），按住蓄力就出现，按 charge_time / CHARGE_TIME 填充，
+	# 蓄满变白并加一圈呼吸白框提示可以松手；魔族蓄满转血怒后条子换成红色血怒条，位置不变。
+	var player := run.player
+	if player.hp <= 0.0:
+		return
+	var pos := player.pos.round()
+	var ratio := clampf(player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
+	var bar := Rect2(pos + Vector2(-18.0, 15.0), Vector2(36.0, 5.0))
+	draw_rect(bar.grow(2.0), Color(0.03, 0.04, 0.07, 0.84))
 	draw_rect(bar, Color(0.14, 0.20, 0.26, 0.92))
 	var filled := bar
 	filled.size.x = bar.size.x * ratio
 	if filled.size.x > 0.0:
+		var tint := Color("#7fe7ff")
 		draw_rect(filled, tint.lerp(Color.WHITE, ratio * 0.75))
 	if ratio >= 0.999:
-		draw_rect(bar.grow(3.0), Color(1, 1, 1, 0.60), false, 1.5)
+		var pulse := 0.5 + 0.5 * sin(run.time * 14.0)
+		draw_rect(bar.grow(3.0), Color(1.0, 1.0, 1.0, 0.45 + 0.40 * pulse), false, 1.5)
+
+func _show_charge_breath() -> bool:
+	# 蓄力时站定，画 96 帧「拔刀·刀藏身后」像素动画（蓄力时不能移动，原来边走边蓄的步法已用不到）
+	var player := run.player
+	return player.charging and not walking and player.hp > 0.0 and player.hurt <= 0.0 \
+		and player.blink <= 0.0 and player.dash_time <= 0.0
+
+func _charge_breath_frame() -> int:
+	# 蓄满前：0 → 44 帧（共 45 帧）线性走完整个蓄力时长（0~1.0 秒，等效 45fps）
+	# 蓄满后：从第 45 帧起按原 30fps 循环剩下的 45~95 帧当尾段呼吸
+	var e := run.player.charge_time
+	if e < Run.CHARGE_TIME:
+		return clampi(int(e / Run.CHARGE_TIME * float(CHARGE_BREATH_CHARGE_FRAMES)), 0, CHARGE_BREATH_CHARGE_FRAMES - 1)
+	var tail_count := CHARGE_BREATH_FRAMES - CHARGE_BREATH_TAIL_START
+	var tail := int((e - Run.CHARGE_TIME) * CHARGE_BREATH_TAIL_FPS) % tail_count
+	return CHARGE_BREATH_TAIL_START + tail
+
+func _draw_charge_breath(pos: Vector2) -> void:
+	var frame := _charge_breath_frame()
+	var direction := _facing_row(run.player.aim)
+	var column := frame % CHARGE_BREATH_COLUMNS
+	var row := direction * CHARGE_BREATH_ROWS_PER_DIR + floori(frame / float(CHARGE_BREATH_COLUMNS))
+	draw_texture_rect_region(CHARGE_BREATH_SHEET,
+		Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE),
+		Rect2(column * CHARGE_BREATH_CELL, row * CHARGE_BREATH_CELL, CHARGE_BREATH_CELL, CHARGE_BREATH_CELL),
+		_player_tint())
 
 func _draw_branch_fx() -> void:
 	var player := run.player
@@ -587,6 +609,8 @@ func _draw_branch_fx() -> void:
 
 func _draw_player() -> void:
 	var player := run.player
+	# 判定圆心 pos 已经跟着前踏前移（run.charge_lunge_offset）；影子、拖尾、速度线都按 pos 画，跟着人一起走。
+	# 只有拔刀像素序列的 80×80 格子还钉在原格位（帧里身子本来就画在前踏后的位置上，见 _draw_charge_breath）。
 	var pos := player.pos
 	# 魔族闪避斩：人消失期间影子、拖尾与速度线全部断开，只留原地闪烁的残影
 	if player.blink > 0.0 and player.hp > 0.0:
@@ -643,10 +667,12 @@ func _draw_player() -> void:
 				_draw_spin_air(pos, progress)
 			katana.draw_smear(self, run.swing.move, run.swing.angle, float(run.swing.direction),
 				progress, run.blade_tint(), _attack_grip_at.bind(pos.round()))
+		if _show_charge_breath():
+			# 帧里的身子已经踩在前踏后的位置，格子往回扣 charge_lunge_offset() 才和判定圆心 pos 重合
+			_draw_charge_breath(pos - run.charge_lunge_offset())
+			return
 		draw_texture_rect(armed_motion.pixel_view.get_texture(),
 			Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), false, _player_tint())
-		if run.swing.active and run.swing.move == 2:
-			_draw_spin_ring(pos)
 		return
 	if side_run_active:
 		var mirror := -1.0 if direction == 4 else 1.0
@@ -675,23 +701,6 @@ func _draw_player() -> void:
 	if run.swing.move == 2:
 		_draw_spin_trail(pos, frame, tint)
 	_draw_attack(pos.round(), direction, frame, tint)
-	if run.swing.move == 2:
-		_draw_spin_ring(pos)
-
-func _draw_spin_ring(pos: Vector2) -> void:
-	var progress := run.swing_progress()
-	var stroke_end: float = KatanaRig.STROKES[2].y
-	if progress <= stroke_end:
-		return
-	# 环斩扫完一整圈后留下的圆环刀气，收尾时扩散淡出
-	var ring_fade := 1.0 - smoothstep(stroke_end, 1.0, progress)
-	var radius := 46.0 * (1.0 + 0.10 * (progress - stroke_end))
-	var glow: Color = run.wave_color()
-	var deep := Color(glow.r * 0.72, glow.g * 0.62, glow.b * 0.62)
-	var core := Color(minf(1.0, glow.r * 1.12 + 0.06), minf(1.0, glow.g * 1.06 + 0.04), minf(1.0, glow.b * 1.02))
-	draw_arc(pos, radius, 0.0, TAU, 44, Color(deep.r, deep.g, deep.b, 0.10 * ring_fade), 14.0, true)
-	draw_arc(pos, radius, 0.0, TAU, 44, Color(glow.r, glow.g, glow.b, 0.42 * ring_fade), 4.5, true)
-	draw_arc(pos, radius, 0.0, TAU, 44, Color(core.r, core.g, core.b, 0.62 * ring_fade), 1.4, true)
 
 func _draw_spin_air(pos: Vector2, progress: float) -> void:
 	var side := float(run.swing.direction)
@@ -1146,4 +1155,6 @@ func _caption(label: String, pos: Vector2, color: Color, size: int) -> void:
 	draw_string(font, origin, label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 
 func _add_message(position: Vector2, message: String, color: Color) -> void:
+	while messages.size() >= MAX_MESSAGES:
+		messages.pop_front()
 	messages.append({"pos": position, "text": message, "color": color, "age": 0.0})

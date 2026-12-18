@@ -152,22 +152,29 @@ func _test_swing_handoff(scene: Node2D) -> void:
 		if scenario == 0:
 			aim = Dungeon.CENTER + Vector2(-240, 0)
 		var resumed := false
-		for i in ceili(Data.move(run.swing.move).duration / Run.DT):
+		for i in ceili(Data.move(run.swing.move).duration / Run.DT) + 3:
 			if scenario == 2 and i == 5:
 				movement = Vector2.ZERO
 			run.tick(Run.DT, movement, aim, false, false, false, false, false, 0)
 			view.update_walk_animation(revision)
 			view.refresh(Run.DT)
-			if view._swordsman_frame() >= 5:
+			if run.swing.active:
+				# 出招期间移动键不生效：按着移动键也不能挪位，仍然摆挥砍姿势
+				_check(movement == Vector2.ZERO or run.movement_delta.length() < 0.001,
+					"Scenario %d: movement input must be ignored until the attack finishes" % scenario)
 				continue
-			resumed = resumed or run.swing.active
+			if movement != Vector2.ZERO and run.movement_delta.length() < 0.01:
+				# 招式收完的这一帧移动还没恢复，下一帧才交接给走姿
+				continue
+			resumed = true
 			var expected_facing := [0, 6, 7, 0][scenario] as int
 			_check(view._player_direction() == expected_facing,
 				"Scenario %d: recovery facing was %d, expected %d" % [scenario, view._player_direction(), expected_facing])
 			_check((view._swordsman_frame() == 0) == (movement == Vector2.ZERO),
 				"Swing recovery must resume walking only while the player moves")
-			_check(view.side_run_active == (scenario == 3), "Swing recovery must resume the sideways rig")
-		_check(resumed and not run.swing.active, "The locomotion pose must settle before the attack ends")
+			_check(view.side_run_active == (scenario == 3 and movement != Vector2.ZERO),
+				"Swing recovery must resume the sideways rig")
+		_check(resumed and not run.swing.active, "The locomotion pose must settle after the attack ends")
 		if movement == Vector2.ZERO:
 			run.tick(Run.DT, Vector2.LEFT, aim, false, false, false, false, false, 0)
 			view.update_walk_animation(revision)

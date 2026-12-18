@@ -13,6 +13,8 @@ const Data = preload("res://data_registry.gd")
 @export_range(0.0, 0.15, 0.001, "suffix:s") var armored_stop_duration := 0.110
 @export_range(0.0, 0.15, 0.001, "suffix:s") var recovery_duration := 0.060
 @export_range(0.0, 1.0, 0.01) var recovery_initial_speed := 0.45
+@export_group("Performance")
+@export_range(1, 32, 1) var max_visible_impacts := 12
 @export_group("Knockback")
 @export_range(0.0, 2.0, 0.05) var knockback_scale := 1.0
 @export_group("Screen Shake")
@@ -171,11 +173,22 @@ func holds_impact_target(target: RefCounted) -> bool:
 	return _stop_remaining > 0.0 and _impacts.has(target)
 
 func draw_impacts(canvas: Node2D) -> void:
-	for impact: Impact in _impacts.values():
-		if impact.blood and blood_reach > 0.0 and impact.age < blood_duration:
+	# 同屏多目标命中时只画最新的一批命中特效，防止手机端多边形绘制瞬间暴涨
+	var visible := 0
+	var pending: Array = _impacts.values()
+	for i in range(pending.size() - 1, -1, -1):
+		var impact: Impact = pending[i]
+		var has_blood := impact.blood and blood_reach > 0.0 and impact.age < blood_duration
+		var has_spark := spark_size > 0.0 and impact.age < spark_duration
+		if not has_blood and not has_spark:
+			continue
+		if has_blood:
 			_draw_blood(canvas, impact)
-		if spark_size > 0.0 and impact.age < spark_duration:
+		if has_spark:
 			_draw_sparks(canvas, impact)
+		visible += 1
+		if visible >= max_visible_impacts:
+			break
 
 func _draw_sparks(canvas: Node2D, impact: Impact) -> void:
 	var progress := impact.age / spark_duration

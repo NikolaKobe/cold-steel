@@ -171,32 +171,64 @@ func _charge() -> void:
 	var run: Run = game.run
 	var motion: Node = game.battlefield.armed_motion
 	var aim := Vector2.from_angle(AIM)
+	var origin: Vector2 = run.player.pos
 	for i in 12:
 		_tick(Vector2.ZERO, AIM, true)
 	_check(motion._clip == &"Charge_Stand", "Standing charge missing")
+	# 站着蓄力改画 80×80 的「拔刀·刀藏身后」像素动画（30fps / 96 帧），3D Charge_Stand 只作为姿态基准保留
+	_check(game.battlefield._show_charge_breath() and game.battlefield._charge_breath_frame() >= 2,
+		"Standing charge did not draw the charge-breath pixel animation")
+	# 动画改按蓄力进度播：0~44 帧（45 帧）摊进 1.0 秒蓄满（等效 45fps），0.1 秒时走到第 4 帧
+	_check(game.battlefield._charge_breath_frame()
+		== int(run.player.charge_time / Run.CHARGE_TIME * float(game.battlefield.CHARGE_BREATH_CHARGE_FRAMES)),
+		"Charge-breath frame skipped ahead of the 1.0 s charge time")
+	# 12 tick = 0.1 秒，还没到 0.274 秒的起踏点，判定不该动
+	_check(run.player.pos.distance_to(origin) < 0.001 and run.charge_lunge_offset() == Vector2.ZERO,
+		"Charge moved the hitbox before the step started")
 	await _render_pose("Standing charge", true)
 	_tick()
 	_check(not run.player.charging and not run.swing.active and not String(motion._clip).begins_with("Charge"),
 		"Early release did not cancel charge")
-	for pair in [[aim, &"Charge_Forward"], [aim.rotated(PI / 2.0), &"Charge_Right"],
-			[aim.rotated(-PI / 2.0), &"Charge_Left"], [-aim, &"Charge_Back"]]:
+	# 蓄力时按移动键也不能移动：四个方向都按住照样不挪位，一直摆拔刀像素动画（不再有边走边蓄）
+	var hold_from: Vector2 = run.player.pos
+	for dir in [aim, aim.rotated(PI / 2.0), aim.rotated(-PI / 2.0), -aim]:
 		for i in 12:
-			_tick(pair[0], AIM, true)
-		_check(motion._clip == pair[1] and run.player.charging and run.movement_delta.dot(pair[0]) > 0.0,
-			"Moving charge did not follow real travel for " + String(pair[1]))
-		await _render_pose(String(pair[1]), true)
-	_check(absf(angle_difference(motion._heading, run.player.aim)) < .001
-		and run.movement_delta.dot(aim) < 0.0, "Backstep faced away from its aim")
-	var phase: float = motion._phase
-	_tick(Vector2.ZERO, AIM, true)
-	_check(is_equal_approx(phase, motion._phase), "Charge steps continued after stopping")
+			_tick(dir, AIM, true)
+		_check(run.player.charging and run.movement_delta.length() < 0.001
+			and run.movement_input == Vector2.ZERO,
+			"Charge let movement input drag the player around")
+		_check(motion._clip == &"Charge_Stand" and game.battlefield._show_charge_breath()
+			and (run.player.pos - run.charge_lunge_offset()).distance_to(hold_from) < 0.2,
+			"Charging with movement input left the standing charge pose")
+		await _render_pose("Charge (move blocked)", true)
+	var stand_from: Vector2 = hold_from
 	for i in ceili(Run.CHARGE_TIME / STEP) + 1:
 		if run.player.charge_time >= Run.CHARGE_TIME:
 			break
 		_tick(Vector2.ZERO, AIM, true)
+	_check(run.player.charging and game.battlefield._show_charge_breath()
+		and game.battlefield._charge_breath_frame() == game.battlefield.CHARGE_BREATH_TAIL_START,
+		"Full charge did not land on the start of the looping tail")
+	# 满蓄后继续按住：尾段从第 45 帧起按 30fps 往前走（按住 0.3 秒 → 45+9=54 帧），且始终在 45~95 的循环段内
+	for i in ceili(0.3 / STEP):
+		_tick(Vector2.ZERO, AIM, true)
+	var tail_frame: int = game.battlefield._charge_breath_frame()
+	_check(tail_frame == game.battlefield.CHARGE_BREATH_TAIL_START + 9
+		and tail_frame >= game.battlefield.CHARGE_BREATH_TAIL_START,
+		"Charged tail did not loop forward at 30 fps")
+	# 前踏：判定圆心按该朝向（AIM=0.28 落在朝右第 0 行）的实测位移前移；画身子用的锚点（pos - offset）仍钉在原格位
+	var lunge: Vector2 = Run.CHARGE_LUNGE_OFFSETS[game.battlefield._facing_row(run.player.aim)]
+	_check(lunge.length() > 5.0 and run.player.pos.distance_to(stand_from + lunge) < 0.1
+		and run.charge_lunge_offset().distance_to(lunge) < 0.001,
+		"Standing charge lunge did not carry the hitbox with the step")
+	_check((run.player.pos - run.charge_lunge_offset()).distance_to(stand_from) < 0.2,
+		"Charge-breath sprite anchor drifted away from the step origin")
 	_tick()
 	_check(run.swing.active and run.swing.charged and String(motion._clip).begins_with("Charged"),
 		"Full release did not play charged wave")
+	# 松手后判定留在踏出去的位置，不回弹
+	_check(run.player.pos.distance_to(stand_from + lunge) < 0.1 and run.charge_lunge_offset() == Vector2.ZERO,
+		"Release snapped the hitbox back to the pre-step spot")
 	for i in 25:
 		_tick()
 	_check(run.swing.fired and run.waves.size() == 1
@@ -210,6 +242,46 @@ func _charge() -> void:
 			break
 	_check(run.swing.active and run.swing.charged and String(motion._clip).begins_with("Charged"),
 		"Holding to the limit did not auto-release the charged wave")
+
+func _input_rules() -> void:
+	# 规则 1：蓄力起手那一下定住方向，蓄力期间转瞄准不再改朝向；松手剑气沿锁定方向放
+	_reset(false)
+	var run: Run = game.run
+	_tick(Vector2.ZERO, AIM, true)
+	_check(run.player.charging and absf(angle_difference(run.player.aim, AIM)) < 0.001,
+		"Charge did not lock the aim on the first held tick")
+	for i in ceili(Run.CHARGE_TIME / STEP) + 2:
+		_tick(Vector2.ZERO, AIM + PI * 0.5, true)
+	_check(absf(angle_difference(run.player.aim, AIM)) < 0.001,
+		"Charge let the aim rotate while held")
+	_check(game.battlefield._facing_row(run.player.aim) == game.battlefield._facing_row(AIM)
+		and game.battlefield._player_direction() == game.battlefield._facing_row(AIM),
+		"Charge facing followed the moving aim instead of the locked direction")
+	_check(run.charge_lunge_offset().distance_to(Run.CHARGE_LUNGE_OFFSETS[0]) < 0.001,
+		"Charge lunge followed the rotating aim instead of the locked direction")
+	for i in 10:
+		_tick(Vector2.ZERO, AIM + PI, true)
+	_tick(Vector2.ZERO, AIM + PI, false)
+	_check(run.swing.active and run.swing.charged
+		and absf(angle_difference(run.swing.angle, AIM)) < 0.001,
+		"Charged release did not keep the locked aim")
+	# 规则 2：按下攻击出招期间按住移动键也不挪位，招式收完再恢复移动
+	_reset(false)
+	run = game.run
+	_tick(Vector2.RIGHT, AIM, false, false, true)
+	_check(run.swing.active and run.movement_delta.length() < 0.001,
+		"Attack press frame must ignore movement input")
+	for i in 8:
+		_tick(Vector2.RIGHT, AIM, false, false, false)
+		_check(run.movement_delta.length() < 0.001 and run.movement_input == Vector2.ZERO,
+			"Movement input moved the player during the swing")
+	var resumed := false
+	for i in 60:
+		_tick(Vector2.RIGHT, AIM, false, false, false)
+		if not run.swing.active and run.movement_delta.length() > 0.5:
+			resumed = true
+			break
+	_check(resumed, "Movement did not resume after the attack finished")
 
 func _check_all_facings() -> void:
 	_reset(false)
@@ -262,15 +334,22 @@ func _reactions() -> void:
 
 	_reset(false)
 	_tick(Vector2.RIGHT, AIM, true)
-	_check(motion._clip == &"Charge_Forward", "Hurt test never entered charge")
+	_check(motion._clip == &"Charge_Stand", "Hurt test never entered charge")
 	run.player.invulnerable = 0.0
+	var hp_before: float = run.player.hp
 	run.hurt_player(0.25)
 	_tick(Vector2.ZERO, AIM, true)
-	_check(motion._clip == ArmedMotion.HURT and run.player.charging, "Hit did not interrupt the charge pose")
-	await _render_pose("Hurt recoil", true)
+	# 蓄力中受击：不播受击动画（保持蓄力架势继续蓄），但受击保护（0.85 秒无敌）照给
+	_check(run.player.charging and motion._clip == &"Charge_Stand" and run.player.hurt <= 0.0
+		and game.battlefield._show_charge_breath() and run.player.hp < hp_before,
+		"Charge hit reaction still interrupted the charge pose")
+	_check(run.player.invulnerable > 0.0, "Charge hit lost the post-hit protection")
+	run.hurt_player(0.25)
+	_check(absf(run.player.hp - (hp_before - 0.25)) < 0.0001, "Post-hit protection did not block the follow-up hit")
+	await _render_pose("Charge after hit", true)
 	for i in 100:
 		_tick()
-	_check(motion._clip == ArmedMotion.IDLE, "Hurt pose persisted after recovery")
+	_check(motion._clip == ArmedMotion.IDLE, "Charge pose persisted after release")
 
 	for facing in [AIM, AIM + PI / 2.0, AIM + PI, AIM - PI / 2.0]:
 		_reset(false)
@@ -330,6 +409,7 @@ func _test() -> void:
 		var classic := await _attack(move, true)
 		_check(armed == classic, "3D and classic timing differs for move %d" % move)
 	await _charge()
+	_input_rules()
 	_check_all_facings()
 	await _reactions()
 	_check(blade_samples > 40 and peak_grip_error < 0.35 and peak_tip_error < 0.35,

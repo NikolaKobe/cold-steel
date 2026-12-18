@@ -1,5 +1,59 @@
 # 开发记录
 
+## 2026-12-18 · 蓄力动画压到 45 帧加快 + 尾段循环 + 取消蓄力气焰（v1.63，versionCode 64，未提交）
+
+- `Godot/battlefield.gd` 蓄力动画节奏：蓄满前把素材第 0~44 帧（`CHARGE_BREATH_CHARGE_FRAMES = 45`）线性压进 1.0 秒（等效 45fps，比之前 35fps 更快；第 35 帧「刀藏身后」定格提前到约 0.78 秒出现，第 44 帧在蓄满时收完）；满蓄之后从第 45 帧起按原 30fps 循环剩下的第 45~95 帧（`CHARGE_BREATH_TAIL_START = 45`，51 帧 ≈ 1.7 秒一圈）当尾段呼吸。移除 `CHARGE_BREATH_FREEZE_FRAME`。
+- `Godot/run.gd` 判定前踏同步折算（动画提速到 45/30）：`CHARGE_LUNGE_START` 0.274 → 0.213、`CHARGE_LUNGE_DURATION` 0.531 → 0.413（0.213 秒起踏、0.626 秒踏完）。
+- `Godot/battlefield.gd` 取消蓄力气焰：`_draw()` 不再调用 `_draw_charge()`，删除 `_draw_charge()` 与 `CHARGE_AURA_*` 常量（素材 `charge-aura-6f.png` 留在工程里未删）；蓄力期间只画脚下蓄力条 + 拔刀像素动画。
+- `Godot/tests/armed_combat_scene.gd`：动画断言改为 45fps 映射；满蓄瞬间 `_charge_breath_frame() == CHARGE_BREATH_TAIL_START`（45），再按住 0.3 秒走到 54 帧（尾段 30fps 前进）。
+- 版本号 1.63（versionCode 64，`export_presets.cfg` 的 Android 与 Windows 预设同步）。
+
+## 2026-12-18 · 蓄力时禁止移动 + 蓄力中受击不播受击动画（v1.62，versionCode 63，未提交）
+
+- `Godot/run.gd` 蓄力时不再能移动：移动分支的拦截条件加上 `player.charging`（`elif swing.active or player.charging or (attack and player.cooldown <= 0.0)` → `movement_input = Vector2.ZERO`、不移动），按住蓄力键期间按任意方向移动键都原地站定；原来「边走边蓄」的 Charge_Steps 步法不再触发。
+- `Godot/run.gd::hurt_player()`：蓄力中受击（`player.charging`）不再置 `player.hurt = 1.0`——不切 3D Hurt 受击动画、不变红、不中断蓄力架势/前踏（拔刀像素动画继续）；受击保护照给：`player.invulnerable = 0.85`（0.85 秒无敌与红圈闪烁提示保留）、伤害扣血、`dodge_check` 清零与 `hurt_slowdown` 照旧；不在蓄力时受击行为不变。
+- 测试 `tests/armed_combat_scene.gd`：`_charge()` 的「边走边蓄四向步法」段改成断言「蓄力时四个方向按移动键 `movement_delta == 0`、`movement_input` 清零、姿态仍是 Charge_Stand + 拔刀像素动画、贴图锚点钉在原格位」；`_reactions()` 的蓄力受击段改成断言「受击后仍是 Charge_Stand/拔刀像素动画、`player.hurt == 0`、掉血、`invulnerable > 0`、无敌期间第二次受击不掉血，松手后回 IDLE」。
+- 版本号 1.62（versionCode 63，`export_presets.cfg` 的 Android 与 Windows 预设同步）。
+
+## 2026-12-18 · 蓄力动画节奏与蓄力时间对齐（v1.61，versionCode 62，未提交）
+
+- 原问题：拔刀蓄力动画素材 96 帧按 30fps 播是 3.2 秒，动作段到第 35 帧（1.17 秒）才「刀藏身后」定格，而蓄力 1.0 秒就蓄满（第 30 帧还在收势）、1.8 秒上限自动放出（只播到第 54 帧，55~95 帧永远看不到）。
+- `Godot/battlefield.gd`：`_charge_breath_frame()` 改为按蓄力进度取帧——蓄满前把 0~`CHARGE_BREATH_FREEZE_FRAME`（35）帧线性压进 1.0 秒（等效 35fps），蓄满那一刻正好踩在定格帧；满蓄后从定格帧往后按原 30fps（`CHARGE_BREATH_TAIL_FPS`）播尾段呼吸，1.8 秒上限时到第 59 帧。移除不再使用的 `CHARGE_BREATH_FPS`。
+- `Godot/run.gd`：判定前踏时间轴同步折算（动画提速 35/30）：`CHARGE_LUNGE_START` 0.32 → 0.274、`CHARGE_LUNGE_DURATION` 0.62 → 0.531（0.274 秒起踏、0.805 秒踏完），判定仍跟着画面里踏出去的身子走。
+- `Godot/tests/armed_combat_scene.gd`：断言蓄满瞬间 `_charge_breath_frame() == CHARGE_BREATH_FREEZE_FRAME`、0.1 秒时帧号符合 35fps 进度。
+- 版本号 1.61（versionCode 62，`export_presets.cfg` 的 Android 与 Windows 预设同步）。
+
+## 2026-12-18 · 蓄力条移到人物脚下（v1.60，versionCode 61，未提交）
+
+- `Godot/battlefield.gd` 新增 `_draw_charge_bar()`（`_draw()` 中 `run.player.charging` 时在 `_draw_charge()` 之后调用）：按住蓄力期间在人物脚下（影子正下方、与血怒条同位置：`pos + (-18, 15)`，36×5）画一条蓄力条，按 `charge_time / Run.CHARGE_TIME`（1.0 秒）填充，未满为青色 `#7fe7ff` 渐亮，蓄满变白并在外圈加一圈呼吸白框；松手/取消即消失；魔族蓄满转血怒后同位置接红色血怒条。死亡时不画。
+- 版本号 1.60（versionCode 61，`export_presets.cfg` 的 Android 与 Windows 预设同步）。
+
+## 2026-12-18 · 蓄力锁方向 + 出招期间禁用移动键 + 修正朝左蓄力气焰错位（未提交、未重新构建）
+
+- `Godot/run.gd` 蓄力锁定方向：起手按住蓄力键那一帧按当前瞄准 `aim_point` 定住 `player.aim`（`if charge_held and can_charge` 且原本未蓄力时写入），之后蓄力期间不再随鼠标/触屏更新朝向（`player.aim = ...` 只在 `not player.charging` 时更新）。朝向、蓄力前踏位移 `charge_lunge_offset()`（按锁定朝向取 octant）与松手/超时放出的蓄力剑气方向都沿锁定方向。
+- `Godot/run.gd` 出招期间不接受移动键：移动分支改为 `elif swing.active or (attack and player.cooldown <= 0.0)` 时 `movement_input = Vector2.ZERO`、不发生移动（`movement_delta = 0`）；招式自身的位移（突刺等）仍由 `update_swing` 驱动；招式收完后下一帧恢复移动；冷却中未出招时仍可正常走位。`Main.gd` 用「确认/攻击」键从主界面开局的那一下按住不算出招（`ui_confirm_latch`），避免一进关自动挥刀并锁移动。
+- `Godot/battlefield.gd` 修正蓄力气焰错位：气焰改按「主角贴图格子」对齐（站着蓄力播拔刀像素动画时 `anchor = run.player.pos - run.charge_lunge_offset()`，和像素贴图同一格位锚点；边走边蓄时 `anchor = pos`），并加常量 `CHARGE_AURA_CENTER_FIX = 8.1` 把气焰素材自身偏格子中心左侧的轮廓（6 帧轮廓中点都在贴图 x=37 而非 40，横向 1.35× 后折合 −8.1 世界像素）补正到格子中心。改后 k0 朝右与原来一致（−1.1 px 不可见），k4 朝左气焰回正 +17.8 px 罩住主角，8 个朝向全部一致；脚底行 `CHARGE_AURA_FOOT_ROW = 53` 对齐格子内贴图脚底。
+- 测试：`tests/armed_combat_scene.gd` 新增 `_input_rules()`（蓄力期间把瞄准转 90° 朝向/前踏位移不变、松手剑气方向为锁定方向；按下攻击 + 按右移 8 帧 `movement_delta = 0`、招式收完后移动恢复）；`tests/migration_smoke.gd::_test_swing_handoff` 改为「出招期间移动键不生效、收招后交接回走姿」。三套测试全部 PASS。
+
+## 2026-12-18 · 蓄力动画换成「拔刀·刀藏身后」像素序列 + 蓄力特效换成满蓄气焰（v1.59，versionCode 60，未提交）
+
+- 新增素材：
+  - `Godot/assets/swordsman-charge-breath.png`：8 朝向 × 96 帧、每帧 80×80 的蓄力像素动画图集（1920×2560，24 列排帧、每朝向 4 行；帧号 = 列 + 行内偏移 × 24，朝向 k 对应瞄准角 k×45°）。用原生 3D 模型 + `armed_idle.gdshader` 像素管线逐帧烘焙，机位、锚点与 ArmedMotion 的 80×80 像素视图一致。
+  - `Godot/assets/charge-aura-6f.png`：6 帧 80×80 的纯白气焰（B 站绿幕素材抠像压制版，峰值不透明度 50%，10fps 循环）。
+- `Godot/battlefield.gd`：
+  - 站着蓄力（`player.charging`、未移动、未受击/闪避/隐身）时 `_draw_player()` 改画 `swordsman-charge-breath.png` 的对应朝向帧；帧号 = `charge_time × 30fps`（0.32 秒起前踏下压转身，0.96 秒到「刀藏身后」定格，1.5 秒起腿部呼吸；蓄力时长上限 1.8 秒对应到第 54 帧）。朝向取 `_facing_row(player.aim)`。边走边蓄仍沿用 ArmedMotion 的四向 `Charge_Steps`（新序列是双脚钉地的原地架势，不能当步法用）。
+  - `_draw_charge()` 移除原来的青色收拢光环、旋纹、瞄准箭头、扬尘与头顶蓄力条，改为只画满蓄气焰：`charge_time ≥ 1.0`（蓄满）后 0.3 秒内淡入、10fps 六帧循环、压在主角上层；横向 1.35×、纵向 0.95×，贴图第 53 行（脚底）对齐主角脚底。Classic 回退（无 ArmedMotion）时不画气焰。蓄力进度改由架势动作与气焰出现时机表达（触屏按钮的蓄力条仍保留）。
+- `Godot/run.gd` / `Godot/battlefield.gd` 蓄力前踏的判定跟上位移：
+  - 拔刀像素动画里的前踏是帧内身子（骨盆）往前送、80×80 格子不动，之前 `player.pos` 原地不动，画面踏出去了判定还留在原地。现按 8 个朝向实测骨盆的屏幕位移（`CHARGE_LUNGE_OFFSETS`，世界像素：朝右 (9.24, 0.70)、右下 (14.62, 2.82)、下 (11.26, 5.20)、左下 (1.08, 6.32)、左 (-9.66, 5.52)、左上 (-14.66, 3.38)、上 (-11.26, 1.16)、右上 (-1.48, 0.04)），在 `charge_time` 0.32~0.94 秒按 smoother 曲线（`charge_lunge_offset()`）把判定圆心推进去，撞墙/撞物被 `_move_player` 挡住。
+  - 只在站着蓄力（播拔刀像素动画）时推进；边走边蓄、受击、闪避期间判定不动；松手/超时自动出招后位移保留（剑气起点、挥砍突刺都从踏出去的位置算），不回弹；换房间在 `_enter_room()` 里把蓄力与前踏位移一并清零。
+  - `battlefield.gd`：只有拔刀像素序列的 80×80 贴图往回收 `run.charge_lunge_offset()` 钉在原格位（帧里身子本来就画在前踏后的位置，贴图锚点不动才和判定圆心 `pos` 重合）；影子、拖尾、速度线按 `pos` 画，气焰 `_draw_charge()` 的 `apex` 也改回 `run.player.pos`——前踏时影子跟着脚走、满蓄气焰围着前踏后的身子，不再钉在蓄力前的旧站位。
+- `Godot/tests/armed_combat_scene.gd`：`_charge()` 增加断言：站着蓄力命中新像素动画（`_show_charge_breath()` 与帧号）、移动蓄力不触发、满蓄时到达保持帧（≥30）；起踏前判定不动、满蓄时判定前移 `CHARGE_LUNGE_OFFSETS[朝向]` 且绘制锚点钉在原格位、松手后判定留在踏出去的位置。
+- 验证：`tests/armed_combat_scene.gd`（桌面渲染，刀刃采样 10948、全部 PASS）、`tests/data_system_test.gd`、`tests/migration_smoke.gd` 通过；逐帧截图核对 8 个瞄准方向的蓄力姿态、气焰位置与起始帧和待机姿态的衔接。
+- 版本号 1.59（versionCode 60，`export_presets.cfg` 的 Android 与 Windows 预设同步），构建产物：
+  - `apk/冷刃回廊.apk`（70 MB，`aapt2 dump badging` 确认 versionCode 60 / versionName 1.59）。
+  - `exe/冷刃回廊.exe`（143 MB，Windows Desktop release）。
+
+
 ## 2026-12-17 · 普攻击杀敌人魔息 +1（v1.58）
 
 - 新增魔息来源：使用普攻（普通挥砍与未蓄力剑气）击杀敌人时，每个击杀 **魔息 +1**；每道剑气按击杀数逐个 +1。
