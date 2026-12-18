@@ -372,6 +372,213 @@ func _add_walk_animation(root_node: Node3D) -> void:
 			anim.rotation_track_insert_key(t_tibia, time, tib_pose.get_rotation_quaternion())
 	# glTF 要求循环动画首尾一致，上面 k=WALK_KEYS 时 t=1.0 自动回到起点
 	lib.add_animation("Walk", anim)
+	_add_hit_animation(lib)
+	_add_death_animation(lib)
+	_add_windup_animation(lib)
+	_add_attack_animation(lib)
+
+
+# ---------- 招式/状态动画：受击 Hit（2 帧 @15fps）、死亡 Death（6 帧 @12fps） ----------
+const ACTION_SCALE := 0.7
+
+func _leg_root_bone(leg: int) -> int:
+	return _leg_bone_idx[leg][0]
+
+func _leg_tibia_bone(leg: int) -> int:
+	return _leg_bone_idx[leg][2]
+
+func _add_hit_animation(lib: AnimationLibrary) -> void:
+	# 受击：身体被向后（+X，头朝 -X 的反方向）顶退并下沉侧倾，八腿同时缩一下，第 2 帧回弹
+	var anim := Animation.new()
+	anim.length = 2.0 / 15.0
+	anim.loop_mode = Animation.LOOP_NONE
+	var body_pos := anim.add_track(Animation.TYPE_POSITION_3D)
+	anim.track_set_path(body_pos, NodePath("Skeleton3D:body"))
+	var body_rot := anim.add_track(Animation.TYPE_ROTATION_3D)
+	anim.track_set_path(body_rot, NodePath("Skeleton3D:body"))
+	var leg_tracks: Array = []
+	for leg in LEG_ROOTS.size():
+		var t_root := anim.add_track(Animation.TYPE_ROTATION_3D)
+		anim.track_set_path(t_root, NodePath("Skeleton3D:" + _bone_names[_leg_root_bone(leg)]))
+		var t_tibia := anim.add_track(Animation.TYPE_ROTATION_3D)
+		anim.track_set_path(t_tibia, NodePath("Skeleton3D:" + _bone_names[_leg_tibia_bone(leg)]))
+		leg_tracks.append([leg, t_root, t_tibia])
+	for k in 2:
+		var time := float(k) / 15.0
+		var peak := 1.0 if k == 0 else 0.0
+		var pos := Vector3(0.13 * ACTION_SCALE * peak, -0.07 * ACTION_SCALE * peak, 0.0)
+		if k == 1:
+			pos = Vector3(-0.025 * ACTION_SCALE, 0.012 * ACTION_SCALE, 0.0)
+		anim.position_track_insert_key(body_pos, time, pos)
+		var roll := 0.16 * peak - 0.04 * (1.0 - peak)
+		var pitch := -0.14 * peak + 0.04 * (1.0 - peak)
+		var basis := Basis(Vector3.RIGHT, roll) * Basis(Vector3(0, 0, 1), pitch)
+		anim.rotation_track_insert_key(body_rot, time, basis.get_rotation_quaternion())
+		for entry in leg_tracks:
+			var leg: int = entry[0]
+			var side: float = float(LEG_ROOTS[leg][1])
+			var root_bone := _leg_root_bone(leg)
+			var rest := _bone_rest_global[root_bone].basis
+			var lift_angle := (0.30 * peak - 0.10 * (1.0 - peak))
+			var world_rot := Basis(Vector3.RIGHT, -side * lift_angle)
+			anim.rotation_track_insert_key(entry[1], time,
+				(world_rot * rest).get_rotation_quaternion())
+			var tib_bone := _leg_tibia_bone(leg)
+			var tib_rest := _bone_rest_global[tib_bone].basis
+			# 胫节受击时往里屈一下（第 1 帧回弹略反向）
+			var bend := side * (0.55 * peak - 0.18 * (1.0 - peak))
+			anim.rotation_track_insert_key(entry[2], time,
+				(Basis(Vector3.RIGHT, bend) * tib_rest).get_rotation_quaternion())
+	lib.add_animation("Hit", anim)
+
+
+func _add_death_animation(lib: AnimationLibrary) -> void:
+	# 死亡：身体侧翻并沉到地面，八条腿先僵直外张再蜷缩收拢（蜘蛛死后的收腿姿态）
+	var anim := Animation.new()
+	anim.length = 6.0 / 12.0
+	anim.loop_mode = Animation.LOOP_NONE
+	var body_pos := anim.add_track(Animation.TYPE_POSITION_3D)
+	anim.track_set_path(body_pos, NodePath("Skeleton3D:body"))
+	var body_rot := anim.add_track(Animation.TYPE_ROTATION_3D)
+	anim.track_set_path(body_rot, NodePath("Skeleton3D:body"))
+	
+	var leg_tracks: Array = []
+	for leg in LEG_ROOTS.size():
+		var t_root := anim.add_track(Animation.TYPE_ROTATION_3D)
+		anim.track_set_path(t_root, NodePath("Skeleton3D:" + _bone_names[_leg_root_bone(leg)]))
+		var t_tibia := anim.add_track(Animation.TYPE_ROTATION_3D)
+		anim.track_set_path(t_tibia, NodePath("Skeleton3D:" + _bone_names[_leg_tibia_bone(leg)]))
+		leg_tracks.append([leg, t_root, t_tibia])
+	for k in 6:
+		var time := float(k) / 12.0
+		var u := float(k) / 5.0
+		var drop := u * u
+		var roll := 0.95 * smoothstep(0.0, 1.0, u)
+		var pitch := 0.16 * u
+		var yaw := -0.10 * u
+		anim.position_track_insert_key(body_pos, time,
+			Vector3(0.05 * ACTION_SCALE * u, -0.36 * ACTION_SCALE * drop, 0.0))
+		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, roll) * Basis(Vector3(0, 0, 1), pitch)
+		anim.rotation_track_insert_key(body_rot, time, basis.get_rotation_quaternion())
+		
+		for entry in leg_tracks:
+			var leg: int = entry[0]
+			var side: float = float(LEG_ROOTS[leg][1])
+			var curl := smoothstep(0.05, 0.85, u)
+			var root_bone := _leg_root_bone(leg)
+			var rest := _bone_rest_global[root_bone].basis
+			# 先微微外张（0~0.2），再整体向上向内收紧
+			var twitch := sin(u * PI) * 0.12
+			var lift := 1.05 * curl + twitch
+			var forward := 0.35 * curl
+			var world_rot := Basis(Vector3.UP, side * forward) * Basis(Vector3.RIGHT, -side * lift)
+			anim.rotation_track_insert_key(entry[1], time,
+				(world_rot * rest).get_rotation_quaternion())
+			var tib_bone := _leg_tibia_bone(leg)
+			var tib_rest := _bone_rest_global[tib_bone].basis
+			var bend := side * (1.45 * curl + 0.10 * twitch)
+			anim.rotation_track_insert_key(entry[2], time,
+				(Basis(Vector3.RIGHT, bend) * tib_rest).get_rotation_quaternion())
+	lib.add_animation("Death", anim)
+
+
+# ---------- 前摇 Windup（4 帧 @12fps）与扑击 Attack（6 帧 @12fps） ----------
+func _make_state_anim(length: float) -> Animation:
+	var anim := Animation.new()
+	anim.length = length
+	anim.loop_mode = Animation.LOOP_NONE
+	return anim
+
+func _add_state_tracks(anim: Animation) -> Array:
+	var body_pos := anim.add_track(Animation.TYPE_POSITION_3D)
+	anim.track_set_path(body_pos, NodePath("Skeleton3D:body"))
+	var body_rot := anim.add_track(Animation.TYPE_ROTATION_3D)
+	anim.track_set_path(body_rot, NodePath("Skeleton3D:body"))
+	var leg_tracks: Array = []
+	for leg in LEG_ROOTS.size():
+		var t_root := anim.add_track(Animation.TYPE_ROTATION_3D)
+		anim.track_set_path(t_root, NodePath("Skeleton3D:" + _bone_names[_leg_root_bone(leg)]))
+		var t_tibia := anim.add_track(Animation.TYPE_ROTATION_3D)
+		anim.track_set_path(t_tibia, NodePath("Skeleton3D:" + _bone_names[_leg_tibia_bone(leg)]))
+		leg_tracks.append([leg, t_root, t_tibia])
+	return [body_pos, body_rot, leg_tracks]
+
+
+func _add_windup_animation(lib: AnimationLibrary) -> void:
+	# 前摇：身体后缩下压、前半身微抬仰头，前两对腿高高抬起张开，后两对腿撑地蓄力
+	var anim := _make_state_anim(4.0 / 12.0)
+	var tracks: Array = _add_state_tracks(anim)
+	var body_pos: int = tracks[0]
+	var body_rot: int = tracks[1]
+	var leg_tracks: Array = tracks[2]
+	for k in 4:
+		var time := float(k) / 12.0
+		var u := float(k) / 3.0
+		var e := smoothstep(0.0, 1.0, u)
+		anim.position_track_insert_key(body_pos, time,
+			Vector3(0.12 * ACTION_SCALE * e, -0.10 * ACTION_SCALE * e, 0.0))
+		var basis := Basis(Vector3(0, 0, 1), -0.18 * e) * Basis(Vector3.RIGHT, 0.04 * e)
+		anim.rotation_track_insert_key(body_rot, time, basis.get_rotation_quaternion())
+		for entry in leg_tracks:
+			var leg: int = entry[0]
+			var slot: int = LEG_ROOTS[leg][0]
+			var side: float = float(LEG_ROOTS[leg][1])
+			var front := slot <= 1
+			var root_bone := _leg_root_bone(leg)
+			var rest := _bone_rest_global[root_bone].basis
+			var lift := (0.62 if front else 0.14) * e
+			var forward := (0.30 if front else -0.14) * e
+			var world_rot := Basis(Vector3.UP, side * forward) * Basis(Vector3.RIGHT, -side * lift)
+			anim.rotation_track_insert_key(entry[1], time, (world_rot * rest).get_rotation_quaternion())
+			var tib_bone := _leg_tibia_bone(leg)
+			var tib_rest := _bone_rest_global[tib_bone].basis
+			var bend := side * ((0.55 if front else -0.18) * e)
+			anim.rotation_track_insert_key(entry[2], time, (Basis(Vector3.RIGHT, bend) * tib_rest).get_rotation_quaternion())
+	lib.add_animation("Windup", anim)
+
+
+func _add_attack_animation(lib: AnimationLibrary) -> void:
+	# 扑击/撕咬：前压俯冲，身体前探先跃起再砸下，前两对腿向前下方抓咬，后两对腿向后蹬
+	var anim := _make_state_anim(6.0 / 12.0)
+	var tracks: Array = _add_state_tracks(anim)
+	var body_pos: int = tracks[0]
+	var body_rot: int = tracks[1]
+	var leg_tracks: Array = tracks[2]
+	# 每帧的 (前探量, 跃起高度, 俯冲角, 前腿抓咬量, 后腿蹬踏量)
+	# 6 帧依次：蓄势下压 → 蹬地起跳前探 → 腾空俯冲 → 落地重砸（压到最低、头朝下） → 回弹 → 归位
+	var keys := [
+		[0.10, -0.16, 0.04, 0.15, 0.05],
+		[0.62, 0.40, 0.22, 0.55, 0.30],
+		[1.00, 0.70, 0.52, 0.95, 0.50],
+		[1.08, -0.28, 0.60, 1.10, 0.62],
+		[0.68, -0.14, 0.28, 0.60, 0.32],
+		[0.22, -0.02, 0.04, 0.18, 0.08],
+	]
+	for k in 6:
+		var time := float(k) / 12.0
+		var u := float(k) / 5.0
+		var d: Array = keys[k]
+		anim.position_track_insert_key(body_pos, time,
+			Vector3(-float(d[0]) * ACTION_SCALE, float(d[1]) * ACTION_SCALE, 0.0))
+		var basis := Basis(Vector3(0, 0, 1), float(d[2])) * Basis(Vector3.RIGHT, 0.05 * sin(u * PI))
+		anim.rotation_track_insert_key(body_rot, time, basis.get_rotation_quaternion())
+		for entry in leg_tracks:
+			var leg: int = entry[0]
+			var slot: int = LEG_ROOTS[leg][0]
+			var side: float = float(LEG_ROOTS[leg][1])
+			var front := slot <= 1
+			var root_bone := _leg_root_bone(leg)
+			var rest := _bone_rest_global[root_bone].basis
+			var strike := float(d[3]) if front else float(d[4])
+			var lift := (0.30 if front else 0.10) * strike
+			var forward := (0.62 if front else -0.38) * strike
+			var world_rot := Basis(Vector3.UP, side * forward) * Basis(Vector3.RIGHT, -side * lift)
+			anim.rotation_track_insert_key(entry[1], time, (world_rot * rest).get_rotation_quaternion())
+			var tib_bone := _leg_tibia_bone(leg)
+			var tib_rest := _bone_rest_global[tib_bone].basis
+			var bend := side * ((0.30 if front else -0.15) * strike)
+			anim.rotation_track_insert_key(entry[2], time, (Basis(Vector3.RIGHT, bend) * tib_rest).get_rotation_quaternion())
+	lib.add_animation("Attack", anim)
 
 
 func _export_glb(root_node: Node3D) -> void:

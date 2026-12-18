@@ -34,7 +34,7 @@ const PIXEL_SHADER := preload("res://tools/spider_pixel.gdshader")
 # 与规格文档一致的两档配置。display 为游戏内显示边长（输出像素 × 2，与主角 80→160 同密度）
 const PROFILES := {
 	"small": {"grid": 64, "render": 256, "ortho": 2.2, "display": 128},
-	"boss": {"grid": 128, "render": 512, "ortho": 4.0, "display": 256},
+	"boss": {"grid": 256, "render": 1024, "ortho": 4.5, "display": 512},
 }
 const ELEVATION_DEG := 45.0      # 斜 45° 俯视
 const CAMERA_DISTANCE := 6.0
@@ -61,10 +61,46 @@ func _init() -> void:
 	var fps := float(args.get("fps", "12"))
 	var loop := String(args.get("loop", "true")) != "false"
 	var dirs := int(args.get("dirs", "8"))
+	var bake_shadow := String(args.get("bake_shadow", "0")) in ["1", "true"]
 	var out_prefix := String(args["out"])
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_prefix.get_base_dir()))
-	await _bake(String(args["model"]), out_prefix, profile, anim_name, frames, fps, loop, dirs)
+	await _bake(String(args["model"]), out_prefix, profile, anim_name, frames, fps, loop, dirs, bake_shadow)
 	quit(0)
+
+
+
+func _composite_shadow(img: Image, grid: int) -> void:
+	var cx := float(grid) * 0.5
+	var cy := float(grid) * 0.775
+	var rx := float(grid) * 0.315
+	var ry := float(grid) * 0.110
+	var col := Color(0.03, 0.07, 0.06)
+	var max_a := 0.50
+	var x0 := maxi(0, int(cx - rx) - 1)
+	var x1 := mini(grid - 1, int(cx + rx) + 1)
+	var y0 := maxi(0, int(cy - ry) - 1)
+	var y1 := mini(grid - 1, int(cy + ry) + 1)
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var dx := (float(x) + 0.5 - cx) / rx
+			var dy := (float(y) + 0.5 - cy) / ry
+			var d2 := dx * dx + dy * dy
+			if d2 >= 1.0:
+				continue
+			var edge := 1.0 - sqrt(d2)
+			var sa := max_a * clampf(edge / 0.55, 0.0, 1.0)
+			if sa <= 0.01:
+				continue
+			var c := img.get_pixel(x, y)
+			var a := c.a
+			var out_a := a + sa * (1.0 - a)
+			if out_a <= 0.001:
+				continue
+			img.set_pixel(x, y, Color(
+				(c.r * a + col.r * sa * (1.0 - a)) / out_a,
+				(c.g * a + col.g * sa * (1.0 - a)) / out_a,
+				(c.b * a + col.b * sa * (1.0 - a)) / out_a,
+				out_a))
 
 
 func _parse_args() -> Dictionary:
@@ -114,7 +150,7 @@ func _make_pixel_view(model_view: SubViewport, profile: Dictionary) -> SubViewpo
 
 
 func _bake(model_path: String, out_prefix: String, profile: Dictionary, anim_name: String,
-		frames: int, fps: float, loop: bool, dirs: int) -> void:
+		frames: int, fps: float, loop: bool, dirs: int, bake_shadow := false) -> void:
 	var packed: PackedScene = load(model_path)
 	if packed == null:
 		push_error("找不到模型: %s" % model_path)
@@ -170,6 +206,8 @@ func _bake(model_path: String, out_prefix: String, profile: Dictionary, anim_nam
 			var image := _pixel_view.get_texture().get_image()
 			image.convert(Image.FORMAT_RGBA8)
 			image.resize(grid, grid, Image.INTERPOLATE_NEAREST)
+			if bake_shadow:
+				_composite_shadow(image, grid)
 			if dirs == 1:
 				image.save_png("%s_%03d.png" % [out_prefix, i])
 			else:

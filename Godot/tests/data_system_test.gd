@@ -54,12 +54,12 @@ func _test() -> void:
 	var run := Run.new()
 	run.start(42)
 
-	# Item pool gating before and after wave unlock level
+	# 所有普攻招式（包括剑气）从开局即解锁
 	var wave_item_idx := Data.item_index("frost_talisman")
 	run.player.level = 1
-	_check(not (wave_item_idx in run._item_pool()), "Wave item must be gated before Lv.9")
-	run.player.level = Data.move_by_id("wave").level
-	_check(wave_item_idx in run._item_pool(), "Wave item must appear once wave is unlocked")
+	for m in Data.moves():
+		_check(int(m.level) == 1, "Move %s must be unlocked from Lv.1" % m.id)
+	_check(not (wave_item_idx in run._item_pool()), "frost_talisman must not appear before dragon branch")
 
 	# Verify all 8 data-driven item modifiers
 	var p := run.player
@@ -92,9 +92,12 @@ func _test() -> void:
 	run.apply_item(Data.item_index("snow_boots"))
 	_check(is_equal_approx(p.speed, base_spd + 0.12), "snow_boots failed")
 
+	run.player.branch = Run.BRANCH_DRAGON
+	_check(wave_item_idx in run._item_pool(), "frost_talisman must appear after dragon branch")
 	var base_wave_w := p.wave_width
 	run.apply_item(wave_item_idx)
 	_check(is_equal_approx(p.wave_width, base_wave_w + 0.18), "frost_talisman failed")
+	run.player.branch = 0
 
 	# 魔族道具池：不出霜纹符，改出血怒符；血怒符让血怒时长 +12%
 	var rage_item_idx := Data.item_index("blood_rage_charm")
@@ -107,6 +110,80 @@ func _test() -> void:
 	_check(is_equal_approx(run.player.buff_max, 20.0 * 1.12), "blood_rage_charm must extend rage duration by 12%")
 	run.player.buff_time = 0.0
 	run.player.branch = 0
+
+	# 龙族所有普攻都会放出剑气，第四下剑气保持原尺寸 ×1.0
+	var dg := Run.new()
+	dg.meta.persist = false
+	dg.meta.levels = {}
+	dg.start(11)
+	dg.enemies.clear()
+	dg.player.branch = Run.BRANCH_DRAGON
+	dg.player.wave_width = 1.0
+	dg.waves.clear()
+	dg.start_swing(0)
+	dg.swing.elapsed = Data.move(0).duration * 0.4
+	dg.update_swing(0.0)
+	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 0.55), "Dragon moon slash must emit a small wave")
+	dg.waves.clear()
+	dg.start_swing(2)
+	dg.swing.elapsed = Data.move(2).duration * 0.4
+	dg.update_swing(0.0)
+	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 0.75), "Dragon spin slash must emit a medium wave")
+	dg.waves.clear()
+	dg.start_swing(3)
+	dg.swing.elapsed = Data.move(3).duration * 0.4
+	dg.update_swing(0.0)
+	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 1.0), "Dragon wave must keep base 1.0 width")
+	var normal_run := Run.new()
+	normal_run.meta.persist = false
+	normal_run.meta.levels = {}
+	normal_run.start(12)
+	normal_run.enemies.clear()
+	normal_run.waves.clear()
+	normal_run.start_swing(0)
+	normal_run.swing.elapsed = Data.move(0).duration * 0.4
+	normal_run.update_swing(0.0)
+	_check(normal_run.waves.is_empty(), "Non-dragon moon slash must not emit a wave")
+
+	# 一发剑气穿透多个敌人时：每个敌人都会受伤，但只触发一次卡肉（避免连续顿帧卡顿）
+	dg.swing.active = false
+	dg.waves.clear()
+	dg.enemies.clear()
+	dg.player.pos = Vector2(300, 340)
+	var wave_targets: Array = []
+	for wx in [365.0, 420.0, 475.0]:
+		var wt := dg.spawn_enemy(Run.EnemyType.CORPSE, Vector2(wx, 340))
+		wt.speed = 0.0
+		wt.contact = 999.0
+		wt.hp = 999.0
+		wt.max_hp = 999.0
+		wave_targets.append(wt)
+	var stop_flags: Array = []
+	dg.material_hit.connect(func(_target, _pos, _dir, _mat, apply_stop): stop_flags.append(apply_stop))
+	var pierce_wave := dg._make_shot(Vector2(330, 340), 0.0, 520.0, 10.0, Color.WHITE, 2.0)
+	pierce_wave.pierce = true
+	pierce_wave.width = 1.0
+	dg.waves.append(pierce_wave)
+	for i in 40:
+		dg.tick(1.0 / 60.0, Vector2.ZERO, Vector2(700, 340), false, false, false, false, false, 0)
+	_check(stop_flags.size() >= 3 and stop_flags.count(true) == 1, "A piercing wave must trigger hit-stop only once across multiple enemies")
+	var all_wave_hit := true
+	for wt in wave_targets:
+		if wt.hp >= 999.0:
+			all_wave_hit = false
+	_check(all_wave_hit, "A piercing wave must still damage every enemy it crosses")
+
+	# 普攻击杀敌人：魔息 +1；非普攻来源（如影袭）不触发
+	run.player.branch = 0
+	run.player.breath_demon = 0.0
+	var basic_target := run.spawn_enemy(Run.EnemyType.CORPSE, Vector2(400, 300))
+	basic_target.hp = 1.0
+	run.damage_enemy(basic_target, 5.0, Vector2.ZERO, false, true)
+	_check(is_equal_approx(run.player.breath_demon, 1.0), "Basic attack kill must grant +1 demon breath")
+	var skill_target := run.spawn_enemy(Run.EnemyType.CORPSE, Vector2(430, 300))
+	skill_target.hp = 1.0
+	run.damage_enemy(skill_target, 5.0, Vector2.ZERO, false, false)
+	_check(is_equal_approx(run.player.breath_demon, 1.0), "Non-basic kill must not grant demon breath")
 
 	# 血脉觉醒后的层不再生成奇遇房
 	run.dungeon.generate(0, run.rng, false)
@@ -190,19 +267,33 @@ func _test() -> void:
 		_check(run.mode == Run.Mode.PLAY and run.event_index == -1, "Choosing an event option must return to PLAY")
 		_check(run.player.breath_dragon + run.player.breath_demon > before_breath, "Event option must change breath")
 
-	# Breath auto-awakening at Lv.10 and meta node gating
+	# 血脉气息达到阈值就觉醒，与等级无关；十级本身不再触发分支
+	var run_below := Run.new()
+	run_below.meta.persist = false
+	run_below.start(9)
+	run_below.player.level = 9
+	run_below.player.xp = run_below.player.xp_need - 1.0
+	run_below._gain_xp(5.0)
+	_check(run_below.player.level == 10 and run_below.player.branch == 0
+		and run_below.mode == Run.Mode.PLAY,
+		"Reaching Lv.10 without enough breath must not unlock a bloodline")
 	var run_meta := Run.new()
 	run_meta.meta.persist = false
 	run_meta.meta.levels = {}
 	run_meta.meta.ember = 1000
 	run_meta.start(7)
-	run_meta.add_breath(62.0, 0.0)
-	run_meta.player.level = 9
-	run_meta.player.xp = run_meta.player.xp_need - 1.0
-	run_meta._gain_xp(5.0)
-	_check(run_meta.player.level == 10 and run_meta.player.branch == Run.BRANCH_DRAGON
-		and run_meta.mode == Run.Mode.PLAY,
-		"Breath >= 60 at Lv.10 must auto-awaken the dragon bloodline")
+	run_meta.add_breath(59.0, 0.0)
+	_check(run_meta.player.branch == 0, "Breath below threshold must not awaken a bloodline")
+	run_meta.add_breath(2.0, 0.0)
+	_check(run_meta.player.branch == Run.BRANCH_DRAGON and run_meta.mode == Run.Mode.PLAY
+		and run_meta.banner.begins_with("血脉觉醒"),
+		"Dragon breath reaching threshold must awaken the dragon bloodline with a banner")
+	var run_demon := Run.new()
+	run_demon.meta.persist = false
+	run_demon.start(8)
+	run_demon.add_breath(0.0, 60.0)
+	_check(run_demon.player.branch == Run.BRANCH_DEMON and run_demon.banner.begins_with("血脉觉醒"),
+		"Demon breath reaching threshold must awaken the demon bloodline with a banner")
 	run_meta.player.dash_dir = Vector2.RIGHT
 	run_meta.swing.active = false
 	run_meta._on_dash_end()

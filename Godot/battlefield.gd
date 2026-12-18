@@ -55,6 +55,20 @@ const SWORDSMAN_ANCHOR := Vector2(36, 55)
 const WALK_FRAME_COUNT := 20
 const WALK_DISTANCE_PER_FRAME := 2.0
 const WALK_FRAMES_PER_POSE := 5
+# 蓄力「拔刀·刀藏身后」像素动画：8 个朝向 × 96 帧，每帧 80×80，和 ArmedMotion 的像素视图同一套渲染管线、同一锚点。
+# 图集按 24 列排帧：第 k 个朝向占 4 行，帧号 = 列 + 行内偏移 × 24。
+const CHARGE_BREATH_SHEET = preload("res://assets/swordsman-charge-breath.png")
+const CHARGE_BREATH_CELL := 80
+const CHARGE_BREATH_COLUMNS := 24
+const CHARGE_BREATH_ROWS_PER_DIR := 4
+const CHARGE_BREATH_FRAMES := 96
+# 蓄力动画节奏（和 1.0 秒蓄满对齐，用户要求缩短到 45 帧并加快）：
+# 蓄满前把素材第 0~44 帧线性压进 1.0 秒（等效 45fps，比之前 35fps 更快；第 35 帧「刀藏身后」定格在 0.78 秒出现，44 帧在蓄满时收完）；
+# 满蓄之后循环播剩下的第 45~95 帧（51 帧，按原 30fps ≈ 1.7 秒一圈）当尾段呼吸，一直按住就一直转。
+const CHARGE_BREATH_CHARGE_FRAMES := 45
+const CHARGE_BREATH_TAIL_START := 45
+const CHARGE_BREATH_TAIL_FPS := 30.0
+# 蓄力气焰已停用（用户要求取消蓄力时的气焰）；素材 res://assets/charge-aura-6f.png 暂留图集里，需要时再启用。
 # Sword-hand offsets from the character pivot for idle, four run poses and windup.
 const SWORDSMAN_GRIPS := [
 	[Vector2(4, -7), Vector2(-2, -7), Vector2(-2, -7), Vector2(4, -9), Vector2(6, -11), Vector2(2, -7)],
@@ -74,14 +88,40 @@ const ATTACK_SHOULDERS := [
 const PICKUP_ART := {
 	Run.Pickup.CHEST: Vector2i(1, 7), Run.Pickup.REST: Vector2i(5, 3)
 }
-const SPIDER_STALKER := [
-	preload("res://assets/spider-stalker.png"), preload("res://assets/spider-stalker-walk.png"),
-	preload("res://assets/spider-stalker-walk2.png")]
-const SPIDER_BROOD := [
-	preload("res://assets/spider-broodmother.png"), preload("res://assets/spider-brood-walk.png"),
-	preload("res://assets/spider-brood-walk2.png")]
-# 一个步态周期里三帧各自的身体高度，脚抬起来那帧身子略沉，撑地那帧略升
-const SPIDER_BOB := [0.0, -1.05, 0.72]
+# 小怪蜘蛛八向贴图：8 行（方向 d0..d7 顺时针：右/右下/下/左下/左/左上/上/右上）× 8 帧
+const STALKER_SHEET := preload("res://assets/spiders/baked/stalker_walk_atlas.png")
+const STALKER_CELL := 64
+const STALKER_FRAMES := 8
+const STALKER_FPS := 12.0
+const STALKER_ANCHOR := Vector2(32.0, 39.68)
+# BOSS 卵囊母蛛八向贴图：8 行（方向 d0..d7）× 10 帧 @10fps，输出格 128
+const BROOD_SHEET := preload("res://assets/spiders/baked/broodmother_walk_atlas.png")
+const BROOD_CELL := 256
+const BROOD_FRAMES := 10
+const BROOD_FPS := 10.0
+const BROOD_ANCHOR := Vector2(128.0, 158.72)
+const BROOD_SHADOW_TEX := preload("res://assets/spiders/boss_shadow_soft.png")
+# 受击（2 帧 @15fps）与死亡（6 帧 @12fps）八向图集，与 Walk 同行 = 朝向、列 = 帧
+const STALKER_HIT_SHEET := preload("res://assets/spiders/baked/stalker_hit_atlas.png")
+const STALKER_DEATH_SHEET := preload("res://assets/spiders/baked/stalker_death_atlas.png")
+const BROOD_HIT_SHEET := preload("res://assets/spiders/baked/broodmother_hit_atlas.png")
+const BROOD_DEATH_SHEET := preload("res://assets/spiders/baked/broodmother_death_atlas.png")
+const STALKER_WINDUP_SHEET := preload("res://assets/spiders/baked/stalker_windup_atlas.png")
+const STALKER_ATTACK_SHEET := preload("res://assets/spiders/baked/stalker_attack_atlas.png")
+const BROOD_WINDUP_SHEET := preload("res://assets/spiders/baked/broodmother_windup_atlas.png")
+const BROOD_ATTACK_SHEET := preload("res://assets/spiders/baked/broodmother_attack_atlas.png")
+const SPIDER_HIT_FRAMES := 2
+const SPIDER_DEATH_FRAMES := 6
+const SPIDER_WINDUP_FRAMES := 4
+const SPIDER_ATTACK_FRAMES := 6
+const SPIDER_HIT_TIME := 2.0 / 15.0
+const SPIDER_DEATH_TIME := 6.0 / 12.0
+const SPIDER_WINDUP_TIME := 4.0 / 12.0
+const SPIDER_ATTACK_TIME := 6.0 / 12.0
+# 剑气整体不透明度（恢复 100%）
+const WAVE_OPACITY := 1.0
+# 剑气离刃后的渐入时长（秒）
+const WAVE_FADE_IN := 0.14
 const FLOOR_COLORS := [Color("#201a2d"), Color("#172421"), Color("#27231e"),
 	Color("#281c1a"), Color("#18232f"), Color("#211b30"), Color("#151d2b")]
 # 每层的铺地节奏（砖宽、砖高），与底图叠在一起形成各自的材质感
@@ -106,6 +146,7 @@ var font: Font
 var background := Node2D.new()
 var revision := -1
 var open_doors := false
+const MAX_MESSAGES := 20
 var messages: Array[Dictionary] = []
 var katana := KatanaRig.new()
 var walk_distance := 0.0
@@ -366,7 +407,7 @@ func _draw() -> void:
 	_draw_player()
 	_draw_branch_fx()
 	if run.player.charging:
-		_draw_charge()
+		_draw_charge_bar()
 	combat_feedback.draw_impacts(self)
 	for message in messages:
 		var color := Color(message.color, 1.0 - message.age / 0.8)
@@ -380,7 +421,8 @@ func _draw_wave(wave: Run.Shot) -> void:
 	var dir := wave.velocity / speed
 	var angle := dir.angle()
 	var age := 1.0 - clampf(wave.life / maxf(wave.max_life, 0.001), 0.0, 1.0)
-	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * clampf(age / 0.05, 0.0, 1.0)
+	var fade_in := smoothstep(0.0, WAVE_FADE_IN, age)
+	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * fade_in * WAVE_OPACITY
 	if fade <= 0.01:
 		return
 	var blood: bool = run.player.branch != 0
@@ -395,11 +437,8 @@ func _draw_wave(wave: Run.Shot) -> void:
 		fade * 0.13, 12.0)
 	# 外层辉光
 	_blade_petal(center, radius + 4.0, angle, span * 1.04, tint, fade * 0.22, 30.0 * girth)
-	# 主体
-	_blade_petal(center, radius, angle, span, tint, fade, 17.0 * girth)
-	# 内芯亮线：跟着血脉走色，不再刷白
-	draw_arc(center, radius - 5.0, angle - span * 0.58, angle + span * 0.58, 18,
-		Color(tint.r, tint.g, tint.b, 0.55 * fade).lightened(0.25), 1.6, true)
+	# 主体：内缘、亮脊、外缘三层羽化，边缘透明度平滑收至 0
+	_blade_petal(center, radius, angle, span, tint, fade, 19.0 * girth)
 	# 飞散碎光
 	for i in 4:
 		var spark_angle := angle + (float(i) - 1.5) * span * 0.46 + sin(age * 11.0 + float(i)) * 0.10
@@ -411,76 +450,91 @@ func _draw_wave(wave: Run.Shot) -> void:
 	if age < 0.10:
 		var burst := center + dir * radius
 		var strength := 1.0 - age / 0.10
-		draw_circle(burst, 7.0 * strength + 3.0, Color(tint, 0.30 * strength), true, -1.0, true)
-		draw_circle(burst, 3.0 * strength + 1.0, Color(1.0, 1.0, 1.0, 0.75 * strength), true, -1.0, true)
+		draw_circle(burst, 7.0 * strength + 3.0, Color(tint, 0.30 * strength * WAVE_OPACITY), true, -1.0, true)
+		draw_circle(burst, 3.0 * strength + 1.0, Color(1.0, 1.0, 1.0, 0.75 * strength * WAVE_OPACITY), true, -1.0, true)
 
 func _blade_petal(center: Vector2, radius: float, angle: float, span: float,
 		tint: Color, strength: float, thickness: float) -> void:
-	# 沿弧拆成三角带：内缘亮、外缘透、两端收尖。段数压到 8，够圆也不费
-	const STEPS := 8
+	# 沿弧拆成三层三角带：内缘透明 → 亮脊 → 外缘透明，两侧边缘羽化收尖
+	const STEPS := 10
 	var inner := PackedVector2Array()
+	var ridge := PackedVector2Array()
 	var outer := PackedVector2Array()
 	var shade := PackedFloat32Array()
 	for i in STEPS + 1:
 		var t := -span + 2.0 * span * float(i) / float(STEPS)
 		var taper := sin(PI * float(i) / float(STEPS))
 		var axis := Vector2.from_angle(angle + t)
-		inner.append(center + axis * (radius - thickness * taper))
+		var half := thickness * taper * 0.5
+		inner.append(center + axis * (radius - half * 2.0))
+		ridge.append(center + axis * (radius - half))
 		outer.append(center + axis * radius)
-		shade.append(0.30 + 0.70 * sin(PI * float(i) / float(STEPS)))
+		shade.append(0.28 + 0.72 * sin(PI * float(i) / float(STEPS)))
 	var core := tint.lightened(0.45)
+	var clear_in := Color(tint, 0.0)
+	var clear_out := Color(tint, 0.0)
 	for i in STEPS:
 		var a0 := strength * shade[i]
 		var a1 := strength * shade[i + 1]
-		var i0 := Color(core, a0)
-		var i1 := Color(core, a1)
-		var o0 := Color(tint, a0 * 0.14)
-		var o1 := Color(tint, a1 * 0.14)
-		draw_primitive(PackedVector2Array([inner[i], outer[i], outer[i + 1]]),
-			PackedColorArray([i0, o0, o1]),
-			PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
-		draw_primitive(PackedVector2Array([inner[i], outer[i + 1], inner[i + 1]]),
-			PackedColorArray([i0, o1, i1]),
-			PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
+		var r0 := Color(core, a0)
+		var r1 := Color(core, a1)
+		# 内侧斜面：透明内缘 → 亮脊
+		_draw_grad_tri(inner[i], ridge[i], ridge[i + 1], clear_in, r0, r1)
+		_draw_grad_tri(inner[i], ridge[i + 1], inner[i + 1], clear_in, r1, clear_in)
+		# 外侧斜面：亮脊 → 透明外缘
+		_draw_grad_tri(ridge[i], outer[i], outer[i + 1], r0, clear_out, clear_out)
+		_draw_grad_tri(ridge[i], outer[i + 1], ridge[i + 1], r0, clear_out, r1)
 
-func _draw_charge() -> void:
-	var pos := run.player.pos
-	var ratio := clampf(run.player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
-	var tint := Color("#7fe7ff")
-	# 收拢的光环：越接近满蓄越收紧越亮
-	for i in 3:
-		var radius := lerpf(54.0 - 9.0 * float(i), 18.0, ratio)
-		draw_arc(pos, radius, 0.0, TAU, 40, Color(tint, 0.10 + 0.18 * ratio), 2.0, true)
-	var spin := fmod(run.time * 5.0, TAU)
-	for i in 6:
-		var angle := spin + TAU * float(i) / 6.0
-		var inner := pos + Vector2.from_angle(angle) * (46.0 - 24.0 * ratio)
-		draw_line(inner, inner + Vector2.from_angle(angle + 1.2) * (10.0 + 8.0 * ratio),
-			Color(tint, 0.22 + 0.35 * ratio), 2.0, true)
-	# 瞄准指示：剑气会朝这边出去，满蓄时更实
-	var aim_dir := Vector2.from_angle(run.player.aim)
-	var reach := 34.0 + 24.0 * ratio
-	var head := pos + aim_dir * reach
-	draw_line(pos + aim_dir * 17.0, head, Color(tint, 0.22 + 0.42 * ratio), 1.8 + 1.1 * ratio, true)
-	var wing := aim_dir.orthogonal() * (4.0 + 2.6 * ratio)
-	draw_colored_polygon(PackedVector2Array([head + aim_dir * (7.0 + 5.0 * ratio), head + wing, head - wing]),
-		Color(tint, 0.28 + 0.46 * ratio))
-	# 边走边蓄时脚后扬一点浮尘，别让它看着像在原地
-	if walking:
-		for i in 2:
-			var back := pos - run.player.move_dir * (10.0 + 10.0 * float(i)) + Vector2(0.0, 6.0 + 2.0 * float(i))
-			var fade := 0.5 + 0.5 * sin(run.time * 11.0 + float(i) * 2.2)
-			draw_circle(back, 3.4 - 1.0 * float(i), Color(0.74, 0.88, 0.94, 0.09 + 0.07 * fade))
-	# 头顶蓄力条
-	var bar := Rect2(pos + Vector2(-31.0, -46.0), Vector2(62.0, 6.0))
-	draw_rect(bar.grow(2.0), Color(0.03, 0.04, 0.07, 0.85))
+func _draw_grad_tri(a: Vector2, b: Vector2, c: Vector2, ca: Color, cb: Color, cc: Color) -> void:
+	draw_primitive(PackedVector2Array([a, b, c]),
+		PackedColorArray([ca, cb, cc]),
+		PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
+
+func _draw_charge_bar() -> void:
+	# 蓄力条：画在人物脚下（影子和血怒条的位置），按住蓄力就出现，按 charge_time / CHARGE_TIME 填充，
+	# 蓄满变白并加一圈呼吸白框提示可以松手；魔族蓄满转血怒后条子换成红色血怒条，位置不变。
+	var player := run.player
+	if player.hp <= 0.0:
+		return
+	var pos := player.pos.round()
+	var ratio := clampf(player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
+	var bar := Rect2(pos + Vector2(-18.0, 15.0), Vector2(36.0, 5.0))
+	draw_rect(bar.grow(2.0), Color(0.03, 0.04, 0.07, 0.84))
 	draw_rect(bar, Color(0.14, 0.20, 0.26, 0.92))
 	var filled := bar
 	filled.size.x = bar.size.x * ratio
 	if filled.size.x > 0.0:
+		var tint := Color("#7fe7ff")
 		draw_rect(filled, tint.lerp(Color.WHITE, ratio * 0.75))
 	if ratio >= 0.999:
-		draw_rect(bar.grow(3.0), Color(1, 1, 1, 0.60), false, 1.5)
+		var pulse := 0.5 + 0.5 * sin(run.time * 14.0)
+		draw_rect(bar.grow(3.0), Color(1.0, 1.0, 1.0, 0.45 + 0.40 * pulse), false, 1.5)
+
+func _show_charge_breath() -> bool:
+	# 蓄力时站定，画 96 帧「拔刀·刀藏身后」像素动画（蓄力时不能移动，原来边走边蓄的步法已用不到）
+	var player := run.player
+	return player.charging and not walking and player.hp > 0.0 and player.hurt <= 0.0 \
+		and player.blink <= 0.0 and player.dash_time <= 0.0
+
+func _charge_breath_frame() -> int:
+	# 蓄满前：0 → 44 帧（共 45 帧）线性走完整个蓄力时长（0~1.0 秒，等效 45fps）
+	# 蓄满后：从第 45 帧起按原 30fps 循环剩下的 45~95 帧当尾段呼吸
+	var e := run.player.charge_time
+	if e < Run.CHARGE_TIME:
+		return clampi(int(e / Run.CHARGE_TIME * float(CHARGE_BREATH_CHARGE_FRAMES)), 0, CHARGE_BREATH_CHARGE_FRAMES - 1)
+	var tail_count := CHARGE_BREATH_FRAMES - CHARGE_BREATH_TAIL_START
+	var tail := int((e - Run.CHARGE_TIME) * CHARGE_BREATH_TAIL_FPS) % tail_count
+	return CHARGE_BREATH_TAIL_START + tail
+
+func _draw_charge_breath(pos: Vector2) -> void:
+	var frame := _charge_breath_frame()
+	var direction := _facing_row(run.player.aim)
+	var column := frame % CHARGE_BREATH_COLUMNS
+	var row := direction * CHARGE_BREATH_ROWS_PER_DIR + floori(frame / float(CHARGE_BREATH_COLUMNS))
+	draw_texture_rect_region(CHARGE_BREATH_SHEET,
+		Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE),
+		Rect2(column * CHARGE_BREATH_CELL, row * CHARGE_BREATH_CELL, CHARGE_BREATH_CELL, CHARGE_BREATH_CELL),
+		_player_tint())
 
 func _draw_branch_fx() -> void:
 	var player := run.player
@@ -555,6 +609,8 @@ func _draw_branch_fx() -> void:
 
 func _draw_player() -> void:
 	var player := run.player
+	# 判定圆心 pos 已经跟着前踏前移（run.charge_lunge_offset）；影子、拖尾、速度线都按 pos 画，跟着人一起走。
+	# 只有拔刀像素序列的 80×80 格子还钉在原格位（帧里身子本来就画在前踏后的位置上，见 _draw_charge_breath）。
 	var pos := player.pos
 	# 魔族闪避斩：人消失期间影子、拖尾与速度线全部断开，只留原地闪烁的残影
 	if player.blink > 0.0 and player.hp > 0.0:
@@ -611,10 +667,12 @@ func _draw_player() -> void:
 				_draw_spin_air(pos, progress)
 			katana.draw_smear(self, run.swing.move, run.swing.angle, float(run.swing.direction),
 				progress, run.blade_tint(), _attack_grip_at.bind(pos.round()))
+		if _show_charge_breath():
+			# 帧里的身子已经踩在前踏后的位置，格子往回扣 charge_lunge_offset() 才和判定圆心 pos 重合
+			_draw_charge_breath(pos - run.charge_lunge_offset())
+			return
 		draw_texture_rect(armed_motion.pixel_view.get_texture(),
 			Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), false, _player_tint())
-		if run.swing.active and run.swing.move == 2:
-			_draw_spin_ring(pos)
 		return
 	if side_run_active:
 		var mirror := -1.0 if direction == 4 else 1.0
@@ -643,23 +701,6 @@ func _draw_player() -> void:
 	if run.swing.move == 2:
 		_draw_spin_trail(pos, frame, tint)
 	_draw_attack(pos.round(), direction, frame, tint)
-	if run.swing.move == 2:
-		_draw_spin_ring(pos)
-
-func _draw_spin_ring(pos: Vector2) -> void:
-	var progress := run.swing_progress()
-	var stroke_end: float = KatanaRig.STROKES[2].y
-	if progress <= stroke_end:
-		return
-	# 环斩扫完一整圈后留下的圆环刀气，收尾时扩散淡出
-	var ring_fade := 1.0 - smoothstep(stroke_end, 1.0, progress)
-	var radius := 46.0 * (1.0 + 0.10 * (progress - stroke_end))
-	var glow: Color = run.wave_color()
-	var deep := Color(glow.r * 0.72, glow.g * 0.62, glow.b * 0.62)
-	var core := Color(minf(1.0, glow.r * 1.12 + 0.06), minf(1.0, glow.g * 1.06 + 0.04), minf(1.0, glow.b * 1.02))
-	draw_arc(pos, radius, 0.0, TAU, 44, Color(deep.r, deep.g, deep.b, 0.10 * ring_fade), 14.0, true)
-	draw_arc(pos, radius, 0.0, TAU, 44, Color(glow.r, glow.g, glow.b, 0.42 * ring_fade), 4.5, true)
-	draw_arc(pos, radius, 0.0, TAU, 44, Color(core.r, core.g, core.b, 0.62 * ring_fade), 1.4, true)
 
 func _draw_spin_air(pos: Vector2, progress: float) -> void:
 	var side := float(run.swing.direction)
@@ -831,76 +872,148 @@ func _draw_swordsman(pos: Vector2, direction: int, frame: int, tint: Color) -> v
 
 func _draw_spider(enemy: Run.Enemy) -> void:
 	var boss: bool = enemy.type == Run.EnemyType.BOSS
-	var frames: Array = SPIDER_BROOD if boss else SPIDER_STALKER
-	# 三帧走一个 cycle：换腿、抬脚、落地，停下来回到第一帧
-	var frame := 0
-	if enemy.stride > 0.12:
-		frame = int(enemy.gait * 1.25) % frames.size()
-	var tex: Texture2D = frames[frame]
-	if tex == null:
-		return
+	if boss:
+		_draw_spider_sheet(enemy, BROOD_SHEET, BROOD_HIT_SHEET, BROOD_DEATH_SHEET,
+			BROOD_WINDUP_SHEET, BROOD_ATTACK_SHEET,
+			BROOD_CELL, BROOD_FRAMES, BROOD_FPS, BROOD_ANCHOR,
+			3.0, 2.9, 130.0, 0.06, Color(1.04, 1.03, 1.02))
+	else:
+		_draw_spider_sheet(enemy, STALKER_SHEET, STALKER_HIT_SHEET, STALKER_DEATH_SHEET,
+			STALKER_WINDUP_SHEET, STALKER_ATTACK_SHEET,
+			STALKER_CELL, STALKER_FRAMES, STALKER_FPS, STALKER_ANCHOR,
+			2.6, 2.35, 78.0, 0.25, Color(1.24, 1.20, 1.10))
+
+# 蜘蛛八向图集绘制：行 = 朝向 d0..d7 顺时针（0=右, 2=下, 4=左, 6=上），列 = 动画帧
+# 状态优先级：死亡 Death > 受击 Hit > 前摇 Windup > 扑击 Attack > 走路 Walk
+func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D,
+		death_sheet: Texture2D, windup_sheet: Texture2D, attack_sheet: Texture2D,
+		cell: int, frames: int, fps: float,
+		anchor: Vector2, body_factor: float, side_factor: float, charge_len: float,
+		tint_mix: float, boost: Color) -> void:
 	var pos := enemy.pos
 	var r := enemy.radius
 	var dead: bool = enemy.hp <= 0.0
 	var fade := 1.0
+	var hit_flash := 0.0
 	if dead:
 		if combat_feedback.holds_impact_target(enemy):
 			fade = 1.0
 		else:
-			fade = clampf(enemy.death / 0.45, 0.0, 1.0)
+			# 死亡动画播完才淡出，不提前缩小消失
+			fade = clampf(enemy.death / 0.12, 0.0, 1.0)
 		if fade <= 0.02:
 			return
-	var side := (2.9 if boss else 2.35) * r
-	side *= 1.0 - 0.45 * (1.0 - fade)
-	_draw_local_shadow(pos + Vector2(0.0, r * 0.5), side * 0.42, side * 0.15, 0.42 * fade)
+	elif enemy.hurt > 0.0:
+		hit_flash = clampf(enemy.hurt / SPIDER_HIT_TIME, 0.0, 1.0)
+	var side := side_factor * r
+	side *= 1.0 - 0.10 * (1.0 - fade)
+	# 朝向取八向中最近的一行（受击/死亡沿用当前朝向）
+	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
+	var dir := posmod(roundi(heading.angle() / (TAU / 8.0)), 8)
+	if enemy.type == Run.EnemyType.BOSS:
+		# BOSS 软阴影：方形柔边贴图按 0° 绘制，边缘与地砖缝平行、贴合俯视地面
+		var sw := side * 2.85
+		var sh := side * 1.62
+		var shadow_pos := pos
+		var shadow_alpha := fade
+		if dead:
+			# 死亡蜷缩倒地：阴影随身体塌陷缩小并淡出，不留在原地
+			var dp := clampf(1.0 - enemy.death / SPIDER_DEATH_TIME, 0.0, 1.0)
+			sw *= 1.0 - 0.20 * dp
+			sh *= 1.0 - 0.20 * dp
+			shadow_alpha *= 1.0 - 0.85 * dp
+		elif enemy.hurt > 0.0 and enemy.type != Run.EnemyType.BOSS:
+			# 小怪受击身体被顶退：阴影跟着往后退并略收（BOSS 已取消受击动画，阴影不再后缩）
+			shadow_pos -= heading.normalized() * 11.0 * hit_flash
+			sw *= 1.0 - 0.05 * hit_flash
+			sh *= 1.0 - 0.05 * hit_flash
+		elif enemy.phase == 2:
+			# 扑击跃起：离地越高阴影越大越淡，落地砸击前收回
+			var ap := clampf(1.0 - enemy.phase_time / 0.50, 0.0, 1.0)
+			var air := sin(ap * PI)
+			sw *= 1.0 + 0.40 * air
+			sh *= 1.0 + 0.32 * air
+			shadow_alpha *= 1.0 - 0.25 * air
+		# 阴影中心固定在脚底正下方；旋转固定为 0，不随朝向或跳跃漂移
+		var srect := Rect2(shadow_pos + Vector2(-sw * 0.5, r * 0.22 - sh * 0.5), Vector2(sw, sh))
+		draw_texture_rect(BROOD_SHADOW_TEX, srect, false, Color(1.0, 1.0, 1.0, shadow_alpha))
+	else:
+		_draw_local_shadow(pos + Vector2(0.0, r * 0.5), side * 0.42, side * 0.15, 0.42 * fade)
+	# BOSS 落地砸击：两圈扩散冲击环 + 四散尘线
+	if enemy.slam_time > 0.0:
+		var sp := 1.0 - clampf(enemy.slam_time / 0.30, 0.0, 1.0)
+		var ease_sp := 1.0 - (1.0 - sp) * (1.0 - sp)
+		var ring := r * 1.5 + ease_sp * r * 3.0
+		draw_arc(pos + Vector2(0.0, r * 0.35), ring, 0.0, TAU, 30,
+			Color(0.96, 0.74, 0.42, (1.0 - sp) * 0.9), maxf(2.0, r * 0.14), true)
+		draw_arc(pos + Vector2(0.0, r * 0.35), ring * 0.66, 0.0, TAU, 24,
+			Color(1.0, 0.9, 0.72, (1.0 - sp) * 0.55), maxf(1.5, r * 0.08), true)
+		for k in 8:
+			var ang := TAU * float(k) / 8.0 + 0.35
+			var inner := r * (1.0 + ease_sp * 1.2)
+			var outer := inner + r * (0.55 + ease_sp * 0.9)
+			draw_line(pos + Vector2.from_angle(ang) * inner, pos + Vector2.from_angle(ang) * outer,
+				Color(0.88, 0.76, 0.55, (1.0 - sp) * 0.7), maxf(1.5, r * 0.06), true)
 	if not dead:
 		if enemy.phase == 1:
-			draw_line(pos, pos + Vector2.from_angle(enemy.charge_angle) * (130.0 if r > 20.0 else 78.0),
+			draw_line(pos, pos + Vector2.from_angle(enemy.charge_angle) * charge_len,
 				Color("#d96970"), 2.0, true)
 		elif enemy.telegraph > 0.0:
 			draw_arc(pos, r + 7.0, 0.0, TAU, 22, Color("#fac086"), 2.0, true)
-	# 头朝移动方向：贴图原本头朝下（+Y），转到 facing 上，转向用插值免得瞬跳
-	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
-	# 原图这个姿态本身就是"向左走"：向右走只做水平镜像，向上向下沿用上一次的侧姿
-	var flip := enemy.last_flip
-	if heading.x > 0.15:
-		flip = -1.0
-		enemy.last_flip = -1.0
-	elif heading.x < -0.15:
-		flip = 1.0
-		enemy.last_flip = 1.0
-	var bob: float = SPIDER_BOB[frame] * enemy.stride * (side / 66.0)
-	draw_set_transform(pos + Vector2(0.0, bob), 0.0, Vector2(flip, 1.0))
-	var tint := Color.WHITE.lerp(Data.enemy_color(enemy.type), 0.26 if boss else 0.45)
-	# 地砖本身偏暗，纯黑蜘蛛会糊进背景，整体提一点亮度再走
-	var boost := 1.06 if boss else 1.24
-	tint = Color(tint.r * boost, tint.g * (boost - 0.04), tint.b * (boost - 0.14), fade)
-	var body := side * (2.05 if boss else 1.95)
-	var box := Rect2(-Vector2(body, body) * 0.5, Vector2(body, body))
-	# 淡描边：四正四斜各错开 1~2 px，把轮廓从地砖上衬出来
-	var halo := Color(0.92, 0.97, 0.94, 0.26 * fade)
-	var step_px := maxf(1.6, side * 0.05)
-	for direction in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
-		draw_texture_rect(tex, Rect2(box.position + direction * step_px, box.size), false, halo)
-	draw_texture_rect(tex, box, false, tint)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	# 六只脚：贴图自带腿，这里只在地上补一层随步态前后挪的脚掌影，走动时看得出来在迈步
-	if enemy.stride > 0.1:
-		_spider_footfalls(pos, side, enemy.gait, enemy.stride, fade)
-
-func _spider_footfalls(pos: Vector2, side: float, gait: float, stride: float, fade: float) -> void:
-	for i in 6:
-		var lateral := -1.0 if i < 3 else 1.0
-		var slot := i % 3
-		var group := (slot + (0 if lateral < 0.0 else 1)) % 2
-		var phase := gait + PI * float(group)
-		var lift := maxf(0.0, sin(phase))
-		var nearness := (float(slot) - 1.0) * 0.5 + 0.5
-		var step := cos(phase) * stride * side * 0.10
-		var foot := pos + Vector2(lateral * side * (0.40 + 0.20 * nearness),
-			(float(slot) - 1.0) * side * 0.40 - step + side * 0.10)
-		var alpha := (0.30 - 0.16 * lift) * fade * (0.6 + 0.4 * nearness)
-		draw_circle(foot, side * 0.055 * (1.0 - 0.35 * lift), Color(0.03, 0.04, 0.04, alpha))
+	var tex := sheet
+	var frame := 0
+	if dead:
+		tex = death_sheet
+		var elapsed := clampf(1.0 - enemy.death / SPIDER_DEATH_TIME, 0.0, 1.0)
+		frame = clampi(int(elapsed * SPIDER_DEATH_FRAMES), 0, SPIDER_DEATH_FRAMES - 1)
+	elif enemy.hurt > 0.0 and enemy.type != Run.EnemyType.BOSS:
+		# BOSS 取消受击动画：继续播放当前行动动画，仅保留受击提亮反馈
+		tex = hit_sheet
+		var elapsed := clampf(1.0 - enemy.hurt / SPIDER_HIT_TIME, 0.0, 1.0)
+		frame = clampi(int(elapsed * SPIDER_HIT_FRAMES), 0, SPIDER_HIT_FRAMES - 1)
+	elif enemy.phase == 1:
+		# 冲刺怪 / 近战 BOSS 的蓄力前摇：压低仰头抬前腿，播完停在最后蓄力帧
+		tex = windup_sheet
+		var windup_total := 0.65 if enemy.type == Run.EnemyType.BOSS else 0.60
+		var elapsed := clampf(1.0 - enemy.phase_time / windup_total, 0.0, 1.0)
+		frame = clampi(int(elapsed * SPIDER_WINDUP_FRAMES), 0, SPIDER_WINDUP_FRAMES - 1)
+	elif enemy.phase == 2:
+		# 冲刺扑击（6 帧：起跳→俯冲→下砸→收势）
+		tex = attack_sheet
+		var attack_total := 0.50 if enemy.type == Run.EnemyType.BOSS else 0.42
+		var elapsed := clampf(1.0 - enemy.phase_time / attack_total, 0.0, 1.0)
+		frame = clampi(int(elapsed * SPIDER_ATTACK_FRAMES), 0, SPIDER_ATTACK_FRAMES - 1)
+	elif enemy.phase == 3:
+		# 扑击后的收势硬直：停在 Attack 后两帧（回弹→归位）
+		tex = attack_sheet
+		var rec_total := 0.75 if enemy.type == Run.EnemyType.BOSS else 0.55
+		var elapsed := clampf(1.0 - enemy.phase_time / rec_total, 0.0, 1.0)
+		frame = clampi(4 + int(elapsed * 2.0), 4, SPIDER_ATTACK_FRAMES - 1)
+	elif enemy.telegraph > 0.0:
+		# 蛛巢里其他带前摇的怪（如施法者）：前摇帧
+		tex = windup_sheet
+		var elapsed := clampf(1.0 - enemy.telegraph / 0.45, 0.0, 1.0)
+		frame = clampi(int(elapsed * SPIDER_WINDUP_FRAMES), 0, SPIDER_WINDUP_FRAMES - 1)
+	elif enemy.attack_time > 0.0:
+		# 远程 BOSS 射弹 / 施法者出手后的撕咬挥击帧
+		tex = attack_sheet
+		var elapsed := clampf(1.0 - enemy.attack_time / SPIDER_ATTACK_TIME, 0.0, 1.0)
+		frame = clampi(int(elapsed * SPIDER_ATTACK_FRAMES), 0, SPIDER_ATTACK_FRAMES - 1)
+	elif enemy.stride > 0.12:
+		frame = int(enemy.walk_time * fps) % frames
+	var tint := Color.WHITE.lerp(Data.enemy_color(enemy.type), tint_mix)
+	# 地砖偏暗：整体提亮，让蜘蛛从背景里衬出来
+	tint = Color(tint.r * boost.r, tint.g * boost.g, tint.b * boost.b, fade)
+	# 受击帧提亮一点，配合肉质受击反馈
+	if hit_flash > 0.0:
+		tint = tint.lerp(Color(1.45, 1.32, 1.18, fade), 0.35 * hit_flash)
+	# 烘焙帧在格子里只占约 72%，显示框放大到 body_factor × side 才和旧贴图观感相当
+	var body := side * body_factor
+	var scale := body / float(cell)
+	var source := Rect2(Vector2(frame * cell, dir * cell), Vector2(cell, cell))
+	var dest := Rect2(pos - anchor * scale, Vector2(body, body))
+	# 烘焙时已带 1px 墨线描边，这里不再额外叠偏移半透明层（BOSS 放大后会被看成残影）
+	draw_texture_rect_region(tex, dest, source, tint)
 
 func _draw_enemy(enemy: Run.Enemy) -> void:
 	if run.dungeon.theme == 1:
@@ -1042,4 +1155,6 @@ func _caption(label: String, pos: Vector2, color: Color, size: int) -> void:
 	draw_string(font, origin, label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 
 func _add_message(position: Vector2, message: String, color: Color) -> void:
+	while messages.size() >= MAX_MESSAGES:
+		messages.pop_front()
 	messages.append({"pos": position, "text": message, "color": color, "age": 0.0})

@@ -436,7 +436,6 @@ func _draw_hud() -> void:
 		_draw_breath_bar(Rect2(664, 68, 208, 9), p.breath_demon, Color("#dd6259"), "魔息")
 	_draw_items()
 	_draw_minimap()
-	_draw_moves()
 	_draw_shop_hint()
 	for enemy in run.enemies:
 		if enemy.type == Run.EnemyType.BOSS and enemy.hp > 0.0:
@@ -495,11 +494,11 @@ func _draw_breath_bar(bar: Rect2, value: float, color: Color, title: String) -> 
 	hud.draw_rect(bar, Color("#1b1725"))
 	var fill := bar.size.x * clampf(value / 100.0, 0.0, 1.0)
 	if fill > 0.0:
-		var shown := color if value < 60.0 else color.lightened(0.28)
+		var shown := color if value < Run.BREATH_THRESHOLD else color.lightened(0.28)
 		hud.draw_rect(Rect2(bar.position, Vector2(fill, bar.size.y)), shown)
 	hud.draw_rect(bar, EDGE, false, 1)
-	# 60 是自动觉醒的线，画一道刻度
-	var mark_x := bar.position.x + bar.size.x * 0.6
+	# 气息达到阈值即觉醒，画一道刻度
+	var mark_x := bar.position.x + bar.size.x * (Run.BREATH_THRESHOLD / 100.0)
 	hud.draw_line(Vector2(mark_x, bar.position.y - 2), Vector2(mark_x, bar.position.y + bar.size.y + 2),
 		Color(1.0, 1.0, 1.0, 0.6), 1)
 
@@ -1337,7 +1336,7 @@ const BRANCH_CARDS := [
 
 func _draw_branch() -> void:
 	_overlay()
-	_center("血脉觉醒 · 十级", Vector2(480, 132), 32, TEXT)
+	_center("血脉觉醒", Vector2(480, 132), 32, TEXT)
 	_center("选择一条走到二十级的路，选完不可更改", Vector2(480, 168), 17, MUTED)
 	for i in 2:
 		var card: Dictionary = BRANCH_CARDS[i]
@@ -1438,12 +1437,14 @@ func _on_hub_start_run() -> void:
 	hub_in_run = false
 	pc_hub.visible = false
 	run.start(randi())
+	run.ui_confirm_latch = true
 
 func _on_hub_start_region(theme_idx: int) -> void:
 	_exit_city()
 	hub_in_run = false
 	pc_hub.visible = false
 	run.start(randi(), theme_idx)
+	run.ui_confirm_latch = true
 
 func _on_hub_close() -> void:
 	pc_hub.visible = false
