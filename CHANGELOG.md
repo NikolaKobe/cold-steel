@@ -1,5 +1,234 @@
 # 开发记录
 
+## 2026-12-19 · 修复主界面左侧压暗渐变竖线
+
+- 原因：`pc_hub_ui.gd` 的 `_draw_city_veil()` 与 `_draw_backdrop()` 使用循环绘制带 `1px` 重叠宽度的半透明 `draw_rect` 模拟渐变，alpha 叠加导致等间隔暗色竖线。
+- 涉及文件：`Godot/pc_hub_ui.gd`。
+- 行为变化：新增 `_draw_horiz_gradient()`，改用 `draw_polygon` 顶点色线性渐变绘制左侧暗幕，消除竖线与色阶断层。
+- 验证：`E:\Godot\Godot_v4.8-stable_win64_console.exe --headless --path cold-steel/Godot --script res://tests/migration_smoke.gd` PASS；实机视觉待用户打开城镇界面复核。
+
+## 2026-12-19 · 移除 PC 与手机版开始界面血脉传承按钮
+
+- 原因：按用户需求去掉 PC 开始界面左下角的「主界面 · 血脉传承 (T) · 余烬」按钮，以及手机版开始界面的「血脉传承」菜单项。
+- 涉及文件：`Godot/Main.gd`。
+- 行为变化：
+  - PC 端：移除 `PC_META_BUTTON` 常量、绘制逻辑及鼠标点击判定，保留 `T` 键快捷键进入主城「传承」页签。
+  - 手机端：从 `MOBILE_MAIN_RECTS`、`_draw_mobile_main_menu` 与 `_handle_mobile_title_input` 中移除「血脉传承」项，后续「系统设置」「退出游戏」自动上移补齐（索引改为 `0..3`）；保留 `meta_pressed`（`T` 键）入口。
+- 验证：`E:\Godot\Godot_v4.8-stable_win64_console.exe --headless --path cold-steel/Godot --script res://tests/migration_smoke.gd` PASS（无报错）。
+
+## 2026-12-18 · HD-2D 主城主角四朝向长待机小动作
+
+- 原因：主角长时间静止时仅有呼吸待机略显呆板，新增三套多拍完整版长待机小动作（揉头发 3.0s、踢两下脚 3.0s、加长版伸懒腰打哈欠 4.0s）。
+- 素材：`art/hub-city/sprite_pipeline/work/h3/` 新增 `front/back/left` × `idle_hair_long`（90 帧）、`idle_kick_long`（90 帧）、`idle_stretch_xl`（124 帧）共 9 段 MiniMax H3 视频；复用 `hero_48x64.json` 同色板与眼睛参数（`colors: 32`、`dark_weight: 0.8`、`eye.min_frac: 0.22`），右向镜像左向，打包为独立精灵表 `Godot/assets/hub_city/hero_fidget_sheet.png`（12 行 × 32 列 = `1536 × 768`，兼容 WebGL 2048 贴图限制）。
+- 配置与逻辑：
+  - `Godot/data/hub_city.json`：新增 `player_sprite.fidgets`（`texture`、`frame: [48, 64]`、`stride: 32`、`delay_range: [6.0, 12.0]`、`anims: {hair: 24f@8fps, kick: 24f@8fps, stretch: 32f@8fps}`）。
+  - `Godot/data_registry.gd`：补充 `fidgets` 的贴图存在性、尺寸、帧数、`fps` 与 `delay_range` 校验。
+  - `Godot/hub_city.gd`：待机超过 `delay_range` 随机秒数后自动随机触发一套（不连续重复），播放完无缝切回呼吸待机；移动或切换朝向时立即打断并恢复 `hero_sheet.png`；`_shadow_mat` 同步切换 `sheet` 与 `region`，投影剪影实时跟随长待机动作。
+- 验证：Godot `--import` 重导通过；`data_system_test.gd` PASS；`hub_city_capture.gd`（黄昏、Forward+）PASS（`gpu_ms avg=1.65 max=2.91`、`corners=309 max_err_px=0.0`）；`verify_fidget.gd` 实机截图确认伸懒腰动作与地面投影同步更新，且移动打断后正确恢复 `hero_sheet.png`（`ok_cancel=true`）。预览及接触表在 `art/hub-city/sprite_pipeline/work_48x64/fidgets/`。
+- 修复：`hero_fidget_sheet.png` 第 4 行（`front_idle_kick_long`）原按 `max(bbox)` 取整段最低像素作脚底线，被飞出脚下的小石子拉低 17 原始像素（`y=727` vs 站姿脚底 `y=710`），导致踢石头动作整个人轻微浮空；同时抓头发时单侧抬手将每帧 `torso_cx` 拉偏 25～42 原始像素（实际脚底仅波动 0～0.5 像素），导致人物横向滑移。现全部 12 行统一锁定第 0 帧站姿的 `(cx, ground)` 并重导资产，双脚全程纹丝不动。
+
+## 2026-12-18 · HD-2D 主城主角精灵表升级 48×64
+
+- 原因：原 `32 × 40` 主角序列帧像素格偏少，头发、围巾、衣褶、绑腿与五官细节不足。复用 `art/hub-city/sprite_pipeline/work/` 下已有的高分辨率锚点与 H3 动作视频帧，按 **`48 × 64`** 重跑像素化拼表（`art/hub-city/sprite_pipeline/hero_48x64.json`，`body_h: 56`、`foot_pad: 2`、`colors: 32`）。
+- 眼睛微调：对比 `dark_weight` 与 `eye.min_frac` 四组参数后选定 `dark_weight: 0.8`、`eye.min_frac: 0.22`，避免正面眼睛与刘海阴影粘连，保持清晰五官轮廓。
+- 涉及文件：`Godot/assets/hub_city/hero_sheet.png`（`768 × 120` → `1152 × 192`）、`Godot/data/hub_city.json`（`player_sprite.frame: [32, 40]` → `[48, 64]`，`player_sprite.pixel_size: 0.05` → `0.03125`，保持世界身高约 1.75m 不变，城镇结构/碰撞/镜头参数无需改动）。
+- 验证：已执行 Godot `--import` 重导纹理；`data_system_test.gd` PASS；`hub_city_capture.gd`（黄昏、Forward+）PASS（`gpu_ms avg=1.59 max=2.78`、`corners=309 max_err_px=0.0`、`sprite_height_px=75.8`）。实机截图核对主角与台阶、火盆、长凳、路灯比例一致且清晰度明显提升（预览及对比图在 `art/hub-city/sprite_pipeline/work_48x64/`）。
+- 修复：`Godot/hub_city.gd` 的 `_build_player_shadow()` 末尾补调 `_apply_frame()`。原 `_set_facing("front")` 在 `_shadow_mat` 创建前执行，导致主角静止未切换动作/朝向时，`hub_shadow.gdshader` 的 `region` 停留在默认 `vec4(0, 0, 1, 1)`，把整张精灵表压成脚旁斜纹摩尔纹；补调后投影恢复为当前帧完整清晰剪影。
+- 待办/已知：后续新增主城 NPC 建议同步采用 `48 × 64` + `0.03125` 规格以统一纹素密度；`hub_city_capture.gd` 日志中有一处硬编码提示文本（`36 纹素 × pixel_size 0.05`）未改动。
+
+## 2026-12-18 · HD-2D 主城：镜头前后跟随、主角剪影投影
+
+- 镜头：自由行走时前后也跟随主角，按真实视线反解镜头位置，让主角胸口始终落在屏幕 (480, `post.focus_center` × 600)，移轴清晰带和景深对焦一直在主角身上，往上走时城市整体向下滚动。`camera.bounds_z` = [−13, −1] 限制注视点前后范围（> −1 画面底部露出城外，< −13 越过门楼）；到边界后主角才离开画面中心。推近（`_screen_goal`）改为同样的精确解法，并按主角实际站立位置计算：原近似在高台上的石碑点偏 45 像素，现 6 个交互点都正好落在 (754, 330)。
+- 投影：`_build_player_shadow` 把当前帧剪影（新着色器 `shaders/hub_shadow.gdshader`，按帧区域采样、透明裁切、纯黑）铺在地面 0.07 米高（高于石板路面），沿主光水平方向拉长，长度 = 身高 × 水平/竖直分量，上限 `shadow.max_len` 倍；剪影按「人物正对太阳」摆放，严格按正对镜头的面片投影在侧光下会压成一条线。浓度 `shadow.alpha` 0.8 × 主光强度系数（主光 ≥ 2.0 为满值，夜里月光减半）。原脚下暗斑保留。
+- 数据：`hub_city.json` 新增 `camera.bounds_z`、`player_sprite.shadow`（alpha / max_len），`DataRegistry` 校验（min ≤ max、alpha 0～1、max_len > 0），反例两条都报错，测完已恢复。
+- 测试：`hub_city_p6` 改为按主角实际位置量屏幕坐标，并新增「主角站在地面上」检查，PASS。`data_system_test`、`hub_city_walk`、`migration_smoke`、`hub_city_capture`（黄昏 1.04 ms，角点误差 0.0）、`armed_combat_scene` PASS。实机从广场走到回廊之门：主角屏幕 y 在 330～333 之间，到后边界后才上移。截图与动图在工作区 `art/hub-city/p6/`（`p6-follow-walkup.gif`），设计稿更新到 v2.4。
+
+## 2026-12-18 · HD-2D 主城 P6 接入主界面（PC）
+
+- 入口：PC 标题「开始」改为进入 3D 主城自由行走（`Main._enter_city`，按需加载 `hub_city.tscn`，期间隐藏战斗画面）；标题 T / 局外按钮直接推近到余烬祭坛并打开「传承」。开局（回廊之门、F、地图选区）时释放主城。局内 Tab 暂停仍用原全屏面板。手机端仍走原来的局外界面，未改。
+- 交互：`hub_city.gd` 新增交互提示（主角头顶「J 名称」，CanvasLayer 1，在移轴层之上）、`point_activated` 信号、`focus_point / focus_tab / close_focus / travel`。J / 空格 / 回车触发：回廊之门直接开局，其余打开对应页签；Esc 收回镜头并关面板，自由行走时 Esc / T 回标题。自由行走时 Q / E 按 `interact.order` 在交互点间快速移动，面板开着时 Q / E 仍切页签，镜头跟到该页签的交互点（`pc_hub_ui.tab_selected`）。
+- 镜头：状态改为（横向 x、注视点 z、距离），推近到 `interact.focus_distance`（24 米），按注视平面像素尺度反解，把主角放到屏幕 `focus_screen`（754, 330，右侧舞台区）；过渡 `glide` 秒用 smoothstep。景深对焦距离跟随镜头距离。`set_camera_x` 行为不变。
+- 面板：`pc_hub_ui.city_mode` 下不画静态背景和立绘舞台，只压暗左侧；右下提示改为「ESC 返回主城」。城中不再显示血脉形态立绘预览。
+- 后处理：移轴层从 CanvasLayer 10 改到 -1，只模糊 3D 画面，不再模糊叠在上面的界面。
+- 数据：`hub_city.json` 新增 `interact`（radius / focus_distance / focus_screen / glide / order），`DataRegistry` 校验（数值 > 0、order 覆盖全部交互点且不引用未知点），反例三条都报错，测完已恢复。`anvil_coals` 灯从铁砧前 0.4 米挪到铁砧上方，原位置正好在工坊交互点主角头部，推近后脸被灯晕盖住。
+- 修复：典籍「敌人」页描述里的 `+38%` 等未转义，`%` 格式化报 unsupported format character（原有问题，打开典籍页就会出现）。
+- 测试：新增 `tests/hub_city_p6.gd`，从 Main 进城后用真实按键走通 6 个页签交互点（面板可见、页签正确、主角落在 focus_screen ±40 像素内，实测 (758, 330)）、Esc 复位、面板中 E 切页签镜头跟随、Q / E 快速移动、回标题再进、回廊之门开局并释放主城，PASS。`migration_smoke` 的开局路径改为「进城 → 石碑 → 地图页选区」，PASS。`data_system_test`、`hub_city_walk`、`hub_city_capture`（黄昏 1.77 ms，角点误差 0.0）、`armed_combat_scene` PASS。截图在工作区 `art/hub-city/p6/`，设计稿更新到 v2.3。
+- 未做：NPC（现有 npc64 样片不达标，挪到 P7 重做）；手机虚拟摇杆与触摸交互。
+
+## 2026-12-18 · HD-2D 主城 P5 火焰动画、灯光明灭、Web 回退
+
+- 火焰：`art/hub-city/textures.py` 新增 `p5_textures`，生成 `fire_dragon` / `fire_demon` / `fire_forge` 三张 8 帧 16 × 24 像素火焰横条（两层可平铺值噪声，每帧上滚 1/8 周期，首尾无缝；火舌随高度左右摆，4 级色板）。`hub_city.json` 新增 `fires`（祭坛两盆、炉口一处），`hub_city.gd._build_fires` 用 Sprite3D（绕 Y 轴朝镜头、最近邻、透明裁切、HDR 亮度过辉光阈值）播放，各火焰起始帧错开。`blockout.py` 的火盆去掉原占位锥体，改为盆中炭火。
+- 明灭：`lights[].flicker = [幅度, 速度]`，`_process` 用 simplex 噪声让灯在 1±幅度 间起伏（火盆、炉口 0.25～0.3 快闪，路灯 0.05，窗光 0.08，门洞 0.18 慢呼吸）；`materials.emit_follow` 让炉口、炭火、门洞自发光材质跟随所绑灯的同一系数，火焰精灵也跟随。连拍 16 帧确认 8 帧都出现、路灯系数 0.97～1.04。
+- Web 回退：`lighting.presets.<时段>.compat`（背景色、普通雾颜色 / 亮度 / 主光散射 / 浓度、贴地高度雾、光束面片亮度、回退专用调色）。Compatibility 下体积雾、SSAO、按深度景深都没有，原先天空发黑、画面偏白；现在黄昏与 Forward+ 接近，白天仍偏淡。对比图 `art/hub-city/p5-compat.jpg`。
+- 分辨率：项目 `stretch/mode="viewport"`，3D 固定按 960 × 600 渲染后放大，`hub_city_capture` 在 1920 × 1080、2560 × 1440、3840 × 2160 窗口下视口仍为 960 × 600，帧时间与 960 × 600 相同（Forward+ 平均 1.2～1.9 ms，回退 0.45～0.57 ms，RTX 4080 SUPER）。
+- `DataRegistry`：校验 `fires`（贴图存在、height / fps > 0、绑定的灯存在）、`flicker`（幅度 0～1、速度 ≥ 0）、`emit_follow`（材质在 `emit_energy`、灯存在）。反例（未知灯、幅度 1.5）两条都报错，测完已恢复数据。
+- 测试：`data_system_test`、`hub_city_walk`、`migration_smoke` PASS；`hub_city_capture` 三个时段 PASS（黄昏 1.15 ms、夜 2.35 ms、白天 1.23 ms，峰值 ≤ 4.0 ms）。截图在工作区 `art/hub-city/p5/`，设计稿更新到 v2.2。
+- 未做：低端显卡与安卓（Mobile 渲染器）实机未测；白天回退偏淡未再调。
+
+## 2026-12-18 · HD-2D 主城 P4 道具、植被、地面分区与收口
+
+- 贴图（`art/hub-city/textures.py` 新增 `p4_textures`，独立随机种子，不影响旧贴图）：草地、泥土、木板、稻草、麻布、亮 / 暗阔叶、木桶、货箱、告示板、炉口，以及 96 × 16 的草花图集 `flora.png`（草丛、黄 / 粉 / 白花、蕨、睡莲）。
+- 造型（新增 `art/hub-city/props.py`，由 `blockout.py` 按 kind / model 分派）：阔叶树（树干 + 7 团起伏叶球，亮暗叶分层）、灌木、树篱、花坛（石沿 + 草 / 土顶）、池塘（四面压顶石 + 内壁 + 底）；道具铁砧、炉口、木人、兵器架、告示板、木桶、货箱、麻袋、长凳。灰盒 glb 249 个物体、31 种材质。
+- `hub_city.json`：新 kind `bed`、`canal`、`bush`、`hedge`、`prop`（`model` 字段），原灰盒铁砧、木人、兵器架、告示板改为 prop，四棵锥形树改阔叶；新增石板路、睡莲池塘、5 个花坛、3 丛灌木、2 道树篱、6 棵收口大树、2 栋远景民居、炉口和木桶货箱等；地面两侧延到 ±36 米并按草地 / 鹅卵石分块（池塘处留洞），崖壁加宽到 76 米；`walk_bounds.z` 上限 6.6 → 4.3（前排草岸不可走）；新增 `scatter`（12 组草花）与 `water`（水面参数）。
+- `hub_city.gd`：花坛、灌木、树篱、道具加碰撞，池塘整块挡住，阔叶树只挡 0.6 米树干；`_build_water` 按 canal 体块铺水面（新着色器 `shaders/hub_water.gdshader`，按 20 纹素/米量化的四级色阶波纹 + 横向闪光短线）；`_build_scatter` 把草花合成一个网格（`shaders/hub_flora.gdshader`，透明裁切、法线朝上、顶部随风摆），草花高 0.7～0.85 米，接近 20 纹素/米。
+- `DataRegistry`：校验新 kind、prop / tree 的 model、scatter（图集存在、格子序号不超出图集、rect / size / count / mix）和 water 颜色。反例测试（未知 model、格子序号 9）两条都报错，测完已恢复数据。
+- 调整：水渠原计划放在前排石栏后（z 4.6～6.4），实机截图发现 1.1 米高的石栏在 24° 俯角下挡住身后约 2.5 米地面，水渠完全看不见，改为藏经阁旁的睡莲池塘；前排草岸只留虚化的前景草花。
+- 测试：`data_system_test`、`hub_city_walk`、`migration_smoke` PASS；`hub_city_capture` 黄昏 PASS（GPU 平均 1.62 ms、峰值 2.55 ms，角点 309 个、误差 0.0 像素）。镜头到左右极限（x = ±15.18）的截图两侧都没有露底，截图在工作区 `art/hub-city/p4/shots/`，设计稿 `design-v1.html` 更新到 v2.1。
+- 未做：夜 / 白天时段只跑测试没逐张看；草花在 Compatibility 回退下未截图；`data_system_test` 退出时 “1 resources still in use” 来源未查。
+
+## 2026-12-18 · HD-2D 主城 P2.5 光影定调（桌面改 Forward+）
+
+- 渲染器：`project.godot` 桌面改 `forward_plus`，新增 `rendering_method.web="gl_compatibility"`，安卓仍走默认的 Mobile；景深光斑改圆形高质量，体积雾网格 128 × 128 × 128。切换前后地牢回归：`armed_combat_scene` 全部 PASS，连拍图与切换前逐像素平均差 0.24。
+- `hub_city.json` 新增 `lighting`：夜 / 黄昏 / 白天三个时段预设（背景、环境光、ACES 色调映射、主光俯角与朝向、雾、辉光、调色、路灯与自发光倍率、光束亮度），`preset` 选时段，命令行 `-- --preset=<名>` 可覆盖；另有 SSAO、SSIL、景深、路灯投影、雾体积范围、5 道光束、每种贴图的法线强度与粗糙度、7 组粒子。`DataRegistry._hub_lighting` 校验时段、颜色、色调映射、数组长度、雾体积与粒子范围、光束尺寸。
+- `hub_city.gd`：主光平行光（柔和阴影、两级级联）；Forward+ 下开 SSAO、SSIL、城市范围 FogVolume（全局雾浓度为 0，避免镜头前 30 多米空气发灰）、相机按深度景深（移轴模糊在 Forward+ 下关掉、只留暗角）、路灯投影、由贴图亮度实时生成的像素法线（17 张）；两种渲染器都有的光束面片（柔边加色、proximity fade）和 2 纹素方块粒子（光尘、萤火、炉口与烟囱火星、门洞光点、祭坛两色火苗）。白天时段路灯不建，修掉了先建后跳过导致的灯光 RID 泄漏。
+- 调参记录：体积雾逆光在 38 米机位下整屏发蓝、出不了清晰光束，改为雾体积 + 光束面片；AgX 发灰，改 ACES；夜间主光改为左前方打光（yaw 60），贴图和石块法线才看得清。
+- `hub_city_capture` 加 `--preset`、体积雾收敛等待和中屏 GPU 计时。RTX 4080 SUPER、960 × 600：夜 1.13 ms（峰值 2.35）、黄昏 1.17 ms、白天 0.77 ms；三个时段 PASS，角点误差 0.0 像素；`--rendering-method gl_compatibility` 回退 PASS（1.58 ms，法线 0）。截图在工作区 `art/hub-city/p25/`，对比图 `p25-compare.png`。
+- `data_system_test`、`hub_city_walk`、`migration_smoke`（无界面）PASS。已知：`migration_smoke` 开窗口运行时报 “Only sideways running should show the skeletal sprite”，Compatibility 下同样出现，与本次切换无关，未修。
+- 未做：1080p / 4K 与低端显卡帧时间、Web 实测。
+- 跟进：默认时段改为黄昏（`lighting.preset = "dusk"`），并加局部体积光束。`lighting.beams.groups` 每组写地面上一片树冠阴影（椭圆 + 噪声缺口）和其中的光斑落点；`hub_city.gd._build_beams` 沿主光方向把它们反推到 7 米高的遮光板（只投影、不显示），主光从洞里穿过体积雾形成光柱，同一光线上再叠柔边光束面片（轴向公告板）。原先手写位置和倾角的 `shafts` 删除：它的倾角是固定的，和主光方向无关，黄昏下光束朝左、影子也朝左，逻辑矛盾。现在光束、光斑、阴影同源，三个时段探针确认光束屏幕方向与影子一致。黄昏太阳抬到 32°，避免光束横穿整屏。路灯投影改为按时段（`lamp_shadows`，只在夜里开），免得日光下两套影子方向打架。`DataRegistry` 校验 `beams`（高度、宽度、阴影范围、落点在范围内）。`hub_city_capture` 三个时段 PASS（黄昏 1.13 ms、夜 0.76 ms、白天 0.84 ms，光束 10 道），`data_system_test`、`hub_city_walk`、`migration_smoke` PASS。
+- 二次调整（按反馈：后排遮光那版不错，加天上打下来的光束，雾再薄，修后方景深）：遮光组支持 `shape: "rect"`，默认换成门楼一线的整条后排遮光带（7 个光斑落点）；新增 `beams.shaft_height = 20`，光束面片顶端拉到高空。黄昏太阳 32° → 45°（影子更短、光束更陡，看起来从天上落下），`angular` 0.8、体积光 5；雾密度 0.016 → 0.02、自发光 0.4 → 0.15（更薄、不发灰）。景深：原来焦点后 6 米起、12 米过渡，门楼约 44～47 米只轻微虚化，而且这个俯角下高物体顶端比底部更近，看起来后方不糊；改成焦点后 3 米起、6 米过渡、强度 0.15，祭坛清楚、后墙轻糊、门楼明显糊。四个太阳高度变体对比 `art/hub-city/p25/p25-sun-variants.png`。`hub_city_capture` 三个时段 PASS（黄昏 0.85 ms、夜 1.18 ms、白天 1.01 ms），`data_system_test`、`hub_city_walk`、`migration_smoke` PASS。
+- 三次调整（按反馈「光线太硬」，对照 HD-2D 参考图）：参考图的光是软而成片的：柔边影子、大块斑驳树影、宽而淡的光束、暗部有环境光托底。改动：`hub_city.gd` 在 Forward+ 下把方向光软阴影过滤设为 SOFT_ULTRA、点光为 SOFT_HIGH，`key.shadow_blur` 可配；新增 `glow_blend`（softlight / screen / additive）；光束面片宽度按 0.7～1.6 倍随机，避免等宽硬条。黄昏：太阳视直径 0.8° → 2°、`shadow_blur` 1.5、环境光 `#6c6c9c` 0.9、辉光 [0.9, 0.1, 1.0]、光束亮度 0.12 → 0.08、宽 1.6 → 2.6 米；`beams.groups` 加 `tree_west`、`tree_east` 两片广场树冠影。试过视直径 4°～8° 加 screen 辉光，影子几乎消失、画面发灰，没采用；变体对比 `art/hub-city/p25/p25-soft-variants.png`。`hub_city_capture` 三个时段 PASS（黄昏 1.84 ms，软阴影过滤比之前多约 0.7 ms），`data_system_test`、`hub_city_walk`、`migration_smoke` PASS。
+
+## 2026-12-18 · HD-2D 主城 P3 模块套件 + 序列帧 skill
+
+- 序列帧流水线提炼为全局 skill `hd2d-sprite-frames`（`~/.claude/skills/hd2d-sprite-frames/`）：角色相关常量全部移进 JSON 配置，主角配置为仓库外 `art/hub-city/sprite_pipeline/hero.json`，原目录的脚本删除、改为 README。用 skill 重跑 pixel 与原 `hero_sheet.png` 逐像素一致；单方向 anchor → H3 video → pixel 端到端跑通。
+- 套件（仓库外 `art/hub-city/kit.py`，由 `blockout.py` 调用）：台基、内收墙芯、角柱、开间柱、楼层梁、檐梁、格子窗（自发光）、双开门、招牌与吊杆、檐下托木、挂灯、人字顶（墙面材质山墙 + 出挑瓦面板 + 封檐板 + 屋脊）、攒尖顶。`blockout.py` 新增装饰条 UV（沿最长轴 20 纹素/米平铺、另一轴压进 trim.png 指定横带）、`gable_roof`、`pyramid_roof`、`place_rot`。glb 149 个物体、22 种材质。
+- 贴图：`textures.py` 新增 `trim`（64×32，六条横带：深/浅木梁、石窗台、屋脊筒瓦、金菱封檐板、铁箍）、`window`（24×28）、`doorwood`（32×48）、`sign_forge`、`sign_library`（32×16），独立随机数，已有 16 张贴图逐字节不变。
+- 数据：`hub_city.json` 的 forge、library、library_tower、house_l、house_r 加 `kit`（台基、层高、开间宽、每层开间字符串 W/D/P、屋顶类型与出挑、墙面材质、招牌、挂灯）；`materials.emit_energy` 加 `window` 1.5。`DataRegistry` 新增 `_hub_check_kit`：台基 + 层高须等于体块高、开间字符只许 W/D/P、屋顶类型、套件贴图齐全（反例测试能报出两条错误）；box 字典带出 `kit`。碰撞仍按体块。
+- AI 贴图试验：本机 ComfyUI 装了 perfectPixel 节点（`custom_nodes/perfectPixel-ComfyUI` 两个文件 + `perfect-pixel` 0.1.4，未改其他依赖），仓库外 `art/hub-city/kit_ai_tex.py` 串 Qwen-Image 2.1 → 拆 alpha → PerfectPixel → 众数缩放。Qwen 的像素网格比 20 纹素/米细 3～4 倍（窗还原出 86×101，目标 24×28），提示词要求粗像素也无效，缩小后窗格成噪点；门窗招牌改为程序生成，试验图留在 `art/hub-city/p3/ai_tex*`。
+- 验证：`hub_city_capture` PASS（角点误差 0.0 像素，截图 `art/hub-city/p3/shots/`），`hub_city_walk`、`data_system_test`（新增工坊须为套件建筑）、`migration_smoke` 均 PASS。告示板、演武场道具仍是灰盒（P4）。
+
+## 2026-12-18 · HD-2D 主城 P2b 主角序列帧
+
+- 流水线（仓库外 `art/hub-city/sprite_pipeline/`）：整合 GameAssetStudio 的做法与本机 ComfyUI 工作流。`hd2d_sprite.py anchor` 用 Qwen-Image 2.1（代替仓库用的 Qwen-Image-Edit-2511，2.1 已把编辑并入主模型）从 Q 版三视图出正/背/左三向站姿锚点；`video` 用本机 MiniMax H3（Cobijada Hybrid + turbo 8 步 LoRA）首尾帧均为锚点，生成 56 帧原地待机/行走/奔跑；两步都接 ComfyUI 内置 BiRefNet 抠图（模板 `workflow_hd2d_keyframes_api.json`、`h3_api.py`）。`keys`（Qwen 2×2 关键帧）实测步态不连贯，仅作备选。`comfy_api.run(control=...)` 补上仓库关键帧模式的姿态控制（本机 Qwen-Image 2.1 Fun ControlNet Union，可接 DWPose 骨架或 Depth Anything V2 深度）：Q 版比例下 DWPose 检测不到骨架；深度控制下四格构图和角色一致，但正面走路的腿部姿势仍被锚点拉回站姿。
+- 像素化 `pixelize.py`：自动找可无缝循环的片段取帧（待机另选幅度最小段），每段统一缩放、躯干与脚底对齐；色板从三张锚点 k-means 取 24 色全表共用，高清图先映射色板再按块投票缩小（深色加权），头部瞳孔色单独保成眼睛点，外加 1 纹素描边；右向由左向镜像（主城不持刀，近似对称）。
+- 资源：`Godot/assets/hub_city/hero_sheet.png`（768×120，行=待机/行走/奔跑，列=朝向×6+帧，待机 4 帧、走跑各 6 帧）。旧 `hero_placeholder.png` 不再引用，保留未删。
+- 数据与场景：`hub_city.json` 的 `player_sprite` 新增 `stride`、`anims`（行、帧数、帧率）、`walk_speed` 3.2 / `run_speed` 6.0 米/秒；`DataRegistry` 校验帧数、帧率和精灵表尺寸。`hub_city.gd` 去掉 `WALK_SPEED` 常量，按动作播放序列帧，Shift（`hub_run`）奔跑，测试可用 `drive_run`。
+- 验证：`data_system_test` PASS（新增动作与速度检查；退出仍有 "2 resources still in use"）；`hub_city_walk` PASS；`hub_city_capture` PASS（208 角点误差 0.0 像素，新增向右走/跑连拍，动作与帧号切换正确），截图存 `art/hub-city/p2b/shots/`，动画预览 `art/hub-city/p2b/hero_anim.gif`。未做逐帧脚底滑步校准（走速与步幅未对齐测量），未测安卓。
+
+## 2026-12-18 · HD-2D 主城 P2 中屏样张
+
+- 定调：用 P1 灰盒中屏截图作参考图，经本地 ComfyUI（Qwen-Image 2.1 图生图）生成概念图，存仓库外 `art/hub-city/p2/concept/`，据此定石材、苔藓、铁艺配色和光的分布。
+- 贴图：仓库外 `art/hub-city/textures.py` 程序生成 16 张可平铺像素贴图到 `Godot/assets/hub_city/tex/`（鹅卵石、石板、浅/深砌石、崖石、屋瓦、铁、树皮、柏叶、沙地、木板、灰泥、铁栏杆，以及灯笼、门洞、龙焰、魔焰自发光），统一 20 纹素/米，导入开 mipmap。
+- 数据：`hub_city.json` 每个体块和地面加 `mat`（侧面）/`top`（顶面）贴图名，新增 `post`（移轴参数）和 `materials`（自发光强度、alpha 裁切）。`DataRegistry.hub_city()` 校验贴图文件存在并返回这些字段，新增 `hub_texture_path()`。回廊之门按概念图收窄为 6.4×7 米，门洞光板移到门洞内侧；路灯光改为 range 6.5、energy 3.0，祭坛双焰光抬高到 2.7 米并降到 1.3。
+- 模型：`art/hub-city/blockout.py` 改为按世界坐标平面投影铺 UV（20 纹素/米，跨物体接缝对齐），中屏细化门拱（布尔开拱 + 拱券）、门下台基、高台压顶、门柱底座/顶饰、铁栏杆杆头、路灯底座/灯笼/灯帽、两层祭坛、四腿火盆和火焰锥、三层柏树、石碑、起伏崖壁、民居与工坊人字顶；前景石栏按 8 米一段合并。碰撞仍由 Godot 按原体块重建，外轮廓未变。glb 不带图片，149 个物体、17 种材质。
+- `Godot/hub_city.gd`：按材质名换成像素贴图材质（最近邻 + mipmap，自发光无光照，栏杆 alpha 裁切）；新增 `shaders/hub_tilt_shift.gdshader` 屏幕空间移轴景深（16 采样黄金角圆盘，清晰带中心 0.55、半宽 0.16，下方前景模糊 1.4 倍）和暗角；路灯加加色公告板光晕；点光衰减 1.6 形成光池；辉光 1.2、对比 1.08、饱和 1.1。
+- 验证：`hub_city_capture` PASS（208 角点投影误差 0.0 像素，主角 75.8 像素高），截图存 `art/hub-city/p2/shots/`，与概念图对照图 `p2/compare_concept_vs_engine.png`；`hub_city_walk`、`data_system_test`（新增贴图与 post 检查）、`migration_smoke` 均 PASS。`data_system_test` 退出时仍有 "2 resources still in use"，来源未查。火焰仍为静态锥体，未测帧时间和安卓性能。
+
+## 2026-12-18 · 64px 主城 NPC 动作复用实验
+
+- 为验证不同服饰共用动作，在仓库外工作区 `art/npc64/` 新增独立样片，未改主城或 Main。用 Python + Pillow 运行 bake.py，程序绘制剑客、铁匠、商人分层并按同一套 9 骨骼动作输出三张图集、motion.json 和 preview.gif。Blender 后台运行 rig.py 从同一数据生成可编辑 npc64.blend，图集由 Python 直接烘焙，修改 blend 不会回写图集。
+- 12 fps，每人 96 帧，前半呼吸眨眼，后半点头挥手。288 帧检查未触边、底部 14 行不动、周期末回到起始姿势。Godot 4.8 独立项目 demo.tscn 以 --headless --fixed-fps 60 -- --check 验证三个 AnimatedSprite3D 循环通过（系统证书读取警告不影响本地播放），窗口 -- --capture 核对 engine.png。实际 AI 拆层、跨体型适配和主城镜头效果待验证。
+
+## 2026-12-18 · 主城人物改为 2D 像素序列帧公告板
+
+- 原因：确认主城按 HD-2D 做，即 3D 场景配 2D 像素人物，不复用地牢里的实时 3D 像素化剑士。灰盒里的白色胶囊占位已移除。
+- 规格写入 `Godot/data/hub_city.json` 的 `player_sprite`，由 `DataRegistry.hub_city()` 校验朝向列和贴图路径：单格 32×40 纹素，脚底在最底行、水平居中，`pixel_size` 0.05 米，与环境贴图同为 20 纹素/米；四个朝向列 front、back、left、right。
+- `Godot/hub_city.gd`：主角改为 Sprite3D 全向公告板（正对镜头平面，纹素不被压扁），最近邻采样、受点光照亮、alpha 裁切写深度，不投实时阴影，脚下加圆形渐变暗斑。按移动方向切换四个朝向。
+- 占位图 `Godot/assets/hub_city/hero_placeholder.png` 由工作区 `art/hub-city/sprite_placeholder.py` 从 Q 版三视图缩成 36 纹素高，20 色量化加 1 纹素描边，只用于定比例，正式序列帧待画。
+- 验证：
+  - `hub_city_capture.gd`：新增门柱旁遮挡、路灯下侧身两张截图。1.8 米精灵在屏幕上 75.8 像素高，约 2.1 屏幕像素一纹素。前方路灯杆能正确挡住精灵，暖光照在发顶。投影对照仍为 208 点、误差 0.0 像素，PASS。
+  - `hub_city_walk.gd` PASS。
+  - `data_system_test.gd` PASS。
+
+## 2026-12-18 · HD-2D 主城 P1 灰盒（独立场景，未接入 Main）
+
+- 原因：按设计稿默认镜头（竖直视场 22°、俯角 24°、距目标 38 米）把城市结构落到 Godot 里，先验证镜头构图、体量和动线，再进入美术样张。
+- 新增 `Godot/data/hub_city.json`：镜头、出生点、可走边界、地面、45 个体块（含台阶与门前石碑）、16 盏点光、7 个交互点（6 个页签 + 出发）。`DataRegistry.hub_city()` 读取并校验：体块 kind、尺寸、页签 −1～5 各有且只有一个落点。设计稿同步修正：台阶改为 2.4 米深、升高 1.2 米与高台齐平，原 0.6 米台阶上不了高台。
+- 工作区 `art/hub-city/blockout.py`：Blender 5.2 无界面按 JSON 生成 `Godot/assets/hub_city/hub_blockout.glb`（158 个物体、29 种纯色材质）。地面按 4 米切块，Compatibility 渲染器限制单个物体受影响的点光数，整块地面会丢灯。
+- 新增 `Godot/hub_city.gd` / `hub_city.tscn`：加载 glb，按数据重建碰撞（台阶用斜坡碰撞）、点光、冷色月光与 Glow；白色胶囊占位主角（1.7 米）可用 WASD 行走，镜头只沿 x 跟随并夹在 ±15.18 米。可用 `Godot --path Godot res://hub_city.tscn` 单独打开。
+- 新增测试：
+  - `tests/hub_city_capture.gd`（窗口模式）：左、中、右三机位截图到工作区 `art/hub-city/p1/`，208 个体块角点的 Camera3D 投影与设计稿透视公式对照，最大误差 0.0 像素，PASS。
+  - `tests/hub_city_walk.gd`（headless）：用真实碰撞体探测 0.5 米可走网格，A* 寻路后让角色依次实际走到 7 个交互点，全部到达，高台上两点 y=1.2，PASS。
+  - `data_system_test.gd` 增加主城数据检查，PASS（退出时有 “2 resources still in use” 提示，未确认是否本次引入）；`migration_smoke.gd` PASS（22,240 项房门检查）。
+- 未做：移轴景深、像素贴图、主角像素精灵、与 `pc_hub_ui.gd` 页签面板的接线；安卓性能未测。
+
+## 2026-12-18 · HD-2D 主城结构设计稿 v1（仅设计，未改游戏代码）
+
+- 原因：计划把局外主界面从面板式改为 HD-2D 城镇场景。先定城市结构、镜头和功能落点，再做灰盒和建模。
+- 工作区 `art/hub-city/design-v1.html`：暂名「霜渡城」，约 54 米宽、三屏横移。左屏刀匠工坊（兵刃）与演武场（招式），中屏回廊之门（地图、出发）、门前高台与余烬祭坛（传承），右屏悬赏告示板（目标）与藏经阁（典籍）。平面图、剖面和灰盒镜头预览由页面内同一组米制坐标生成，可调俯角、视场角、机位距离并实时显示纹素密度建议。
+- 默认镜头：竖直视场 22°、俯角 24°、距目标 38 米，对焦面 1 米约 40 屏幕像素，环境贴图按 20 px/m；局内暂停仍用现有 `pc_hub_ui.gd` 面板。
+- 已知约束：工程为 `gl_compatibility` 渲染器，不支持相机景深，景深需自写屏幕空间移轴着色器（待验证）。
+- 验证：浏览器打开页面，无脚本错误（仅离线时 Google 字体加载失败），平面图、预览与剖面随滑块同步更新。
+
+## 2026-12-18 · 局外主界面霜月剑士像素骨骼待机重制
+
+- 从标题页进入「兵刃」时，旧版 2 倍放大使眼睛和衣褶细节丢失。使用本地 Qwen 2.1 参考图工作流，沿用原剑士发型、服饰和握刀姿态，弃用偏离角色的文生图候选。标题画面和左侧头像未改。
+- 工作区 art/frost/2.png 经 See-through 拆为 21 层，pixel.py 修刀刃和眼睛，layers.py 分离飘带、马尾及闭眼层，rig.py 绑定 Blender 骨架。build/hub_idle.blend 内嵌贴图，pack.py 导出 Godot/assets/hub_idle 图集和元数据。pc_hub_ui.gd 初始化时预计算 8 列图集区域，按 1:1 播放 250×480、12 fps、4 秒循环，游戏内使用预渲染序列。
+- 测试时鼠标停在 CONTINUE 会误进无存档提示。Godot/tests/hub_idle_capture.gd 在发送确认前固定初始菜单项及悬停位置。Godot 4.8 从 Main.tscn 进入主界面，960×600 截取 48 帧通过，检查首尾、吸气及眨眼帧，脚底 y=472，底部 40 行逐帧一致。art/frost/idle.gif 为实机截图预览。
+- 同机同分辨率执行 hub_idle_capture.gd，成功运行的 48 帧截图总时间旧版 5.71 秒、新版 6.11 秒（含启动、写盘，单次，不能代表帧耗时）。无 mipmap 的 RGBA8 图集按宽×高×4 估算从 5.56 MiB 增至 21.97 MiB。未测低显存设备。
+
+## 2026-12-18 · 主角3D模型减面（12万 → 1.5万三角面，已替换进 Godot）
+
+- 原因：`Godot/assets/swordsman-armed-idle.glb` 主体 `Mesh_0` 有 119,575 个三角面、90,250 个顶点，带 20 根骨骼蒙皮，性能开销大。分析发现模型看起来"碎"并不是几何断开：在 1e-4 距离焊接后只剩 4 个连通部件；1849 块碎片和 57k 条开放边全部来自 AI 生成网格的 UV 分块，每块都单独复制了顶点。
+- 做法（工作区 `art/retopo/`）：
+  - `analyze.py`：统计各网格面数、连通块、开放边、权重组、贴图。
+  - `decimate_keepuv.py`：先焊接重复顶点（UV 仍按面角保存，接缝不丢）→ 在骨骼修改器之前做塌陷减面 → 权重随减面插值，限制每顶点 4 根骨骼并归一化 → 导出 glb（含全部 20 个动作）。原 UV 与三张 1024 贴图原样沿用，无需重新烘焙。
+  - 曾尝试"新 UV + 从高模烘焙"方案：减面后网格折角很多，Smart UV 切出 3000+ 个 UV 块，已放弃，脚本已删除。
+- 产物：`art/retopo/out/keepuv_15000/swordsman-armed-idle_lod15000.glb`（14,997 三角面，导出顶点 18,679，约为原来的 1/8 面数、1/4.8 顶点）。8k 版本只用于比较，已删除。
+- 验证：`compare_render.py` 渲染原模型 / 15k / 8k 的正、侧、背三视图，分别在绑定姿势和 `Slash_Right` 第 8 帧下对比。15k 版本外形、头发、围巾、面部贴图与原模型基本一致；8k 版本眼睛和脸部贴图明显变形，不建议用。
+- 面部保护（评审意见：统一减到 15k 后眼睛仍有变形）：`decimate_keepuv.py` 新增面部分区。面部区域 = `head` 骨权重 > 0.5、朝前、贴图为肤色的面，加上离肤色面 1.2cm 以内的面（这样能把眼睛、睫毛一起圈进来，刘海大多排除在外），原模型中约 1 万面。减面修改器用顶点组控制：面部顶点权重 0.3，其余为 1，系数 1；总面数仍为 14,997。
+  - 注意：Blender 减面修改器中权重为 0 的顶点会被完全锁死不减，面部给 0 时总面数超标到 18.7k，所以改用小权重。
+  - 编辑模式的 `mesh.decimate` 只按面选择减面不可靠：导入的网格默认全选顶点，面部还是会被减掉，所以没有采用。
+  - 结果：面部保留约 5.7k 面（统一减面时约 1.2k），面部特写中眼睛形状与原模型一致；头发、围巾的面数相应减少，近看棱角稍明显，全身视角可接受。系数 5 时身体棱角过重，没有采用。
+  - 产物：`art/retopo/out/face_protect_15000/swordsman-armed-idle_lod15000_face.glb`。对比图在 `out/compare_face/`（面部特写）和 `out/compare2/`（全身）。
+- 替换：`Godot/assets/swordsman-armed-idle.glb` 已换成面部保护版，原文件备份到工作区 `art/retopo/backup/swordsman-armed-idle_orig_120k.glb`。节点名（`Mesh_0`、`hand_R/Moonlit`）、材质名、贴图名和 20 个动作名都没变，`armed_motion.gd` 不用改；导入设置沿用原 `.import`。
+- 验证：
+  - `tests/armed_combat_scene.gd`（需用桌面渲染器，不能加 `--headless`）在替换前后都通过，退出码均为 0：10948 个刀身采样点，握把误差 0.0000px、刀尖误差 0.0001px，刃口对齐 1.0000；4 种攻击、蓄力、闪避、受击、死亡和恶魔瞬移检查全部 PASS。
+  - 性能（Godot 4.8，30 个角色同屏播放 `Armed_Run`，关闭垂直同步，开启平行光阴影，预热 120 帧后取 1200 帧平均，各跑两轮；临时脚本和临时资源测完已删除）：
+
+    | 指标 | 原模型 | 减面后 |
+    |---|---|---|
+    | GPU 渲染时间 | 0.647 / 0.708 ms | 0.512 / 0.501 ms（约 -25%） |
+    | 整帧时间 | 0.918 / 0.977 ms | 0.885 / 0.920 ms |
+    | 每帧图元数（含阴影 pass） | 3,021,996 | 2,012,916 |
+    | 显存占用 | 102.6 MB | 30.3 MB |
+
+  - 本机整帧时间主要花在 CPU 一侧，所以整帧只快了 4–6%；GPU 时间和显存下降明显，在显卡较弱的机器上收益会更大。
+- 待办：在实际游戏场景里用 Profiler 再确认一次。
+
+## 2026-12-18 · 局外主界面角色改为像素风待机序列帧
+
+- 原因：主界面右侧的角色原来是一张静态立绘（`hub_hero_pc.png`），只有整张图上下浮动。本日先试过“各部件像素化后在 Godot 里逐像素平移”，评审意见是画面糊、不像像素风，手是黑的，呼吸一卡一卡，各部位各动各的，所以那一版已废弃（`hub_hero_rig.gd`、两个 shader 和 `assets/hub_rig/` 均已删除，从未提交）。
+- 新流程（素材与脚本都在工作区 `art/`，经过三轮评审）：
+  - 第一轮：高清平涂立绘 → 逐帧像素化。评审意见是“一团马赛克在动”。
+  - 第二轮：图层先像素化，再按像素锁定渲染。评审要求改成原生像素风。
+  - 最终版：
+    1. 用千问 2.1 参考图生图，以平涂立绘为参考，生成原生像素风立绘（`art/menu-idle-px/ComfyUI_00102_.png`）。
+    2. `pixel_grid.py` 检测 AI 像素画的伪像素网格（周期 6.25px），每格取中心众数色，还原成 163×244 的真实像素图。背景按“与画面边缘连通”来判定，被角色包围的背景空隙也挖掉，但刀刃高光保留（按周围是不是银灰色区分）。
+    2b. `blade_fix.py` 重画刀身。还原后的刀身是断续的灰白杂点，现在拟合成一条直线，擦掉旧刀身，重画成 3 像素宽：刃口高光、刀身、刀背暗面三条色带，尖端收窄。刀身蒙版通过 `prepix_layers.py --force objects:blade_mask.png` 固定归刀层，跟着手一起动。
+    3. 用 See-through 拆层（`art/swordsman-px-spine/`），只用来补被遮挡的部分。围巾按红色从原图单独抠成一层，放在上衣上面。
+    4. `prepix_layers.py --native`：静止时每格最上层的图层直接换成原生像素，所以静止合成就是原图；没有图层覆盖的像素（鞋等）交给相邻的静止图层。
+    5. `build_idle.py ... px`：最近邻 1:1 渲染。身体不旋转，只靠胸腔和脊柱纵向伸缩，让肩、头、手臂整体平移 1 像素来呼吸；围巾骨链波动。
+    6. `pixelize_frames.py --px-palette`：吸附 32 色调色板，加外描边，脚底按实际像素定位。输出 `Godot/assets/hub_idle/hub_idle_sheet.png`（48 帧，每帧 123×247）。
+- `Godot/pc_hub_ui.gd`：不再绘制 `TEX_HERO` 静态立绘，也去掉了整图浮动。改为读取 `hub_idle.json`，按 `anim_time` 播放序列帧，2 倍整数放大，脚底对齐 y=538，中线移到 x=700（`HERO_CX`），避开右上角“凡刃·未觉醒”牌子；血脉色调和光晕保持不变。旧的 `hub_hero_pc.png` 保留，但不再引用。
+- 新增 `Godot/tests/hub_idle_capture.gd`：从 Main.tscn 进入主界面，冻结计时，逐帧截图。
+- 验证：
+  - Godot 4.8 在 960×600 下 `hub_open=true frames=48`。放大对比静止、吸气峰、眨眼三帧：手部明亮，围巾、下巴、腰带都没有裂缝。
+  - 原生像素版：吸气峰值时，脸、围巾结、胸口、双手整体上移 1 像素，腰带和腿不动；放大检查静止帧和眨眼帧，没有白点、裂缝。
+  - `data_system_test.gd`、`migration_smoke.gd`（22,240 项房门检查）均 PASS。
+  - 绘制调用与旧静态立绘相同，都是 195 次，帧率 60。
+- 未验证：
+  - 左侧头像 `hub_hero_avatar.png` 还是旧角色。
+  - 刀身反光这一版没有做。
+  - Web 和 Android 导出未实测；序列帧图宽 6048 像素，没超过 Godot 的纹理上限，但移动端没有测试。
+
+## 2026-12-17 · 恢复开始界面鞋底和指尖的接触阴影
+
+- 复现方式：进入开始界面，观察左侧凉鞋与苔藓之间的空隙，以及右侧鞋底和撑地手指下方。人物抠像去除了投影，空背景的树枝轮廓也与原画不一致。
+- 在 `Godot/Main.gd` 的 EmptyBg 和 TitlePortrait 之间加入静态 BranchContacts，从 `Godot/assets/title_bg_pc.png` 取回树枝和原画阴影，外围用顶点透明度渐隐。范围限定在原图 y ≥ 1120 的固定区域，保留现有背景、人物素材及动画着色器。
+- 通过 Godot 4.8 的 Main.tscn 在 2304×1440 下按 0.2375 秒间隔对照修复前后各 17 帧。差异仅在树枝局部，双脚和指尖接触区、月亮、头顶星空、两侧树林与两条围巾之间的可见天空采样区跨帧均为零变化。另检查 960×600 截图，鞋底下方空隙已补齐，指尖阴影贴合。相同场景关闭和开启补片后，绘制调用从 14 次增至 15 次。未做手机真机验证。
+
+## 2026-12-17 · 接入 PC 与手机端像素风开始界面与多级菜单
+
+- `Godot/assets/title_bg_empty_pc.png`（由本地 ComfyUI 生成的纯净无人 2K 夜林背景）作为静态底层与 `Godot/assets/title_char_orig_pc.png`（基于原图经 ComfyUI BiRefNet 提取并做边缘溢色净化的 `2560×1440` 前景透明人物）叠加，配合 [title_pose.gdshader](Godot/title_pose.gdshader) 与 `Main.gd` `_update_title_pose()` 按 `3.8s` 周期驱动头胸呼吸、上臂/前臂/握刀手三级联动及围巾飘带行波，彻底锁死星空、月光与周围树影（PC 与手机端共用）。
+- `Godot/Main.gd`：新增 `_is_pc_title()` 平台区分，并在标题阶段通过 `CONTENT_SCALE_MODE_CANVAS_ITEMS` 保留高分屏幕与字体锐利度（进局切回 `CONTENT_SCALE_MODE_VIEWPORT`）：
+  - **PC 端**：左侧排布 `NEW GAME`、`CONTINUE`、`OPTION`、`EXIT` 四个全大写菜单项与左下角 `血脉传承 (T)` 入口；`OPTION` 在左侧暗部区域平滑滑入/淡入切换，支持显示模式、主音量、角色画面与语言（`OS.get_locale()` 启动自动适配）并实时更新设置文本。
+  - **手机 / Android 端（含 `--touch`）**：沿用同款 2K 像素风夜林背景与 `Cold / Steel` 标题，左侧做平滑渐变暗化托底；主菜单与 `系统设置` 均采用无矩形边框的纯文字 + 图标 + 选中装饰排版，保留 `58–66px` 大触控高度与 `20–24px` 大字号并拉开纵向间距，点击时触发柔和背景光效、高光下划线与短暂缩放反馈；支持 `开始游戏`、`继续游戏`、`血脉传承`、`系统设置`（主音量 / 角色画面 / 语言 / 返回主界面）及 `退出游戏`，随语言切换实时更新中英文。
+- 验证：
+  - `Godot/tests/data_system_test.gd` PASS（含当前角色分层素材与 Shader 导入及 `Main` 场景实例化）。
+  - 动画逐帧渲染检查（`verify_rig_anim.gd` 16 帧全周期）：围巾飘动、头胸呼吸、持刀手臂微晃均生效且底部树枝/凉鞋保持零偏移；早期桌面端与 `--touch` 手机端实拍核对主界面、二级设置页、中英文切换正常。
+
 ## 2026-12-16 · 同步上游并验证 3D 主角动作
 
 - 合入上游 `0f21412`。上游将胜利和失败结算统一改为返回标题界面，并加入魔族的 3D 残影。更新 `Godot/tests/armed_combat_scene.gd` 和 `Godot/tests/migration_smoke.gd`，验证结算后从标题重新开始、魔族隐身时保留残影，以及启动输入保护到期后可开局。

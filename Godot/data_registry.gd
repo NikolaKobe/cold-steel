@@ -32,6 +32,8 @@ static var _meta_nodes: Array[Dictionary] = []
 static var _meta_nodes_by_id: Dictionary = {}
 static var _meta_settle: Dictionary = {}
 
+static var _hub_city: Dictionary = {}
+
 
 static func reload() -> void:
 	_loaded = false
@@ -243,6 +245,12 @@ static func meta_settle() -> Dictionary:
 	return _meta_settle
 
 
+## 主城灰盒布局（hub_city.json）。pos 转为 Vector2(x, z)，size 转为 Vector3(宽, 高, 深)，颜色转为 Color。
+static func hub_city() -> Dictionary:
+	_ensure_loaded()
+	return _hub_city
+
+
 static func _ensure_loaded() -> void:
 	if _loaded:
 		return
@@ -255,6 +263,7 @@ static func _ensure_loaded() -> void:
 	_load_dungeon()
 	_load_events()
 	_load_meta()
+	_load_hub_city()
 	for err in _errors:
 		push_error("DataRegistry: " + err)
 
@@ -598,3 +607,376 @@ static func _load_meta() -> void:
 				_errors.append("Meta node '%s' requires itself" % node.id)
 	if not _meta_nodes_by_id.has(control_node):
 		_errors.append("meta settle references unknown ember_control_node '%s'" % control_node)
+
+
+const HUB_BOX_KINDS := ["solid", "flat", "tree", "lamp", "fore", "deco", "stairs", "bed", "canal", "bush", "hedge", "prop"]
+## P4：prop 的造型名（art/hub-city/props.py 的 PROPS）；tree 可选 model=broadleaf
+const HUB_PROP_MODELS := ["anvil", "furnace", "dummy", "rack", "board", "barrel", "crate", "sacks", "bench"]
+const HUB_TAB_COUNT := 6  ## 与 pc_hub_ui.gd 的 TABS 数量一致；tab = -1 表示出发
+
+
+static func _hub_vec(raw: Variant, n: int, label: String) -> Array:
+	if not (raw is Array) or (raw as Array).size() != n:
+		_errors.append("hub_city %s must be an array of %d numbers" % [label, n])
+		return []
+	var out := []
+	for v in raw:
+		out.append(float(v))
+	return out
+
+
+const HUB_TEX_DIR := "res://assets/hub_city/tex"
+
+
+## 贴图名（可带 _emit 后缀）对应的 PNG 路径；名字为空返回空串
+const HUB_TONEMAPS := ["linear", "filmic", "aces", "agx"]
+
+
+## P2.5 光影：时段预设、体积雾、景深、表面法线与粒子。原样返回（深拷贝），只做校验。
+static func _hub_lighting(raw: Dictionary) -> Dictionary:
+	var presets: Dictionary = raw.get("presets", {})
+	if presets.is_empty() or not presets.has(str(raw.get("preset", ""))):
+		_errors.append("hub_city lighting needs presets and a preset that exists")
+	for name: String in presets:
+		var p: Dictionary = presets[name]
+		var key: Dictionary = p.get("key", {})
+		var pitch := float(key.get("pitch", 0.0))
+		if pitch <= 0.0 or pitch >= 90.0 or float(key.get("energy", -1.0)) < 0.0:
+			_errors.append("hub_city lighting preset %s key pitch/energy out of range" % name)
+		if not str(p.get("tonemap", "agx")) in HUB_TONEMAPS:
+			_errors.append("hub_city lighting preset %s unknown tonemap %s" % [name, p.get("tonemap")])
+		var fog: Dictionary = p.get("fog", {})
+		var amb: Variant = p.get("ambient", [])
+		var amb_color: Variant = (amb as Array).front() if amb is Array and not (amb as Array).is_empty() else null
+		for c in [p.get("background"), key.get("color"), fog.get("albedo"), fog.get("emission"), amb_color]:
+			if not Color.html_is_valid(str(c)):
+				_errors.append("hub_city lighting preset %s has invalid color %s" % [name, c])
+		for arr_key in ["ambient", "glow", "grade"]:
+			var need := 2 if arr_key == "ambient" else 3
+			if not p.get(arr_key) is Array or (p.get(arr_key) as Array).size() != need:
+				_errors.append("hub_city lighting preset %s %s needs %d values" % [name, arr_key, need])
+	var beams: Dictionary = raw.get("beams", {})
+	if not beams.is_empty():
+		if float(beams.get("height", 0.0)) <= 0.0 or float(beams.get("width", 0.0)) <= 0.0:
+			_errors.append("hub_city lighting.beams needs height and width > 0")
+		for group: Dictionary in beams.get("groups", []):
+			var shade: Array = group.get("shade", [])
+			if shade.size() != 4 or float(shade[2]) <= float(shade[0]) or float(shade[3]) <= float(shade[1]):
+				_errors.append("hub_city beams group %s needs shade [x0,z0,x1,z1]" % group.get("id"))
+				continue
+			for hole in group.get("holes", []):
+				var hz: Array = hole if hole is Array else []
+				if hz.size() != 2 or not Rect2(shade[0], shade[1], float(shade[2]) - float(shade[0]), float(shade[3]) - float(shade[1])).has_point(Vector2(hz[0], hz[1])):
+					_errors.append("hub_city beams group %s hole %s must be [x,z] inside shade" % [group.get("id"), hole])
+	var fog_box: Array = raw.get("fog_box", [])
+	if fog_box.size() != 6 or float(fog_box[3]) <= float(fog_box[0]) or float(fog_box[4]) <= float(fog_box[1]) or float(fog_box[5]) <= float(fog_box[2]):
+		_errors.append("hub_city lighting.fog_box needs [x0,y0,z0,x1,y1,z1] with min below max")
+	var surface: Dictionary = raw.get("surface", {})
+	for mat: String in surface:
+		if mat != "_default":
+			_hub_check_mat(mat, "lighting.surface")
+		if not surface[mat] is Array or (surface[mat] as Array).size() != 2:
+			_errors.append("hub_city lighting.surface %s needs [normal, roughness]" % mat)
+	for pt: Dictionary in raw.get("particles", []):
+		var box: Array = pt.get("box", [])
+		if box.size() != 6 or int(pt.get("amount", 0)) <= 0 or float(pt.get("life", 0.0)) <= 0.0:
+			_errors.append("hub_city particle %s needs box[6], amount and life" % pt.get("id"))
+		elif float(box[3]) <= float(box[0]) or float(box[4]) <= float(box[1]) or float(box[5]) <= float(box[2]):
+			_errors.append("hub_city particle %s box min must be below max" % pt.get("id"))
+		if not Color.html_is_valid(str(pt.get("color", ""))):
+			_errors.append("hub_city particle %s invalid color" % pt.get("id"))
+		for pr in pt.get("presets", []):
+			if not presets.has(str(pr)):
+				_errors.append("hub_city particle %s unknown preset %s" % [pt.get("id"), pr])
+	return raw.duplicate(true)
+
+
+## P4 草花散布：图集要在，格子序号不能超出图集宽度，rect/size/count 合法。原样返回（深拷贝）。
+static func _hub_scatter(raw: Dictionary) -> Dictionary:
+	if raw.is_empty():
+		return {}
+	var atlas := str(raw.get("atlas", ""))
+	_hub_check_mat(atlas, "scatter.atlas")
+	var cell := int(raw.get("cell", 16))
+	var cells := 0
+	if ResourceLoader.exists(hub_texture_path(atlas)):
+		cells = (load(hub_texture_path(atlas)) as Texture2D).get_width() / maxi(cell, 1)
+	var ids := {}
+	for s: Dictionary in raw.get("sets", []):
+		var sid := str(s.get("id", ""))
+		if sid.is_empty() or ids.has(sid):
+			_errors.append("hub_city scatter invalid or duplicate id '%s'" % sid)
+		ids[sid] = true
+		var r: Array = s.get("rect", [])
+		var sz: Array = s.get("size", [])
+		if r.size() != 4 or float(r[2]) <= float(r[0]) or float(r[3]) <= float(r[1]):
+			_errors.append("hub_city scatter %s needs rect [x0,z0,x1,z1]" % sid)
+		if sz.size() != 2 or float(sz[0]) <= 0.0 or float(sz[1]) < float(sz[0]):
+			_errors.append("hub_city scatter %s needs size [min,max]" % sid)
+		if int(s.get("count", 0)) <= 0:
+			_errors.append("hub_city scatter %s needs count > 0" % sid)
+		var mix: Dictionary = s.get("mix", {})
+		if mix.is_empty():
+			_errors.append("hub_city scatter %s has empty mix" % sid)
+		for k in mix:
+			if not str(k).is_valid_int() or int(k) < 0 or int(k) >= cells:
+				_errors.append("hub_city scatter %s sprite %s outside atlas (%d cells)" % [sid, k, cells])
+	return raw.duplicate(true)
+
+
+## P3 模块套件：台基 + 层高要等于体块高，开间字符只能是 W/D/P，套件用到的贴图都要在。
+static func _hub_check_kit(id: String, kit: Dictionary, size: Array) -> void:
+	var total := float(kit.get("plinth", 0.6))
+	var stories: Array = kit.get("stories", [])
+	if stories.is_empty():
+		_errors.append("hub_city box %s kit has no stories" % id)
+	for sh in stories:
+		total += float(sh)
+	if absf(total - float(size[2])) > 0.001:
+		_errors.append("hub_city box %s kit plinth+stories %.2f != height %.2f" % [id, total, float(size[2])])
+	for key in ["front", "side"]:
+		for row in kit.get(key, []):
+			for c in str(row).replace(" ", ""):
+				if not c in ["W", "D", "P"]:
+					_errors.append("hub_city box %s kit %s has unknown bay '%s'" % [id, key, c])
+	var roof: Dictionary = kit.get("roof", {})
+	if not str(roof.get("type", "gable")) in ["gable", "pyramid"]:
+		_errors.append("hub_city box %s kit roof type '%s'" % [id, roof.get("type")])
+	var mats := ["trim", "window_emit", "doorwood", "roof", "ashlar", "flag", "iron", "lantern_emit", str(kit.get("wall", "plaster"))]
+	var sign: Dictionary = kit.get("sign", {})
+	if not sign.is_empty():
+		mats.append(str(sign.get("tex", "")))
+	for m in mats:
+		_hub_check_mat(m, "box %s kit" % id)
+
+
+static func hub_texture_path(mat: String) -> String:
+	if mat.is_empty():
+		return ""
+	return "%s/%s.png" % [HUB_TEX_DIR, mat.trim_suffix("_emit")]
+
+
+static func _hub_check_mat(mat: String, where: String) -> void:
+	if not mat.is_empty() and not ResourceLoader.exists(hub_texture_path(mat)):
+		_errors.append("hub_city %s texture missing: %s" % [where, hub_texture_path(mat)])
+
+
+static func _load_hub_city() -> void:
+	_hub_city = {}
+	var root := _read_json("hub_city.json")
+	if root.is_empty():
+		return
+	var cam: Dictionary = root.get("camera", {})
+	var camera := {}
+	for key in ["fov", "pitch", "distance", "target_y", "target_z", "bounds_x"]:
+		camera[key] = float(cam.get(key, 0.0))
+	if camera.fov <= 0.0 or camera.fov >= 90.0 or camera.distance <= 0.0 or camera.pitch <= 0.0 or camera.pitch >= 90.0:
+		_errors.append("hub_city camera fov/pitch/distance out of range")
+	var cbz := _hub_vec(cam.get("bounds_z"), 2, "camera.bounds_z")
+	camera["bounds_z"] = Vector2(cbz[0], cbz[1]) if cbz.size() == 2 else Vector2(camera.target_z, camera.target_z)
+	if camera.bounds_z.x > camera.bounds_z.y:
+		_errors.append("hub_city camera.bounds_z min > max")
+	var spawn := _hub_vec(root.get("spawn"), 2, "spawn")
+	var wb: Dictionary = root.get("walk_bounds", {})
+	var bx := _hub_vec(wb.get("x"), 2, "walk_bounds.x")
+	var bz := _hub_vec(wb.get("z"), 2, "walk_bounds.z")
+	var ground: Array[Dictionary] = []
+	for g: Dictionary in root.get("ground", []):
+		var r := _hub_vec(g.get("rect"), 4, "ground.rect")
+		if r.size() == 4:
+			_hub_check_mat(str(g.get("mat", "")), "ground %s" % g.get("id", ""))
+			ground.append({"id": str(g.get("id", "")), "rect": Rect2(r[0], r[1], r[2] - r[0], r[3] - r[1]),
+				"color": Color.from_string(str(g.get("color", "#444444")), Color.GRAY), "mat": str(g.get("mat", ""))})
+	var boxes: Array[Dictionary] = []
+	var box_ids := {}
+	for raw: Dictionary in root.get("boxes", []):
+		var id := str(raw.get("id", ""))
+		if id.is_empty() or box_ids.has(id):
+			_errors.append("hub_city invalid or duplicate box id '%s'" % id)
+			continue
+		var kind := str(raw.get("kind", ""))
+		if not kind in HUB_BOX_KINDS:
+			_errors.append("hub_city box '%s' has unknown kind '%s'" % [id, kind])
+		var pos := _hub_vec(raw.get("pos"), 2, "box %s pos" % id)
+		var size := _hub_vec(raw.get("size"), 3, "box %s size" % id)
+		if pos.is_empty() or size.is_empty():
+			continue
+		if size[0] <= 0.0 or size[1] <= 0.0 or size[2] <= 0.0:
+			_errors.append("hub_city box '%s' has non-positive size" % id)
+		if str(raw.get("mat", "")).is_empty():
+			_errors.append("hub_city box '%s' has no mat" % id)
+		_hub_check_mat(str(raw.get("mat", "")), "box %s" % id)
+		_hub_check_mat(str(raw.get("top", "")), "box %s top" % id)
+		var kit: Dictionary = raw.get("kit", {})
+		if not kit.is_empty():
+			_hub_check_kit(id, kit, size)
+		var model := str(raw.get("model", ""))
+		if kind == "prop" and not model in HUB_PROP_MODELS:
+			_errors.append("hub_city box '%s' prop has unknown model '%s'" % [id, model])
+		elif kind == "tree" and not model in ["", "broadleaf"]:
+			_errors.append("hub_city box '%s' tree has unknown model '%s'" % [id, model])
+		box_ids[id] = boxes.size()
+		boxes.append({"id": id, "name": str(raw.get("name", "")), "kind": kind,
+			"pos": Vector2(pos[0], pos[1]), "size": Vector3(size[0], size[2], size[1]),
+			"y0": float(raw.get("y0", 0.0)), "steps": int(raw.get("steps", 0)),
+			"color": Color.from_string(str(raw.get("color", "#808080")), Color.GRAY),
+			"mat": str(raw.get("mat", "")), "top": str(raw.get("top", "")), "kit": kit,
+			"model": model, "water_y": float(raw.get("water_y", 0.0))})
+	var lights: Array[Dictionary] = []
+	for raw: Dictionary in root.get("lights", []):
+		var p := _hub_vec(raw.get("pos"), 3, "light pos")
+		if p.size() == 3:
+			var fk: Array = raw.get("flicker", [0.0, 0.0])
+			if fk.size() != 2 or float(fk[0]) < 0.0 or float(fk[0]) >= 1.0 or float(fk[1]) < 0.0:
+				_errors.append("hub_city light %s flicker needs [amp 0..1, speed >= 0]" % raw.get("id", ""))
+				fk = [0.0, 0.0]
+			lights.append({"id": str(raw.get("id", "")), "pos": Vector3(p[0], p[1], p[2]), "flicker": Vector2(fk[0], fk[1]),
+				"color": Color.from_string(str(raw.get("color", "#ffffff")), Color.WHITE),
+				"range": float(raw.get("range", 5.0)), "energy": float(raw.get("energy", 1.0))})
+	var points: Array[Dictionary] = []
+	var tabs_seen := {}
+	for raw: Dictionary in root.get("points", []):
+		var tab := int(raw.get("tab", -2))
+		if tab < -1 or tab >= HUB_TAB_COUNT:
+			_errors.append("hub_city point '%s' has invalid tab %d" % [raw.get("id", ""), tab])
+		elif tabs_seen.has(tab):
+			_errors.append("hub_city tab %d is mapped to more than one point" % tab)
+		tabs_seen[tab] = true
+		var p := _hub_vec(raw.get("pos"), 2, "point pos")
+		if p.size() == 2:
+			points.append({"id": str(raw.get("id", "")), "tab": tab, "name": str(raw.get("name", "")), "pos": Vector2(p[0], p[1])})
+	for t in range(-1, HUB_TAB_COUNT):
+		if not tabs_seen.has(t):
+			_errors.append("hub_city has no point for tab %d" % t)
+	var ir: Dictionary = root.get("interact", {})
+	var fs := _hub_vec(ir.get("focus_screen"), 2, "interact.focus_screen")
+	var interact := {"radius": float(ir.get("radius", 0.0)), "focus_distance": float(ir.get("focus_distance", 0.0)),
+		"glide": float(ir.get("glide", 0.0)), "focus_screen": Vector2(fs[0], fs[1]) if fs.size() == 2 else Vector2(480, 300), "order": []}
+	if interact.radius <= 0.0 or interact.focus_distance <= 0.0 or interact.glide <= 0.0:
+		_errors.append("hub_city interact radius/focus_distance/glide must be > 0")
+	var point_ids := {}
+	for pt: Dictionary in points:
+		point_ids[pt.id] = true
+	for oid: Variant in ir.get("order", []):
+		if not point_ids.has(str(oid)):
+			_errors.append("hub_city interact.order references unknown point '%s'" % oid)
+		else:
+			interact.order.append(str(oid))
+	if interact.order.size() != points.size():
+		_errors.append("hub_city interact.order must list every point once")
+	var ps: Dictionary = root.get("player_sprite", {})
+	var frame := _hub_vec(ps.get("frame"), 2, "player_sprite.frame")
+	var columns := {}
+	var raw_cols: Dictionary = ps.get("columns", {})
+	for dir in ["front", "back", "left", "right"]:
+		if not raw_cols.has(dir):
+			_errors.append("hub_city player_sprite has no column for '%s'" % dir)
+		columns[dir] = int(raw_cols.get(dir, 0))
+	var tex_path := str(ps.get("texture", ""))
+	if not ResourceLoader.exists(tex_path):
+		_errors.append("hub_city player_sprite texture missing: %s" % tex_path)
+	var stride := int(ps.get("stride", 1))
+	var anims := {}
+	var raw_anims: Dictionary = ps.get("anims", {})
+	for act in ["idle", "walk", "run"]:
+		var a: Dictionary = raw_anims.get(act, {})
+		var n := int(a.get("frames", 0))
+		if n < 1 or n > stride:
+			_errors.append("hub_city player_sprite anim '%s' needs 1..stride(%d) frames, got %d" % [act, stride, n])
+		if float(a.get("fps", 0.0)) <= 0.0:
+			_errors.append("hub_city player_sprite anim '%s' needs fps > 0" % act)
+		anims[act] = {"row": int(a.get("row", 0)), "frames": maxi(n, 1), "fps": float(a.get("fps", 1.0))}
+	var player_sprite := {"texture": tex_path, "columns": columns, "pixel_size": float(ps.get("pixel_size", 0.05)),
+		"frame": Vector2i(int(frame[0]), int(frame[1])) if frame.size() == 2 else Vector2i(32, 40),
+		"stride": stride, "anims": anims,
+		"walk_speed": float(ps.get("walk_speed", 3.2)), "run_speed": float(ps.get("run_speed", 6.0)),
+		"shadow_alpha": float(ps.get("shadow", {}).get("alpha", 0.0)), "shadow_max_len": float(ps.get("shadow", {}).get("max_len", 1.5))}
+	if ps.has("fidgets"):
+		var raw_f: Dictionary = ps.fidgets
+		var f_tex_path := str(raw_f.get("texture", ""))
+		if not ResourceLoader.exists(f_tex_path):
+			_errors.append("hub_city player_sprite.fidgets texture missing: %s" % f_tex_path)
+		var f_frame := _hub_vec(raw_f.get("frame"), 2, "player_sprite.fidgets.frame")
+		var f_stride := int(raw_f.get("stride", 1))
+		var f_delay := _hub_vec(raw_f.get("delay_range"), 2, "player_sprite.fidgets.delay_range")
+		if f_delay.size() == 2 and (f_delay[0] <= 0.0 or f_delay[1] < f_delay[0]):
+			_errors.append("hub_city player_sprite.fidgets.delay_range invalid: %s" % [f_delay])
+		var f_anims := {}
+		var raw_fa: Dictionary = raw_f.get("anims", {})
+		for fn: String in raw_fa:
+			var fa: Dictionary = raw_fa[fn]
+			var fn_n := int(fa.get("frames", 0))
+			if fn_n < 1 or fn_n > f_stride:
+				_errors.append("hub_city fidget '%s' needs 1..stride(%d) frames, got %d" % [fn, f_stride, fn_n])
+			if float(fa.get("fps", 0.0)) <= 0.0:
+				_errors.append("hub_city fidget '%s' needs fps > 0" % fn)
+			f_anims[fn] = {"row_base": int(fa.get("row_base", 0)), "frames": maxi(fn_n, 1), "fps": float(fa.get("fps", 8.0))}
+		var f_tex := load(f_tex_path) as Texture2D if ResourceLoader.exists(f_tex_path) else null
+		if f_tex != null and f_frame.size() == 2:
+			var f_need := Vector2i(f_stride * int(f_frame[0]), 0)
+			for fn: String in f_anims:
+				f_need.y = maxi(f_need.y, (int(f_anims[fn].row_base) + columns.size()) * int(f_frame[1]))
+			if f_tex.get_width() < f_need.x or f_tex.get_height() < f_need.y:
+				_errors.append("hub_city fidget sheet %dx%d smaller than layout needs %dx%d" % [f_tex.get_width(), f_tex.get_height(), f_need.x, f_need.y])
+		player_sprite["fidgets"] = {"texture": f_tex_path, "stride": f_stride,
+			"frame": Vector2i(int(f_frame[0]), int(f_frame[1])) if f_frame.size() == 2 else player_sprite.frame,
+			"delay_range": Vector2(f_delay[0], f_delay[1]) if f_delay.size() == 2 else Vector2(4.5, 8.5),
+			"anims": f_anims}
+	if player_sprite.shadow_alpha < 0.0 or player_sprite.shadow_alpha > 1.0 or player_sprite.shadow_max_len <= 0.0:
+		_errors.append("hub_city player_sprite.shadow needs alpha 0..1 and max_len > 0")
+	var tex := load(tex_path) as Texture2D if ResourceLoader.exists(tex_path) else null
+	if tex != null and frame.size() == 2:
+		var need := Vector2i(columns.size() * stride * int(frame[0]), 0)
+		for act: String in anims:
+			need.y = maxi(need.y, (int(anims[act].row) + 1) * int(frame[1]))
+		if tex.get_width() < need.x or tex.get_height() < need.y:
+			_errors.append("hub_city player_sprite sheet %dx%d smaller than layout needs %dx%d" % [tex.get_width(), tex.get_height(), need.x, need.y])
+	var post := {}
+	var raw_post: Dictionary = root.get("post", {})
+	for key in ["focus_center", "focus_half", "ramp", "max_radius_px", "top_scale", "bottom_scale", "vignette"]:
+		post[key] = float(raw_post.get(key, 0.0))
+	var raw_mats: Dictionary = root.get("materials", {})
+	var emit := {}
+	var raw_emit: Dictionary = raw_mats.get("emit_energy", {})
+	for name in raw_emit:
+		_hub_check_mat(str(name), "materials.emit_energy")
+		emit[str(name)] = float(raw_emit[name])
+	var alpha_cut: Array[String] = []
+	for name in raw_mats.get("alpha_cut", []):
+		_hub_check_mat(str(name), "materials.alpha_cut")
+		alpha_cut.append(str(name))
+	var light_ids := {}
+	for l: Dictionary in lights:
+		light_ids[l.id] = true
+	var fires: Array[Dictionary] = []
+	for raw: Dictionary in (root.get("fires", {}) as Dictionary).get("list", []):
+		var fp := _hub_vec(raw.get("pos"), 3, "fire %s pos" % raw.get("id", ""))
+		var pal := "fire_" + str(raw.get("palette", ""))
+		_hub_check_mat(pal, "fire %s" % raw.get("id", ""))
+		var lid := str(raw.get("light", ""))
+		if not lid.is_empty() and not light_ids.has(lid):
+			_errors.append("hub_city fire %s references unknown light '%s'" % [raw.get("id", ""), lid])
+		if float(raw.get("height", 0.0)) <= 0.0 or float(raw.get("fps", 0.0)) <= 0.0:
+			_errors.append("hub_city fire %s needs height and fps > 0" % raw.get("id", ""))
+		if fp.size() == 3:
+			fires.append({"id": str(raw.get("id", "")), "tex": pal, "pos": Vector3(fp[0], fp[1], fp[2]),
+				"height": float(raw.get("height", 1.0)), "fps": float(raw.get("fps", 10.0)), "light": lid})
+	var emit_follow := {}
+	var raw_follow: Dictionary = raw_mats.get("emit_follow", {})
+	for name: String in raw_follow:
+		if name == "_doc":
+			continue
+		if not emit.has(name):
+			_errors.append("hub_city materials.emit_follow %s is not in emit_energy" % name)
+		if not light_ids.has(str(raw_follow[name])):
+			_errors.append("hub_city materials.emit_follow %s references unknown light '%s'" % [name, raw_follow[name]])
+		emit_follow[name] = str(raw_follow[name])
+	var lighting := _hub_lighting(root.get("lighting", {}))
+	var scatter := _hub_scatter(root.get("scatter", {}))
+	var water: Dictionary = root.get("water", {})
+	for key in ["deep", "shallow", "glint"]:
+		if not water.is_empty() and not Color.html_is_valid(str(water.get(key, ""))):
+			_errors.append("hub_city water.%s invalid color" % key)
+	_hub_city = {"camera": camera, "post": post, "lighting": lighting, "scatter": scatter, "fires": fires, "emit_follow": emit_follow, "water": water.duplicate(true), "emit_energy": emit, "alpha_cut": alpha_cut, "player_sprite": player_sprite, "boxes": boxes, "box_ids": box_ids, "ground": ground, "lights": lights, "points": points, "interact": interact,
+		"spawn": Vector2(spawn[0], spawn[1]) if spawn.size() == 2 else Vector2.ZERO,
+		"walk_bounds": Rect2(bx[0], bz[0], bx[1] - bx[0], bz[1] - bz[0]) if bx.size() == 2 and bz.size() == 2 else Rect2()}

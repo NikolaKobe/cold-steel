@@ -175,8 +175,9 @@ var ember_gained := 0
 var ember_kept := 0
 var movement_input := Vector2.ZERO
 
-func start(seed_value: int) -> void:
+func start(seed_value: int, start_theme := -1) -> void:
 	rng.seed = seed_value
+	dungeon.forced_start_theme = start_theme
 	player = Player.new()
 	swing = Swing.new()
 	offers.clear()

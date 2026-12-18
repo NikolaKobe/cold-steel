@@ -1,0 +1,2776 @@
+{
+  "_doc": "HD-2D 主城灰盒布局。单位米；x 向右，y 向上，z 朝镜头。box 的 pos 为底面中心 [x, z]，size 为 [宽x, 深z, 高y]，y0 为底面高度。kind: solid 实体碰撞 / flat 地面贴片不碰撞 / tree / lamp / fore 前景 / deco 不碰撞装饰 / stairs 台阶（碰撞为斜坡，沿 -z 方向升高）。mat 为侧面贴图、top 为顶面贴图，对应 Godot/assets/hub_city/tex/<名字>.png，名字以 _emit 结尾的自发光。设计稿见工作区 art/hub-city/design-v1.html。",
+  "camera": {
+    "fov": 22.0,
+    "pitch": 24.0,
+    "distance": 38.0,
+    "target_y": 1.2,
+    "target_z": -3.0,
+    "bounds_x": 27.0,
+    "bounds_z": [
+      -13.0,
+      -1.0
+    ],
+    "_doc_follow": "镜头左右、前后都跟主角：主角胸口（脚底 + 0.9 米）保持在屏幕水平中线、竖直位置 post.focus_center（移轴清晰带中心），城市整体平移；注视点 z 夹在 bounds_z 内（> -1 时画面底部开始露出城外，-13 时门拱完整），x 按 bounds_x 夹住。"
+  },
+  "post": {
+    "focus_center": 0.55,
+    "focus_half": 0.16,
+    "ramp": 0.28,
+    "max_radius_px": 5.0,
+    "top_scale": 1.0,
+    "bottom_scale": 1.4,
+    "vignette": 0.35
+  },
+  "lighting": {
+    "_doc": "P2.5 光影（桌面 Forward+；Web 回退 Compatibility 时体积雾、SSAO、SSIL、相机景深不生效，改用 post 的移轴模糊）。preset 选时段，可用命令行 -- --preset=<名> 覆盖。key 为主光（pitch 俯角、yaw 朝向：0 = 光往画面里打，正值向右偏；angular 为光源角直径，越大阴影越软；volumetric 为在雾里形成光束的强度）。fog 为体积雾（density 浓度、anisotropy 前向散射，越大逆光光束越亮）。lamp_scale / emit_scale 缩放路灯与自发光；shaft_alpha 为光束面片亮度，lamp_shadows 为路灯是否投影（有日光时关掉，免得两套影子方向打架）。beams 为局部光束：每组 shade 是地面上一片遮光范围（shape=canopy 为椭圆树冠影、rect 为整条矩形带），shaft_height 为光束面片顶端高度（从天上落下）；原文：每组 shade 是地面上一片「树冠阴影」（椭圆、边缘不规则），holes 是阴影里的光斑落点；代码沿主光方向把它们反推到 height 高的遮光板上（只投影、不显示），主光从洞里穿过体积雾形成光柱，同一条光线上再叠一道柔边光束面片。光束、光斑与所有阴影都由主光方向算出，方向始终一致。fog_box 为雾体积范围 [x0,y0,z0,x1,y1,z1]。surface 为每种贴图的法线强度与粗糙度（法线由贴图亮度实时生成）。dof 距离相对于镜头对焦距离 camera.distance。particles：box 为 [x0,y0,z0,x1,y1,z1]，rise 为上升速度，presets 留空表示所有时段都有。",
+    "preset": "dusk",
+    "presets": {
+      "night": {
+        "background": "#070a16",
+        "ambient": [
+          "#34406a",
+          0.45
+        ],
+        "tonemap": "aces",
+        "exposure": 1.05,
+        "key": {
+          "color": "#a8bff5",
+          "energy": 1.1,
+          "pitch": 35.0,
+          "yaw": 60.0,
+          "angular": 1.2,
+          "volumetric": 2.0
+        },
+        "fog": {
+          "density": 0.02,
+          "albedo": "#8796c8",
+          "emission": "#0b1124",
+          "emission_energy": 0.6,
+          "anisotropy": 0.55
+        },
+        "glow": [
+          1.0,
+          0.08,
+          1.0
+        ],
+        "grade": [
+          1.0,
+          1.1,
+          1.18
+        ],
+        "lamp_scale": 1.25,
+        "lamp_fog": 2.0,
+        "emit_scale": 1.0,
+        "shaft_alpha": 0.1,
+        "volumetric_beams": true,
+        "lamp_shadows": true,
+        "compat": {
+          "background": "#1c1a30",
+          "fog_color": "#3a4a78",
+          "fog_energy": 0.48,
+          "sun_scatter": 0.1,
+          "fog_density": 0.0025,
+          "fog_height": 2.0,
+          "fog_height_density": 0.05,
+          "shaft_alpha": 0.18,
+          "grade": [
+            0.9,
+            1.12,
+            1.15
+          ]
+        }
+      },
+      "dusk": {
+        "background": "#2e2640",
+        "ambient": [
+          "#6c6c9c",
+          0.9
+        ],
+        "tonemap": "aces",
+        "exposure": 1.0,
+        "key": {
+          "color": "#ffc490",
+          "energy": 2.1,
+          "pitch": 45.0,
+          "yaw": 70.0,
+          "angular": 2.0,
+          "volumetric": 5.0,
+          "shadow_blur": 1.5
+        },
+        "fog": {
+          "density": 0.02,
+          "albedo": "#e8c8b8",
+          "emission": "#140f22",
+          "emission_energy": 0.15,
+          "anisotropy": 0.65
+        },
+        "glow": [
+          0.9,
+          0.1,
+          1.0
+        ],
+        "grade": [
+          1.0,
+          1.06,
+          1.05
+        ],
+        "lamp_scale": 0.8,
+        "lamp_fog": 1.2,
+        "emit_scale": 0.85,
+        "shaft_alpha": 0.08,
+        "volumetric_beams": true,
+        "lamp_shadows": false,
+        "compat": {
+          "background": "#4a3640",
+          "fog_color": "#d8905a",
+          "fog_energy": 0.64,
+          "sun_scatter": 0.3,
+          "fog_density": 0.0025,
+          "fog_height": 2.0,
+          "fog_height_density": 0.05,
+          "shaft_alpha": 0.12,
+          "grade": [
+            0.82,
+            1.15,
+            1.25
+          ]
+        }
+      },
+      "day": {
+        "background": "#9fb6d6",
+        "ambient": [
+          "#9fb2d8",
+          0.75
+        ],
+        "tonemap": "aces",
+        "exposure": 1.0,
+        "key": {
+          "color": "#fff0d4",
+          "energy": 3.2,
+          "pitch": 42.0,
+          "yaw": 50.0,
+          "angular": 1.4,
+          "volumetric": 1.6
+        },
+        "fog": {
+          "density": 0.012,
+          "albedo": "#f2f4ff",
+          "emission": "#000000",
+          "emission_energy": 0.0,
+          "anisotropy": 0.6
+        },
+        "glow": [
+          0.7,
+          0.05,
+          1.3
+        ],
+        "grade": [
+          1.04,
+          1.06,
+          1.22
+        ],
+        "lamp_scale": 0.0,
+        "lamp_fog": 0.0,
+        "emit_scale": 0.35,
+        "shaft_alpha": 0.12,
+        "volumetric_beams": true,
+        "lamp_shadows": false,
+        "compat": {
+          "background": "#8aa6c0",
+          "fog_color": "#e8ecef",
+          "fog_energy": 0.72,
+          "sun_scatter": 0.2,
+          "fog_density": 0.002,
+          "fog_height": 2.0,
+          "fog_height_density": 0.04,
+          "shaft_alpha": 0.2,
+          "grade": [
+            0.84,
+            1.12,
+            1.15
+          ]
+        }
+      }
+    },
+    "beams": {
+      "height": 11.0,
+      "width": 2.6,
+      "shaft_height": 20.0,
+      "groups": [
+        {
+          "id": "back_canopy",
+          "shape": "rect",
+          "shade": [
+            -30.0,
+            -18.0,
+            30.0,
+            -5.5
+          ],
+          "holes": [
+            [
+              -5.0,
+              -9.0
+            ],
+            [
+              3.5,
+              -10.0
+            ],
+            [
+              -13.0,
+              -7.5
+            ],
+            [
+              12.5,
+              -8.0
+            ],
+            [
+              -24.0,
+              -8.5
+            ],
+            [
+              22.0,
+              -8.5
+            ],
+            [
+              -0.5,
+              -12.5
+            ]
+          ]
+        },
+        {
+          "id": "tree_west",
+          "shade": [
+            -17.0,
+            -4.0,
+            -3.5,
+            7.5
+          ],
+          "holes": [
+            [
+              -10.0,
+              0.0
+            ],
+            [
+              -6.5,
+              4.0
+            ],
+            [
+              -13.5,
+              3.5
+            ]
+          ]
+        },
+        {
+          "id": "tree_east",
+          "shade": [
+            6.0,
+            1.0,
+            17.0,
+            8.5
+          ],
+          "holes": [
+            [
+              10.5,
+              4.5
+            ],
+            [
+              14.0,
+              2.5
+            ]
+          ]
+        }
+      ]
+    },
+    "fog_box": [
+      -32.0,
+      -1.0,
+      -22.0,
+      32.0,
+      14.0,
+      10.0
+    ],
+    "ssao": {
+      "radius": 1.4,
+      "intensity": 2.2,
+      "power": 1.6
+    },
+    "ssil": {
+      "radius": 4.0,
+      "intensity": 0.8
+    },
+    "dof": {
+      "far_offset": 3.0,
+      "far_transition": 6.0,
+      "near_offset": 6.0,
+      "near_transition": 5.0,
+      "amount": 0.15
+    },
+    "surface": {
+      "_default": [
+        0.6,
+        0.9
+      ],
+      "cobble": [
+        1.4,
+        0.55
+      ],
+      "flag": [
+        1.0,
+        0.6
+      ],
+      "ashlar": [
+        1.1,
+        0.85
+      ],
+      "ashlar_dark": [
+        1.1,
+        0.85
+      ],
+      "rock": [
+        1.3,
+        0.95
+      ],
+      "wood": [
+        0.9,
+        0.8
+      ],
+      "doorwood": [
+        1.0,
+        0.75
+      ],
+      "plaster": [
+        0.5,
+        0.95
+      ],
+      "roof": [
+        1.2,
+        0.7
+      ],
+      "trim": [
+        0.8,
+        0.7
+      ],
+      "iron": [
+        0.6,
+        0.45
+      ],
+      "rail": [
+        0.4,
+        0.45
+      ],
+      "grass": [
+        0.8,
+        0.95
+      ],
+      "soil": [
+        0.8,
+        0.95
+      ],
+      "leaf": [
+        1.0,
+        0.8
+      ],
+      "leaf_dark": [
+        1.0,
+        0.8
+      ],
+      "notice": [
+        0.3,
+        0.9
+      ],
+      "barrel": [
+        0.6,
+        0.75
+      ],
+      "crate": [
+        0.6,
+        0.8
+      ],
+      "straw": [
+        0.5,
+        0.95
+      ],
+      "cloth": [
+        0.4,
+        0.95
+      ]
+    },
+    "particles": [
+      {
+        "id": "motes",
+        "box": [
+          -27.0,
+          0.4,
+          -14.0,
+          27.0,
+          7.0,
+          8.0
+        ],
+        "amount": 70,
+        "color": "#ffe9c2",
+        "size": 0.05,
+        "energy": 1.4,
+        "life": 9.0,
+        "speed": 0.1,
+        "rise": 0.04,
+        "turbulence": 0.6,
+        "presets": [
+          "dusk",
+          "day"
+        ]
+      },
+      {
+        "id": "fireflies",
+        "box": [
+          -27.0,
+          0.3,
+          -6.0,
+          27.0,
+          2.6,
+          7.0
+        ],
+        "amount": 45,
+        "color": "#d8ff7a",
+        "size": 0.05,
+        "energy": 3.0,
+        "life": 6.0,
+        "speed": 0.3,
+        "rise": 0.0,
+        "turbulence": 1.4,
+        "presets": [
+          "night",
+          "dusk"
+        ]
+      },
+      {
+        "id": "forge_embers",
+        "box": [
+          -19.6,
+          0.8,
+          -6.6,
+          -16.4,
+          2.2,
+          -4.4
+        ],
+        "amount": 50,
+        "color": "#ff8a2c",
+        "size": 0.05,
+        "energy": 4.0,
+        "life": 2.4,
+        "speed": 0.4,
+        "rise": 1.6,
+        "turbulence": 0.9,
+        "presets": []
+      },
+      {
+        "id": "chimney_embers",
+        "box": [
+          -15.4,
+          9.0,
+          -12.1,
+          -14.2,
+          9.4,
+          -10.9
+        ],
+        "amount": 30,
+        "color": "#ff9a3c",
+        "size": 0.05,
+        "energy": 4.0,
+        "life": 3.0,
+        "speed": 0.3,
+        "rise": 1.8,
+        "turbulence": 1.0,
+        "presets": []
+      },
+      {
+        "id": "gate_sparks",
+        "box": [
+          -1.6,
+          1.4,
+          -14.4,
+          1.6,
+          5.4,
+          -13.8
+        ],
+        "amount": 24,
+        "color": "#7fe6f2",
+        "size": 0.05,
+        "energy": 2.5,
+        "life": 3.5,
+        "speed": 0.15,
+        "rise": 0.5,
+        "turbulence": 0.8,
+        "presets": []
+      },
+      {
+        "id": "dragon_flame",
+        "box": [
+          -1.15,
+          2.4,
+          -1.25,
+          -0.65,
+          2.7,
+          -0.75
+        ],
+        "amount": 18,
+        "color": "#ffc048",
+        "size": 0.05,
+        "energy": 3.0,
+        "life": 1.2,
+        "speed": 0.15,
+        "rise": 1.2,
+        "turbulence": 0.6,
+        "presets": []
+      },
+      {
+        "id": "demon_flame",
+        "box": [
+          0.65,
+          2.4,
+          -1.25,
+          1.15,
+          2.7,
+          -0.75
+        ],
+        "amount": 18,
+        "color": "#ff3a48",
+        "size": 0.05,
+        "energy": 3.0,
+        "life": 1.2,
+        "speed": 0.15,
+        "rise": 1.2,
+        "turbulence": 0.6,
+        "presets": []
+      }
+    ],
+    "_doc_compat": "presets.<时段>.compat：Compatibility（Web）回退用。没有体积雾，用普通雾近似：background 背景色、fog_color/fog_energy 雾色与亮度、sun_scatter 朝主光方向的散射、fog_density 全局浓度、fog_height/fog_height_density 贴地高度雾；shaft_alpha 光束面片亮度（Forward+ 有体积光柱，回退下面片要更亮）。 grade 为回退专用的 [亮度, 对比, 饱和度]（回退下没有 SSAO，画面偏白）。"
+  },
+  "materials": {
+    "emit_energy": {
+      "lantern": 2.6,
+      "window": 1.5,
+      "door": 1.4,
+      "flame_dragon": 3.0,
+      "flame_demon": 3.0,
+      "furnace": 2.4
+    },
+    "alpha_cut": [
+      "rail"
+    ],
+    "emit_follow": {
+      "_doc": "自发光材质跟随某盏灯的闪烁一起明灭",
+      "furnace": "furnace_glow",
+      "flame_dragon": "flame_dragon",
+      "flame_demon": "flame_demon",
+      "door": "gate_glow"
+    }
+  },
+  "spawn": [
+    0.0,
+    2.6
+  ],
+  "player_sprite": {
+    "_doc": "2D 像素序列帧主角（HD-2D）：每格 frame 纹素，脚底在最底行、水平居中；pixel_size 米/纹素，与环境贴图 20 纹素/米一致。表的行 = 动作（anims.*.row），列 = columns[朝向] × stride + 帧号。由 art/hub-city/sprite_pipeline（Qwen-Image 2.1 锚点 → MiniMax H3 首尾帧原地动作 → BiRefNet → 锁色板像素化）生成。walk_speed/run_speed 为米/秒，按住 Shift 奔跑。",
+    "texture": "res://assets/hub_city/hero_sheet.png",
+    "frame": [
+      48,
+      64
+    ],
+    "pixel_size": 0.03125,
+    "columns": {
+      "front": 0,
+      "back": 1,
+      "left": 2,
+      "right": 3
+    },
+    "stride": 6,
+    "anims": {
+      "idle": {
+        "row": 0,
+        "frames": 4,
+        "fps": 4
+      },
+      "walk": {
+        "row": 1,
+        "frames": 6,
+        "fps": 10
+      },
+      "run": {
+        "row": 2,
+        "frames": 6,
+        "fps": 14
+      }
+    },
+    "fidgets": {
+      "texture": "res://assets/hub_city/hero_fidget_sheet.png",
+      "frame": [
+        48,
+        64
+      ],
+      "stride": 32,
+      "delay_range": [
+        6.0,
+        12.0
+      ],
+      "anims": {
+        "hair": {
+          "row_base": 0,
+          "frames": 24,
+          "fps": 8
+        },
+        "kick": {
+          "row_base": 4,
+          "frames": 24,
+          "fps": 8
+        },
+        "stretch": {
+          "row_base": 8,
+          "frames": 32,
+          "fps": 8
+        }
+      }
+    },
+    "walk_speed": 3.2,
+    "run_speed": 6.0,
+    "shadow": {
+      "_doc": "主角投影：当前帧剪影压成半透明黑色铺在地面，沿主光方向投出（地面偏移 = 高度 × 水平分量 / 竖直分量），长度上限 max_len 倍身高；alpha 按时段主光强度缩放（主光 2.0 以上为满值，夜里月光减半）；剪影按人物正对太阳处理，侧光下才不会压成一条线。脚下 blob 暗斑保留做接触阴影。",
+      "alpha": 0.8,
+      "max_len": 1.6
+    }
+  },
+  "walk_bounds": {
+    "x": [
+      -26.5,
+      26.5
+    ],
+    "z": [
+      -15.0,
+      4.3
+    ]
+  },
+  "ground": [
+    {
+      "id": "ground_back",
+      "rect": [
+        -36.0,
+        -15.0,
+        36.0,
+        -6.0
+      ],
+      "color": "#3b3735",
+      "mat": "cobble"
+    },
+    {
+      "id": "ground_plaza",
+      "rect": [
+        -36.0,
+        -6.0,
+        36.0,
+        -1.6
+      ],
+      "color": "#4a4440",
+      "mat": "cobble"
+    },
+    {
+      "id": "ground_mid_w",
+      "rect": [
+        -36.0,
+        -1.6,
+        21.2,
+        4.4
+      ],
+      "color": "#4a4440",
+      "mat": "cobble"
+    },
+    {
+      "id": "ground_mid_e",
+      "rect": [
+        27.2,
+        -1.6,
+        36.0,
+        4.4
+      ],
+      "color": "#4a4440",
+      "mat": "cobble"
+    },
+    {
+      "id": "lawn_n",
+      "rect": [
+        21.2,
+        -1.6,
+        27.2,
+        -0.2
+      ],
+      "color": "#456530",
+      "mat": "grass"
+    },
+    {
+      "id": "lawn_s",
+      "rect": [
+        21.2,
+        3.0,
+        27.2,
+        4.4
+      ],
+      "color": "#456530",
+      "mat": "grass"
+    },
+    {
+      "id": "lawn_w",
+      "rect": [
+        21.2,
+        -0.2,
+        22.0,
+        3.0
+      ],
+      "color": "#456530",
+      "mat": "grass"
+    },
+    {
+      "id": "lawn_e",
+      "rect": [
+        26.4,
+        -0.2,
+        27.2,
+        3.0
+      ],
+      "color": "#456530",
+      "mat": "grass"
+    },
+    {
+      "id": "ground_bank",
+      "rect": [
+        -36.0,
+        4.4,
+        36.0,
+        9.6
+      ],
+      "color": "#456530",
+      "mat": "grass"
+    }
+  ],
+  "boxes": [
+    {
+      "id": "cliff",
+      "name": "崖壁",
+      "kind": "solid",
+      "pos": [
+        0.0,
+        -17.0
+      ],
+      "size": [
+        76.0,
+        4.0,
+        16.0
+      ],
+      "color": "#2a3040",
+      "mat": "rock"
+    },
+    {
+      "id": "gate",
+      "name": "回廊之门",
+      "kind": "solid",
+      "pos": [
+        0.0,
+        -13.5
+      ],
+      "size": [
+        6.4,
+        3.0,
+        7.0
+      ],
+      "y0": 1.2,
+      "color": "#59606f",
+      "mat": "ashlar"
+    },
+    {
+      "id": "gate_door",
+      "name": "门洞",
+      "kind": "deco",
+      "pos": [
+        0.0,
+        -14.9
+      ],
+      "size": [
+        3.2,
+        0.1,
+        4.6
+      ],
+      "y0": 1.2,
+      "color": "#0d1320",
+      "mat": "door_emit"
+    },
+    {
+      "id": "terrace",
+      "name": "门前高台",
+      "kind": "solid",
+      "pos": [
+        0.0,
+        -9.5
+      ],
+      "size": [
+        16.0,
+        5.0,
+        1.2
+      ],
+      "color": "#474651",
+      "mat": "ashlar",
+      "top": "cobble"
+    },
+    {
+      "id": "stairs",
+      "name": "石阶",
+      "kind": "stairs",
+      "pos": [
+        0.0,
+        -5.8
+      ],
+      "size": [
+        5.0,
+        2.4,
+        1.2
+      ],
+      "steps": 4,
+      "color": "#5b5a63",
+      "mat": "ashlar",
+      "top": "flag"
+    },
+    {
+      "id": "stele",
+      "name": "门前石碑",
+      "kind": "solid",
+      "pos": [
+        -3.5,
+        -9.6
+      ],
+      "size": [
+        0.9,
+        0.4,
+        1.8
+      ],
+      "y0": 1.2,
+      "color": "#6a7184",
+      "mat": "ashlar_dark"
+    },
+    {
+      "id": "terrace_rail_l",
+      "name": "",
+      "kind": "solid",
+      "pos": [
+        -5.25,
+        -7.15
+      ],
+      "size": [
+        5.5,
+        0.25,
+        1.0
+      ],
+      "y0": 1.2,
+      "color": "#26252b",
+      "mat": "rail"
+    },
+    {
+      "id": "terrace_rail_r",
+      "name": "",
+      "kind": "solid",
+      "pos": [
+        5.25,
+        -7.15
+      ],
+      "size": [
+        5.5,
+        0.25,
+        1.0
+      ],
+      "y0": 1.2,
+      "color": "#26252b",
+      "mat": "rail"
+    },
+    {
+      "id": "gate_pillar_l",
+      "name": "",
+      "kind": "solid",
+      "pos": [
+        -8.6,
+        -7.4
+      ],
+      "size": [
+        1.6,
+        1.6,
+        4.6
+      ],
+      "color": "#59606f",
+      "mat": "ashlar"
+    },
+    {
+      "id": "gate_pillar_r",
+      "name": "",
+      "kind": "solid",
+      "pos": [
+        8.6,
+        -7.4
+      ],
+      "size": [
+        1.6,
+        1.6,
+        4.6
+      ],
+      "color": "#59606f",
+      "mat": "ashlar"
+    },
+    {
+      "id": "forge",
+      "name": "刀匠工坊",
+      "kind": "solid",
+      "pos": [
+        -18.0,
+        -10.0
+      ],
+      "size": [
+        10.0,
+        7.0,
+        6.0
+      ],
+      "color": "#6b5444",
+      "mat": "wood",
+      "top": "roof",
+      "kit": {
+        "plinth": 0.6,
+        "stories": [
+          3.0,
+          2.4
+        ],
+        "bay": 2.0,
+        "wall": "wood",
+        "front": [
+          "W P D P W",
+          "P W W W P"
+        ],
+        "side": [
+          "P W W P",
+          "P W W P"
+        ],
+        "roof": {
+          "type": "gable",
+          "h": 2.4,
+          "overhang": 0.6
+        },
+        "sign": {
+          "tex": "sign_forge",
+          "bay": 2
+        },
+        "lanterns": [
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "id": "forge_chimney",
+      "name": "",
+      "kind": "solid",
+      "pos": [
+        -14.8,
+        -11.5
+      ],
+      "size": [
+        1.4,
+        1.4,
+        9.0
+      ],
+      "color": "#4b3d33",
+      "mat": "ashlar"
+    },
+    {
+      "id": "anvil",
+      "name": "铁砧",
+      "kind": "prop",
+      "pos": [
+        -17.0,
+        -5.2
+      ],
+      "size": [
+        1.2,
+        0.7,
+        0.8
+      ],
+      "color": "#3a3a42",
+      "mat": "iron",
+      "model": "anvil"
+    },
+    {
+      "id": "dojo",
+      "name": "演武场",
+      "kind": "flat",
+      "pos": [
+        -18.0,
+        1.5
+      ],
+      "size": [
+        10.0,
+        6.0,
+        0.03
+      ],
+      "color": "#7d6f55",
+      "mat": "sand"
+    },
+    {
+      "id": "dummy_a",
+      "name": "木人",
+      "kind": "prop",
+      "pos": [
+        -20.0,
+        1.0
+      ],
+      "size": [
+        0.5,
+        0.5,
+        1.8
+      ],
+      "color": "#7a5a3a",
+      "mat": "wood",
+      "model": "dummy"
+    },
+    {
+      "id": "dummy_b",
+      "name": "木人",
+      "kind": "prop",
+      "pos": [
+        -16.5,
+        2.4
+      ],
+      "size": [
+        0.5,
+        0.5,
+        1.8
+      ],
+      "color": "#7a5a3a",
+      "mat": "wood",
+      "model": "dummy"
+    },
+    {
+      "id": "weapon_rack",
+      "name": "兵器架",
+      "kind": "prop",
+      "pos": [
+        -22.5,
+        1.5
+      ],
+      "size": [
+        0.5,
+        2.6,
+        1.8
+      ],
+      "color": "#5a4632",
+      "mat": "wood",
+      "model": "rack"
+    },
+    {
+      "id": "library",
+      "name": "藏经阁",
+      "kind": "solid",
+      "pos": [
+        18.0,
+        -10.0
+      ],
+      "size": [
+        10.0,
+        7.0,
+        8.0
+      ],
+      "color": "#4f4a5e",
+      "mat": "plaster",
+      "top": "roof",
+      "kit": {
+        "plinth": 0.8,
+        "stories": [
+          3.4,
+          3.8
+        ],
+        "bay": 2.0,
+        "wall": "plaster",
+        "front": [
+          "W W D W W",
+          "W W W W W"
+        ],
+        "side": [
+          "P W W P",
+          "P W W P"
+        ],
+        "roof": {
+          "type": "gable",
+          "h": 2.6,
+          "overhang": 0.6
+        },
+        "sign": {
+          "tex": "sign_library",
+          "bay": 2
+        },
+        "lanterns": [
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "id": "library_tower",
+      "name": "",
+      "kind": "solid",
+      "pos": [
+        21.0,
+        -11.0
+      ],
+      "size": [
+        3.6,
+        3.6,
+        12.5
+      ],
+      "color": "#433e53",
+      "mat": "plaster",
+      "top": "roof",
+      "kit": {
+        "plinth": 0.8,
+        "stories": [
+          3.9,
+          3.9,
+          3.9
+        ],
+        "bay": 1.8,
+        "wall": "plaster",
+        "front": [
+          "W W",
+          "W W",
+          "W W"
+        ],
+        "side": [
+          "W W",
+          "W W",
+          "W W"
+        ],
+        "roof": {
+          "type": "pyramid",
+          "h": 3.0,
+          "overhang": 0.5
+        }
+      }
+    },
+    {
+      "id": "bounty_board",
+      "name": "悬赏告示板",
+      "kind": "prop",
+      "pos": [
+        16.0,
+        -1.0
+      ],
+      "size": [
+        3.2,
+        0.5,
+        2.6
+      ],
+      "color": "#6e5536",
+      "mat": "wood",
+      "model": "board"
+    },
+    {
+      "id": "altar",
+      "name": "余烬祭坛",
+      "kind": "solid",
+      "pos": [
+        0.0,
+        -1.0
+      ],
+      "size": [
+        3.6,
+        3.6,
+        0.9
+      ],
+      "color": "#3d3a40",
+      "mat": "ashlar",
+      "top": "flag"
+    },
+    {
+      "id": "brazier_dragon",
+      "name": "",
+      "kind": "solid",
+      "pos": [
+        -0.9,
+        -1.0
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.7
+      ],
+      "y0": 0.9,
+      "color": "#c9a04f",
+      "mat": "iron"
+    },
+    {
+      "id": "brazier_demon",
+      "name": "",
+      "kind": "solid",
+      "pos": [
+        0.9,
+        -1.0
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.7
+      ],
+      "y0": 0.9,
+      "color": "#a8403f",
+      "mat": "iron"
+    },
+    {
+      "id": "house_l",
+      "name": "民居",
+      "kind": "solid",
+      "pos": [
+        -25.5,
+        -9.0
+      ],
+      "size": [
+        5.0,
+        8.0,
+        7.0
+      ],
+      "color": "#3f3833",
+      "mat": "plaster",
+      "top": "roof",
+      "kit": {
+        "plinth": 0.6,
+        "stories": [
+          3.2,
+          3.2
+        ],
+        "bay": 2.5,
+        "wall": "plaster",
+        "front": [
+          "D W",
+          "W W"
+        ],
+        "side": [
+          "W P W",
+          "W P W"
+        ],
+        "roof": {
+          "type": "gable",
+          "h": 2.0,
+          "overhang": 0.5
+        }
+      }
+    },
+    {
+      "id": "house_r",
+      "name": "民居",
+      "kind": "solid",
+      "pos": [
+        25.5,
+        -9.0
+      ],
+      "size": [
+        5.0,
+        8.0,
+        7.0
+      ],
+      "color": "#3a3546",
+      "mat": "plaster",
+      "top": "roof",
+      "kit": {
+        "plinth": 0.6,
+        "stories": [
+          3.2,
+          3.2
+        ],
+        "bay": 2.5,
+        "wall": "plaster",
+        "front": [
+          "W D",
+          "W W"
+        ],
+        "side": [
+          "W P W",
+          "W P W"
+        ],
+        "roof": {
+          "type": "gable",
+          "h": 2.0,
+          "overhang": 0.5
+        }
+      }
+    },
+    {
+      "id": "tree_a",
+      "name": "",
+      "kind": "tree",
+      "pos": [
+        -11.0,
+        -6.5
+      ],
+      "size": [
+        3.2,
+        3.2,
+        5.0
+      ],
+      "color": "#1d2d29",
+      "mat": "leaf",
+      "model": "broadleaf"
+    },
+    {
+      "id": "tree_b",
+      "name": "",
+      "kind": "tree",
+      "pos": [
+        11.0,
+        -6.5
+      ],
+      "size": [
+        3.2,
+        3.2,
+        5.0
+      ],
+      "color": "#1d2d29",
+      "mat": "leaf",
+      "model": "broadleaf"
+    },
+    {
+      "id": "tree_c",
+      "name": "",
+      "kind": "tree",
+      "pos": [
+        -24.0,
+        -3.0
+      ],
+      "size": [
+        3.0,
+        3.0,
+        5.2
+      ],
+      "color": "#1d2d29",
+      "mat": "leaf",
+      "model": "broadleaf"
+    },
+    {
+      "id": "tree_d",
+      "name": "",
+      "kind": "tree",
+      "pos": [
+        24.0,
+        -3.0
+      ],
+      "size": [
+        3.0,
+        3.0,
+        5.2
+      ],
+      "color": "#1d2d29",
+      "mat": "leaf",
+      "model": "broadleaf"
+    },
+    {
+      "id": "lamp_a",
+      "name": "",
+      "kind": "lamp",
+      "pos": [
+        -9.0,
+        -4.5
+      ],
+      "size": [
+        0.25,
+        0.25,
+        3.4
+      ],
+      "color": "#26252b",
+      "mat": "iron"
+    },
+    {
+      "id": "lamp_b",
+      "name": "",
+      "kind": "lamp",
+      "pos": [
+        9.0,
+        -4.5
+      ],
+      "size": [
+        0.25,
+        0.25,
+        3.4
+      ],
+      "color": "#26252b",
+      "mat": "iron"
+    },
+    {
+      "id": "lamp_c",
+      "name": "",
+      "kind": "lamp",
+      "pos": [
+        -5.0,
+        3.0
+      ],
+      "size": [
+        0.25,
+        0.25,
+        3.4
+      ],
+      "color": "#26252b",
+      "mat": "iron"
+    },
+    {
+      "id": "lamp_d",
+      "name": "",
+      "kind": "lamp",
+      "pos": [
+        5.0,
+        3.0
+      ],
+      "size": [
+        0.25,
+        0.25,
+        3.4
+      ],
+      "color": "#26252b",
+      "mat": "iron"
+    },
+    {
+      "id": "lamp_e",
+      "name": "",
+      "kind": "lamp",
+      "pos": [
+        -13.0,
+        3.0
+      ],
+      "size": [
+        0.25,
+        0.25,
+        3.4
+      ],
+      "color": "#26252b",
+      "mat": "iron"
+    },
+    {
+      "id": "lamp_f",
+      "name": "",
+      "kind": "lamp",
+      "pos": [
+        13.0,
+        3.0
+      ],
+      "size": [
+        0.25,
+        0.25,
+        3.4
+      ],
+      "color": "#26252b",
+      "mat": "iron"
+    },
+    {
+      "id": "lamp_g",
+      "name": "",
+      "kind": "lamp",
+      "pos": [
+        -23.0,
+        -4.5
+      ],
+      "size": [
+        0.25,
+        0.25,
+        3.4
+      ],
+      "color": "#26252b",
+      "mat": "iron"
+    },
+    {
+      "id": "lamp_h",
+      "name": "",
+      "kind": "lamp",
+      "pos": [
+        23.0,
+        -4.5
+      ],
+      "size": [
+        0.25,
+        0.25,
+        3.4
+      ],
+      "color": "#26252b",
+      "mat": "iron"
+    },
+    {
+      "id": "pond",
+      "name": "池塘",
+      "kind": "canal",
+      "pos": [
+        24.2,
+        1.4
+      ],
+      "size": [
+        4.4,
+        3.2,
+        0.8
+      ],
+      "water_y": -0.25,
+      "mat": "ashlar_dark"
+    },
+    {
+      "id": "path_center",
+      "kind": "flat",
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "size": [
+        4.2,
+        9.2,
+        0.03
+      ],
+      "mat": "flag"
+    },
+    {
+      "id": "path_forge",
+      "kind": "flat",
+      "pos": [
+        -10.8,
+        -3.8
+      ],
+      "size": [
+        17.4,
+        1.6,
+        0.03
+      ],
+      "mat": "flag"
+    },
+    {
+      "id": "path_library",
+      "kind": "flat",
+      "pos": [
+        10.8,
+        -3.8
+      ],
+      "size": [
+        17.4,
+        1.6,
+        0.03
+      ],
+      "mat": "flag"
+    },
+    {
+      "id": "bed_a",
+      "name": "花坛",
+      "kind": "bed",
+      "pos": [
+        -11.3,
+        -6.5
+      ],
+      "size": [
+        3.4,
+        2.2,
+        0.35
+      ],
+      "mat": "ashlar",
+      "top": "grass"
+    },
+    {
+      "id": "bed_b",
+      "name": "花坛",
+      "kind": "bed",
+      "pos": [
+        11.3,
+        -6.5
+      ],
+      "size": [
+        3.4,
+        2.2,
+        0.35
+      ],
+      "mat": "ashlar",
+      "top": "grass"
+    },
+    {
+      "id": "bed_c",
+      "name": "花坛",
+      "kind": "bed",
+      "pos": [
+        -24.5,
+        -2.6
+      ],
+      "size": [
+        2.6,
+        2.2,
+        0.35
+      ],
+      "mat": "ashlar",
+      "top": "grass"
+    },
+    {
+      "id": "bed_d",
+      "name": "花坛",
+      "kind": "bed",
+      "pos": [
+        24.5,
+        -2.6
+      ],
+      "size": [
+        2.6,
+        2.2,
+        0.35
+      ],
+      "mat": "ashlar",
+      "top": "grass"
+    },
+    {
+      "id": "bed_library",
+      "name": "花坛",
+      "kind": "bed",
+      "pos": [
+        14.2,
+        -5.8
+      ],
+      "size": [
+        2.0,
+        1.0,
+        0.35
+      ],
+      "mat": "ashlar",
+      "top": "soil"
+    },
+    {
+      "id": "bush_a",
+      "kind": "bush",
+      "pos": [
+        -4.6,
+        -6.4
+      ],
+      "size": [
+        2.0,
+        0.8,
+        0.8
+      ],
+      "mat": "leaf"
+    },
+    {
+      "id": "bush_b",
+      "kind": "bush",
+      "pos": [
+        4.6,
+        -6.4
+      ],
+      "size": [
+        2.0,
+        0.8,
+        0.8
+      ],
+      "mat": "leaf"
+    },
+    {
+      "id": "bush_c",
+      "kind": "bush",
+      "pos": [
+        21.3,
+        -6.0
+      ],
+      "size": [
+        1.4,
+        0.7,
+        0.8
+      ],
+      "mat": "leaf"
+    },
+    {
+      "id": "hedge_w",
+      "name": "树篱",
+      "kind": "hedge",
+      "pos": [
+        -28.0,
+        1.0
+      ],
+      "size": [
+        1.4,
+        7.0,
+        1.3
+      ],
+      "mat": "leaf_dark"
+    },
+    {
+      "id": "hedge_e",
+      "name": "树篱",
+      "kind": "hedge",
+      "pos": [
+        28.0,
+        1.0
+      ],
+      "size": [
+        1.4,
+        7.0,
+        1.3
+      ],
+      "mat": "leaf_dark"
+    },
+    {
+      "id": "tree_e",
+      "kind": "tree",
+      "model": "broadleaf",
+      "pos": [
+        -28.6,
+        -4.2
+      ],
+      "size": [
+        4.0,
+        4.0,
+        6.5
+      ],
+      "mat": "leaf"
+    },
+    {
+      "id": "tree_f",
+      "kind": "tree",
+      "model": "broadleaf",
+      "pos": [
+        28.6,
+        -4.2
+      ],
+      "size": [
+        4.0,
+        4.0,
+        6.5
+      ],
+      "mat": "leaf"
+    },
+    {
+      "id": "tree_g",
+      "kind": "tree",
+      "model": "broadleaf",
+      "pos": [
+        -33.5,
+        -1.0
+      ],
+      "size": [
+        4.5,
+        4.5,
+        7.0
+      ],
+      "mat": "leaf"
+    },
+    {
+      "id": "tree_h",
+      "kind": "tree",
+      "model": "broadleaf",
+      "pos": [
+        33.5,
+        -1.0
+      ],
+      "size": [
+        4.5,
+        4.5,
+        7.0
+      ],
+      "mat": "leaf"
+    },
+    {
+      "id": "tree_i",
+      "kind": "tree",
+      "model": "broadleaf",
+      "pos": [
+        -32.0,
+        3.6
+      ],
+      "size": [
+        3.6,
+        3.6,
+        5.5
+      ],
+      "mat": "leaf"
+    },
+    {
+      "id": "tree_j",
+      "kind": "tree",
+      "model": "broadleaf",
+      "pos": [
+        32.0,
+        3.6
+      ],
+      "size": [
+        3.6,
+        3.6,
+        5.5
+      ],
+      "mat": "leaf"
+    },
+    {
+      "id": "furnace",
+      "name": "炉口",
+      "kind": "prop",
+      "model": "furnace",
+      "pos": [
+        -20.8,
+        -5.8
+      ],
+      "size": [
+        1.4,
+        1.0,
+        1.6
+      ],
+      "mat": "ashlar"
+    },
+    {
+      "id": "barrel_a",
+      "kind": "prop",
+      "model": "barrel",
+      "pos": [
+        -22.4,
+        -5.6
+      ],
+      "size": [
+        0.6,
+        0.6,
+        0.9
+      ],
+      "mat": "barrel"
+    },
+    {
+      "id": "barrel_b",
+      "kind": "prop",
+      "model": "barrel",
+      "pos": [
+        -21.9,
+        -4.8
+      ],
+      "size": [
+        0.6,
+        0.6,
+        0.9
+      ],
+      "mat": "barrel"
+    },
+    {
+      "id": "crate_a",
+      "kind": "prop",
+      "model": "crate",
+      "pos": [
+        -12.4,
+        -5.9
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "mat": "crate"
+    },
+    {
+      "id": "sacks_a",
+      "kind": "prop",
+      "model": "sacks",
+      "pos": [
+        -14.3,
+        -5.9
+      ],
+      "size": [
+        1.2,
+        0.6,
+        0.5
+      ],
+      "mat": "cloth"
+    },
+    {
+      "id": "crate_b",
+      "kind": "prop",
+      "model": "crate",
+      "pos": [
+        12.6,
+        -4.9
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "mat": "crate"
+    },
+    {
+      "id": "bench_a",
+      "name": "长凳",
+      "kind": "prop",
+      "model": "bench",
+      "pos": [
+        -6.5,
+        2.0
+      ],
+      "size": [
+        1.8,
+        0.5,
+        0.5
+      ],
+      "mat": "wood"
+    },
+    {
+      "id": "bench_b",
+      "name": "长凳",
+      "kind": "prop",
+      "model": "bench",
+      "pos": [
+        6.5,
+        2.0
+      ],
+      "size": [
+        1.8,
+        0.5,
+        0.5
+      ],
+      "mat": "wood"
+    },
+    {
+      "id": "house_l2",
+      "name": "民居",
+      "kind": "solid",
+      "pos": [
+        -31.5,
+        -9.5
+      ],
+      "size": [
+        5.0,
+        7.0,
+        6.6
+      ],
+      "color": "#3f3833",
+      "mat": "plaster",
+      "top": "roof",
+      "kit": {
+        "plinth": 0.6,
+        "stories": [
+          3.0,
+          3.0
+        ],
+        "bay": 2.5,
+        "wall": "plaster",
+        "front": [
+          "D W",
+          "W W"
+        ],
+        "side": [
+          "W P W",
+          "W P W"
+        ],
+        "roof": {
+          "type": "gable",
+          "h": 2.0,
+          "overhang": 0.5
+        }
+      }
+    },
+    {
+      "id": "house_r2",
+      "name": "民居",
+      "kind": "solid",
+      "pos": [
+        31.5,
+        -9.5
+      ],
+      "size": [
+        5.0,
+        7.0,
+        6.6
+      ],
+      "color": "#3a3546",
+      "mat": "plaster",
+      "top": "roof",
+      "kit": {
+        "plinth": 0.6,
+        "stories": [
+          3.0,
+          3.0
+        ],
+        "bay": 2.5,
+        "wall": "plaster",
+        "front": [
+          "W D",
+          "W W"
+        ],
+        "side": [
+          "W P W",
+          "W P W"
+        ],
+        "roof": {
+          "type": "gable",
+          "h": 2.0,
+          "overhang": 0.5
+        }
+      }
+    },
+    {
+      "id": "fore_rail",
+      "name": "前景石栏",
+      "kind": "fore",
+      "pos": [
+        0.0,
+        7.0
+      ],
+      "size": [
+        56.0,
+        0.6,
+        1.1
+      ],
+      "color": "#3a3640",
+      "mat": "ashlar_dark"
+    },
+    {
+      "id": "fore_post_1",
+      "name": "",
+      "kind": "fore",
+      "pos": [
+        -24.0,
+        7.0
+      ],
+      "size": [
+        0.9,
+        0.9,
+        1.7
+      ],
+      "color": "#2f2c35",
+      "mat": "ashlar_dark"
+    },
+    {
+      "id": "fore_post_2",
+      "name": "",
+      "kind": "fore",
+      "pos": [
+        -16.0,
+        7.0
+      ],
+      "size": [
+        0.9,
+        0.9,
+        1.7
+      ],
+      "color": "#2f2c35",
+      "mat": "ashlar_dark"
+    },
+    {
+      "id": "fore_post_3",
+      "name": "",
+      "kind": "fore",
+      "pos": [
+        -8.0,
+        7.0
+      ],
+      "size": [
+        0.9,
+        0.9,
+        1.7
+      ],
+      "color": "#2f2c35",
+      "mat": "ashlar_dark"
+    },
+    {
+      "id": "fore_post_4",
+      "name": "",
+      "kind": "fore",
+      "pos": [
+        0.0,
+        7.0
+      ],
+      "size": [
+        0.9,
+        0.9,
+        1.7
+      ],
+      "color": "#2f2c35",
+      "mat": "ashlar_dark"
+    },
+    {
+      "id": "fore_post_5",
+      "name": "",
+      "kind": "fore",
+      "pos": [
+        8.0,
+        7.0
+      ],
+      "size": [
+        0.9,
+        0.9,
+        1.7
+      ],
+      "color": "#2f2c35",
+      "mat": "ashlar_dark"
+    },
+    {
+      "id": "fore_post_6",
+      "name": "",
+      "kind": "fore",
+      "pos": [
+        16.0,
+        7.0
+      ],
+      "size": [
+        0.9,
+        0.9,
+        1.7
+      ],
+      "color": "#2f2c35",
+      "mat": "ashlar_dark"
+    },
+    {
+      "id": "fore_post_7",
+      "name": "",
+      "kind": "fore",
+      "pos": [
+        24.0,
+        7.0
+      ],
+      "size": [
+        0.9,
+        0.9,
+        1.7
+      ],
+      "color": "#2f2c35",
+      "mat": "ashlar_dark"
+    }
+  ],
+  "lights": [
+    {
+      "id": "lamp_a",
+      "pos": [
+        -9.0,
+        3.5,
+        -4.5
+      ],
+      "color": "#ffcf7a",
+      "range": 6.5,
+      "energy": 3.0,
+      "flicker": [
+        0.05,
+        3.0
+      ]
+    },
+    {
+      "id": "lamp_b",
+      "pos": [
+        9.0,
+        3.5,
+        -4.5
+      ],
+      "color": "#ffcf7a",
+      "range": 6.5,
+      "energy": 3.0,
+      "flicker": [
+        0.05,
+        3.0
+      ]
+    },
+    {
+      "id": "lamp_c",
+      "pos": [
+        -5.0,
+        3.5,
+        3.0
+      ],
+      "color": "#ffcf7a",
+      "range": 6.5,
+      "energy": 3.0,
+      "flicker": [
+        0.05,
+        3.0
+      ]
+    },
+    {
+      "id": "lamp_d",
+      "pos": [
+        5.0,
+        3.5,
+        3.0
+      ],
+      "color": "#ffcf7a",
+      "range": 6.5,
+      "energy": 3.0,
+      "flicker": [
+        0.05,
+        3.0
+      ]
+    },
+    {
+      "id": "lamp_e",
+      "pos": [
+        -13.0,
+        3.5,
+        3.0
+      ],
+      "color": "#ffcf7a",
+      "range": 6.5,
+      "energy": 3.0,
+      "flicker": [
+        0.05,
+        3.0
+      ]
+    },
+    {
+      "id": "lamp_f",
+      "pos": [
+        13.0,
+        3.5,
+        3.0
+      ],
+      "color": "#ffcf7a",
+      "range": 6.5,
+      "energy": 3.0,
+      "flicker": [
+        0.05,
+        3.0
+      ]
+    },
+    {
+      "id": "lamp_g",
+      "pos": [
+        -23.0,
+        3.5,
+        -4.5
+      ],
+      "color": "#ffcf7a",
+      "range": 6.5,
+      "energy": 3.0,
+      "flicker": [
+        0.05,
+        3.0
+      ]
+    },
+    {
+      "id": "lamp_h",
+      "pos": [
+        23.0,
+        3.5,
+        -4.5
+      ],
+      "color": "#ffcf7a",
+      "range": 6.5,
+      "energy": 3.0,
+      "flicker": [
+        0.05,
+        3.0
+      ]
+    },
+    {
+      "id": "forge_door",
+      "pos": [
+        -18.0,
+        1.6,
+        -6.0
+      ],
+      "color": "#ff8a3d",
+      "range": 7.0,
+      "energy": 2.2,
+      "flicker": [
+        0.15,
+        6.0
+      ]
+    },
+    {
+      "id": "anvil_coals",
+      "pos": [
+        -17.0,
+        1.0,
+        -5.3
+      ],
+      "color": "#ff7a2a",
+      "range": 3.0,
+      "energy": 1.4,
+      "flicker": [
+        0.2,
+        7.0
+      ]
+    },
+    {
+      "id": "flame_dragon",
+      "pos": [
+        -0.9,
+        2.7,
+        -1.0
+      ],
+      "color": "#edc167",
+      "range": 6.0,
+      "energy": 1.3,
+      "flicker": [
+        0.25,
+        9.0
+      ]
+    },
+    {
+      "id": "flame_demon",
+      "pos": [
+        0.9,
+        2.7,
+        -1.0
+      ],
+      "color": "#ff4d55",
+      "range": 6.0,
+      "energy": 1.3,
+      "flicker": [
+        0.25,
+        9.0
+      ]
+    },
+    {
+      "id": "gate_glow",
+      "pos": [
+        0.0,
+        4.0,
+        -11.4
+      ],
+      "color": "#8ee3ea",
+      "range": 8.0,
+      "energy": 2.0,
+      "flicker": [
+        0.18,
+        0.8
+      ]
+    },
+    {
+      "id": "library_window_a",
+      "pos": [
+        16.0,
+        4.5,
+        -6.0
+      ],
+      "color": "#ffe2a8",
+      "range": 4.0,
+      "energy": 1.2,
+      "flicker": [
+        0.08,
+        3.0
+      ]
+    },
+    {
+      "id": "library_window_b",
+      "pos": [
+        20.0,
+        5.5,
+        -6.0
+      ],
+      "color": "#ffe2a8",
+      "range": 4.0,
+      "energy": 1.2,
+      "flicker": [
+        0.08,
+        3.0
+      ]
+    },
+    {
+      "id": "board_lantern",
+      "pos": [
+        16.0,
+        2.9,
+        -0.4
+      ],
+      "color": "#e4be73",
+      "range": 4.0,
+      "energy": 1.4,
+      "flicker": [
+        0.1,
+        4.0
+      ]
+    },
+    {
+      "id": "furnace_glow",
+      "pos": [
+        -20.8,
+        0.6,
+        -5.0
+      ],
+      "color": "#ff7a2a",
+      "range": 3.5,
+      "energy": 1.6,
+      "flicker": [
+        0.3,
+        11.0
+      ]
+    }
+  ],
+  "points": [
+    {
+      "id": "forge",
+      "tab": 0,
+      "name": "刀匠工坊",
+      "pos": [
+        -17.0,
+        -4.2
+      ]
+    },
+    {
+      "id": "dojo",
+      "tab": 2,
+      "name": "演武场",
+      "pos": [
+        -18.0,
+        3.4
+      ]
+    },
+    {
+      "id": "altar",
+      "tab": 1,
+      "name": "余烬祭坛",
+      "pos": [
+        0.0,
+        1.4
+      ]
+    },
+    {
+      "id": "stele",
+      "tab": 3,
+      "name": "门前石碑",
+      "pos": [
+        -3.5,
+        -8.6
+      ]
+    },
+    {
+      "id": "gate",
+      "tab": -1,
+      "name": "回廊之门",
+      "pos": [
+        0.0,
+        -11.2
+      ]
+    },
+    {
+      "id": "board",
+      "tab": 4,
+      "name": "悬赏告示板",
+      "pos": [
+        16.0,
+        0.4
+      ]
+    },
+    {
+      "id": "library",
+      "tab": 5,
+      "name": "藏经阁",
+      "pos": [
+        18.0,
+        -5.8
+      ]
+    }
+  ],
+  "scatter": {
+    "_doc": "草花散布（Godot 按数据生成，交叉面片，随风轻摆）。sprite 为 tex/flora.png 的格子序号：0 草丛 1 黄花 2 粉花 3 白花 4 蕨 5 睡莲（flat 平放）。rect 为 [x0,z0,x1,z1]，y 为所在高度，mix 为各格子权重，size 为高度范围（米，16 纹素格按 0.8 米左右，接近 20 纹素/米），seed 固定随机。",
+    "atlas": "flora",
+    "cell": 16,
+    "sway": 0.06,
+    "sets": [
+      {
+        "id": "bank",
+        "rect": [
+          -36.0,
+          4.5,
+          36.0,
+          9.4
+        ],
+        "y": 0.0,
+        "count": 420,
+        "mix": {
+          "0": 6,
+          "1": 1,
+          "2": 1,
+          "3": 1,
+          "4": 1
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 1
+      },
+      {
+        "id": "bed_a",
+        "rect": [
+          -12.8,
+          -7.4,
+          -9.8,
+          -5.6
+        ],
+        "y": 0.35,
+        "count": 26,
+        "mix": {
+          "0": 3,
+          "1": 2,
+          "2": 2
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 3
+      },
+      {
+        "id": "bed_b",
+        "rect": [
+          9.8,
+          -7.4,
+          12.8,
+          -5.6
+        ],
+        "y": 0.35,
+        "count": 26,
+        "mix": {
+          "0": 3,
+          "3": 2,
+          "2": 2
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 4
+      },
+      {
+        "id": "bed_c",
+        "rect": [
+          -25.6,
+          -3.5,
+          -23.4,
+          -1.7
+        ],
+        "y": 0.35,
+        "count": 16,
+        "mix": {
+          "0": 3,
+          "1": 2,
+          "4": 1
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 5
+      },
+      {
+        "id": "bed_d",
+        "rect": [
+          23.4,
+          -3.5,
+          25.6,
+          -1.7
+        ],
+        "y": 0.35,
+        "count": 16,
+        "mix": {
+          "0": 3,
+          "2": 2,
+          "4": 1
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 6
+      },
+      {
+        "id": "bed_library",
+        "rect": [
+          13.4,
+          -6.1,
+          15.0,
+          -5.5
+        ],
+        "y": 0.35,
+        "count": 10,
+        "mix": {
+          "2": 2,
+          "3": 2,
+          "1": 1
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 7
+      },
+      {
+        "id": "weeds_terrace",
+        "rect": [
+          -8.0,
+          -7.05,
+          8.0,
+          -6.85
+        ],
+        "y": 0.0,
+        "count": 24,
+        "mix": {
+          "0": 4,
+          "4": 1
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 8
+      },
+      {
+        "id": "weeds_forge",
+        "rect": [
+          -23.0,
+          -6.6,
+          -13.0,
+          -6.45
+        ],
+        "y": 0.0,
+        "count": 16,
+        "mix": {
+          "0": 1
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 9
+      },
+      {
+        "id": "weeds_library",
+        "rect": [
+          13.0,
+          -6.6,
+          23.0,
+          -6.45
+        ],
+        "y": 0.0,
+        "count": 16,
+        "mix": {
+          "0": 1
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 10
+      },
+      {
+        "id": "lawn_n",
+        "rect": [
+          21.3,
+          -1.5,
+          27.1,
+          -0.35
+        ],
+        "y": 0.0,
+        "count": 40,
+        "mix": {
+          "0": 5,
+          "1": 2,
+          "3": 2
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 2
+      },
+      {
+        "id": "lawn_s",
+        "rect": [
+          21.3,
+          3.15,
+          27.1,
+          4.3
+        ],
+        "y": 0.0,
+        "count": 40,
+        "mix": {
+          "0": 5,
+          "2": 2,
+          "4": 1
+        },
+        "size": [
+          0.7,
+          0.85
+        ],
+        "seed": 13
+      },
+      {
+        "id": "lilies",
+        "rect": [
+          22.5,
+          0.2,
+          25.9,
+          2.6
+        ],
+        "y": -0.24,
+        "count": 14,
+        "mix": {
+          "5": 1
+        },
+        "size": [
+          0.6,
+          0.9
+        ],
+        "seed": 12,
+        "flat": true
+      }
+    ]
+  },
+  "water": {
+    "_doc": "池塘 / 水渠（kind canal）水面着色器参数（shaders/hub_water.gdshader）：深浅色、波纹强度与像素闪光（参考图水面的青色亮点）。",
+    "deep": "#102a2e",
+    "shallow": "#2a5a58",
+    "glint": "#9ff2ff",
+    "glint_rate": 0.06,
+    "ripple": 0.6
+  },
+  "fires": {
+    "_doc": "P5 像素火焰：tex/fire_<palette>.png 为 8 帧 16×24 横条（textures.py 的 p5_textures 生成，首尾无缝循环）。pos 为火焰底部中心 [x,y,z]，height 为火焰高（米，24 纹素 → 约 20 纹素/米时为 1.2），fps 播放帧率，各火焰起始帧错开。light 填 lights 里的 id：该灯的闪烁同时驱动火焰亮度。lights 的 flicker 为 [幅度, 速度]：亮度按噪声在 1±幅度 之间起伏。",
+    "list": [
+      {
+        "id": "fire_dragon",
+        "palette": "dragon",
+        "pos": [
+          -0.9,
+          1.5,
+          -1.0
+        ],
+        "height": 1.0,
+        "fps": 10,
+        "light": "flame_dragon"
+      },
+      {
+        "id": "fire_demon",
+        "palette": "demon",
+        "pos": [
+          0.9,
+          1.5,
+          -1.0
+        ],
+        "height": 1.0,
+        "fps": 10,
+        "light": "flame_demon"
+      },
+      {
+        "id": "fire_furnace",
+        "palette": "forge",
+        "pos": [
+          -20.8,
+          0.22,
+          -5.2
+        ],
+        "height": 0.5,
+        "fps": 12,
+        "light": "furnace_glow"
+      }
+    ]
+  },
+  "interact": {
+    "_doc": "P6 交互：主角进入 radius 米内显示提示，J/空格/回车打开对应页签；镜头推近到 focus_distance 米，把交互点放在屏幕 focus_screen 像素处（右侧舞台区，左侧被面板遮住）；glide 为镜头过渡秒数；order 为 Q/E 快速移动顺序（从左到右）",
+    "radius": 2.2,
+    "focus_distance": 24.0,
+    "focus_screen": [
+      754,
+      330
+    ],
+    "glide": 0.45,
+    "order": [
+      "dojo",
+      "forge",
+      "stele",
+      "gate",
+      "altar",
+      "board",
+      "library"
+    ]
+  }
+}

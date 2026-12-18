@@ -43,7 +43,16 @@ func _test() -> void:
 	while scene.boot_guard > 0.0:
 		await physics_frame
 	await _press(&"confirm")
-	_check(scene.run.mode == Run.Mode.PLAY, "Start input failed")
+	_check(scene.run.mode == Run.Mode.META and scene.city != null and not scene.pc_hub.visible,
+		"Start input on PC should enter the hub city first")
+	var stele: Dictionary = scene.city._point("stele")
+	scene.city.place_player(stele.pos.x, stele.pos.y)
+	await physics_frame
+	await _press(&"hub_interact")
+	_check(scene.pc_hub.visible and scene.pc_hub.tab_index == 3, "Interacting with the stele should open the Map tab")
+	scene.pc_hub.list_index = 3 # 熔铁铸庭
+	await _press(&"confirm")
+	_check(scene.run.mode == Run.Mode.PLAY and scene.run.dungeon.theme == 3, "Selecting a region in Map tab should enter that region")
 	var initial: Vector2 = scene.run.player.pos
 	await _press(&"move_right")
 	_check(scene.run.player.pos.x > initial.x, "Movement input failed")
@@ -351,6 +360,8 @@ func _test_progression() -> void:
 		"Walking into a cleared doorway should enter and visit the linked room")
 	_check(run.dungeon.cell_at(run.player.pos) == run.dungeon._door_cells(-direction)[0] + direction,
 		"Room transition must spawn on the inside of the door connected to the previous room")
+	if run.mode == Run.Mode.EVENT:
+		_step(run, true)
 	var bloodstone_floors := 0
 	for depth in run.dungeon.floor_count():
 		if depth == 0:

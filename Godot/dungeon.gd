@@ -59,8 +59,10 @@ var index := 0
 var depth := 0
 var theme := 0
 var door_open := false
-# 第 1 层固定蛛巢深渊，第 2 层起其余主题洗牌；其中随机到的血石地窟占 3 层（共 9 层）
+# 区域固定推进顺序（不再随机洗牌）：蛛巢深渊 → 血石地窟(3层) → 枯骨祭坛 → 熔铁铸庭 → 丝网回廊 → 无冠王庭 → 残刃之底
+const CANONICAL_THEMES: Array[int] = [1, 0, 2, 3, 4, 5, 6]
 var theme_order: Array[int] = [1, 0, 0, 0, 2, 3, 4, 5, 6]
+var forced_start_theme := -1
 var map_seed := 0
 
 func floor_count() -> int:
@@ -149,18 +151,19 @@ func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true)
 			_place_bloodstone_obstacles(room, layout_rng)
 	enter(0)
 
-func _roll_themes(rng: RandomNumberGenerator) -> void:
-	# 第 1 层固定蛛巢深渊，其余主题洗牌后排进第 2 层及之后；血石地窟展开为连续 3 层
-	theme_order = [INTRO_THEME]
-	var pool: Array[int] = []
-	for i in Data.theme_count():
-		if i != INTRO_THEME:
-			pool.append(i)
-	while not pool.is_empty():
-		var next_theme: int = pool.pop_at(rng.randi_range(0, pool.size() - 1))
-		var repeat := BLOODSTONE_FLOORS if next_theme == BLOODSTONE_THEME else 1
+func _roll_themes(_rng: RandomNumberGenerator) -> void:
+	# 区域地图采用固定顺序，不再随机洗牌；若玩家从主界面指定了起始区域，则从该区域起按固定顺序推进
+	theme_order.clear()
+	var start_pos := 0
+	if forced_start_theme >= 0:
+		var found := CANONICAL_THEMES.find(forced_start_theme)
+		if found >= 0:
+			start_pos = found
+	for step in CANONICAL_THEMES.size():
+		var t_idx: int = CANONICAL_THEMES[(start_pos + step) % CANONICAL_THEMES.size()]
+		var repeat := BLOODSTONE_FLOORS if t_idx == BLOODSTONE_THEME else 1
 		for _i in repeat:
-			theme_order.append(next_theme)
+			theme_order.append(t_idx)
 
 func theme_at(floor_index: int) -> int:
 	if theme_order.is_empty():

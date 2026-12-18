@@ -1,0 +1,14 @@
+{
+  "source": "art/frost/build/hub_idle.blend",
+  "frames": 48,
+  "fps": 12,
+  "columns": 8,
+  "frame_size": [
+    250,
+    480
+  ],
+  "feet": [
+    125,
+    472
+  ]
+}
