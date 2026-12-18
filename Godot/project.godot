@@ -34,5 +34,10 @@ common/physics_ticks_per_second=60
 [rendering]
 textures/vram_compression/import_etc2_astc=true
 
-renderer/rendering_method="gl_compatibility"
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.web="gl_compatibility"
+camera/depth_of_field/depth_of_field_bokeh_shape=2
+camera/depth_of_field/depth_of_field_bokeh_quality=3
+environment/volumetric_fog/volume_size=128
+environment/volumetric_fog/volume_depth=128
 environment/defaults/default_clear_color=Color(0.05, 0.043, 0.073, 1)

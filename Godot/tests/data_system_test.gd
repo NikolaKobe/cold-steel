@@ -31,6 +31,15 @@ func _test() -> void:
 	_check(Data.boss_variants().size() == 3, "Expected 3 boss variants in enemies.json")
 	_check(Data.spawn_pool().size() == 10, "Expected 10 entries in spawn_pool")
 	_check(Data.egg_weights().size() == 5, "Expected 5 entries in egg_weights")
+	var hub_city := Data.hub_city()
+	_check(hub_city.points.size() == 7, "Expected 7 hub city points (6 tabs + gate)")
+	_check(hub_city.box_ids.has("terrace") and hub_city.box_ids.has("stairs"), "hub_city must keep terrace and stairs")
+	_check(float(hub_city.post.get("max_radius_px", 0.0)) > 0.0 and hub_city.emit_energy.has("lantern"), "hub_city post / emit_energy params should load")
+	_check(str(hub_city.boxes[int(hub_city.box_ids.terrace)].top) == "cobble", "hub_city terrace top texture should be cobble")
+	_check(not hub_city.boxes[int(hub_city.box_ids.forge)].kit.is_empty(), "hub_city forge should be built from the P3 kit")
+	var ps: Dictionary = hub_city.player_sprite
+	_check(ps.anims.has("idle") and ps.anims.has("walk") and ps.anims.has("run"), "hub_city player_sprite needs idle/walk/run anims")
+	_check(float(ps.run_speed) > float(ps.walk_speed) and float(ps.walk_speed) > 0.0, "hub_city run_speed should exceed walk_speed")
 	_check(Data.theme_wall_material(0) == "stone" and Data.theme_wall_material(2) == "bone", "Theme wall_material mismatch")
 	_check(Data.theme_egg_material(1) == "chitin", "Theme egg_material mismatch")
 

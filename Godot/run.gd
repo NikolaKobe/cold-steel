@@ -199,8 +199,9 @@ var movement_input := Vector2.ZERO
 # 用「确认/攻击」键从主界面开局时，这一下按住不算出招（否则一进关就自动挥一刀还锁住移动）
 var ui_confirm_latch := false
 
-func start(seed_value: int) -> void:
+func start(seed_value: int, start_theme := -1) -> void:
 	rng.seed = seed_value
+	dungeon.forced_start_theme = start_theme
 	ui_confirm_latch = false
 	player = Player.new()
 	swing = Swing.new()

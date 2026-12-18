@@ -7,6 +7,7 @@ const Meta = preload("res://meta.gd")
 const Battlefield = preload("res://battlefield.gd")
 const CombatFeedback = preload("res://combat_feedback.gd")
 const TouchControls = preload("res://touch_controls.gd")
+const PcHubUi = preload("res://pc_hub_ui.gd")
 const SIZE := Vector2(960, 600)
 const INK := Color("#11101b")
 const TEXT := Color("#ede7f1")
@@ -20,6 +21,41 @@ const CARD_RECTS := [Rect2(173, 221, 286, 204), Rect2(501, 221, 286, 204)]
 const EVENT_RECTS := [Rect2(150, 324, 310, 104), Rect2(500, 324, 310, 104)]
 const START_BUTTON := Rect2(370, 442, 220, 43)
 const META_BUTTON := Rect2(340, 494, 280, 38)
+const MOBILE_LOGO_RECT := Rect2(80, 18, 240, 169)
+const MOBILE_DIVIDER_Y := 202.0
+const MOBILE_MAIN_RECTS := [
+	Rect2(34, 214, 332, 64),
+	Rect2(34, 280, 332, 58),
+	Rect2(34, 340, 332, 60),
+	Rect2(34, 404, 332, 60),
+]
+const MOBILE_OPT_HEADER_Y := 92.0
+const MOBILE_OPT_DIVIDER_Y := 116.0
+const MOBILE_OPT_RECTS := [
+	Rect2(34, 148, 352, 66),
+	Rect2(34, 224, 352, 66),
+	Rect2(34, 300, 352, 66),
+	Rect2(34, 392, 352, 66),
+]
+const PC_TITLE_BG_SRC := Rect2(128, 0, 2304, 1440)
+const PC_LOGO_RECT := Rect2(46, 66, 304, 214)
+const PC_DIVIDER_Y := 302.0
+const PC_MENU_LABELS := ["NEW GAME", "CONTINUE", "OPTION", "EXIT"]
+const PC_MENU_RECTS := [
+	Rect2(98, 318, 200, 34),
+	Rect2(98, 358, 200, 34),
+	Rect2(98, 398, 200, 34),
+	Rect2(98, 438, 200, 34),
+]
+const PC_OPTION_HEADER_Y := 186.0
+const PC_OPTION_DIVIDER_Y := 208.0
+const PC_OPTION_RECTS := [
+	Rect2(44, 232, 308, 38),
+	Rect2(44, 274, 308, 38),
+	Rect2(44, 316, 308, 38),
+	Rect2(44, 358, 308, 38),
+	Rect2(98, 412, 200, 36),
+]
 const PAUSE_END_BUTTON := Rect2(360, 348, 240, 44)
 const META_BACK := Rect2(360, 548, 240, 36)
 const META_CARDS := [
@@ -31,14 +67,37 @@ const META_CARDS := [
 var run := Run.new()
 var battlefield := Battlefield.new()
 var hud := Node2D.new()
+var pc_title_art := Node2D.new()
+var pc_hub := PcHubUi.new()
+var city: Node3D = null   ## P6：局外 HD-2D 主城（hub_city.tscn），进入局外时实例化，开局时释放
+var hub_in_run := false
 var touch: Control = null
 var meta_msg := ""
 var boot_guard := 0.3
 var meta_msg_time := 0.0
+var pc_menu_index := 0
+var pc_option_open := false
+var pc_option_index := 0
+var pc_sub_t := 0.0
+var pc_volume_pct := 100
+var pc_language := "en"
+var pc_title_notice := ""
+var pc_title_notice_time := 0.0
+var mob_flash_kind := 0 # 0=主菜单, 1=设置页
+var mob_flash_idx := -1
+var mob_flash_t := 0.0
+var _last_pc_hover_pos := Vector2(-1.0, -1.0)
+var _pc_canvas_scale_active := false
 var font: Font = preload("res://assets/fonts/coldsteel_font.ttf")
+var pc_menu_font: Font = preload("res://assets/fonts/Almendra-Bold.ttf")
+var pc_title_logo: Texture2D = preload("res://assets/title_logo_pc.png")
+var title_pose := ShaderMaterial.new()
+var title_anim_time := 0.0
 @onready var combat_feedback: CombatFeedback = $CombatFeedback
 
 func _ready() -> void:
+	pc_language = _detect_default_language()
+	TranslationServer.set_locale("zh_CN" if pc_language == "zh" else "en")
 	_register_keys(&"move_left", [KEY_A, KEY_LEFT])
 	_register_keys(&"move_right", [KEY_D, KEY_RIGHT])
 	_register_keys(&"move_up", [KEY_W, KEY_UP])
@@ -48,6 +107,7 @@ func _ready() -> void:
 	_register_keys(&"pause", [KEY_P, KEY_ESCAPE])
 	_register_keys(&"restart", [KEY_R])
 	_register_keys(&"meta", [KEY_T])
+	_register_keys(&"hub", [KEY_TAB])
 	_register_keys(&"toggle_armed_motion", [KEY_F6])
 	_register_keys(&"dash", [KEY_SHIFT])
 	_register_keys(&"charge", [KEY_K])
@@ -61,6 +121,19 @@ func _ready() -> void:
 	run.knockback_scale = combat_feedback.knockback_scale
 	run.material_hit.connect(combat_feedback.on_material_hit)
 	add_child(battlefield)
+	pc_title_art.show_behind_parent = true
+	pc_title_art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_setup_title_art_layers()
+	pc_title_art.draw.connect(_draw_pc_title_art)
+	hud.add_child(pc_title_art)
+	pc_hub.setup(run, font, pc_menu_font)
+	pc_hub.visible = false
+	pc_hub.start_run_requested.connect(_on_hub_start_run)
+	pc_hub.start_region_requested.connect(_on_hub_start_region)
+	pc_hub.close_requested.connect(_on_hub_close)
+	pc_hub.end_run_requested.connect(_on_hub_end_run)
+	pc_hub.tab_selected.connect(_on_hub_tab_selected)
+	hud.add_child(pc_hub)
 	hud.draw.connect(_draw_hud)
 	add_child(hud)
 	if OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() \
@@ -70,6 +143,15 @@ func _ready() -> void:
 		add_child(layer)
 		touch = TouchControls.new()
 		layer.add_child(touch)
+
+func _input(event: InputEvent) -> void:
+	if not pc_hub.visible:
+		return
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			pc_hub.handle_wheel(-1)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			pc_hub.handle_wheel(1)
 
 func _register_keys(action: StringName, keys: Array) -> void:
 	if InputMap.has_action(action):
@@ -205,22 +287,40 @@ func _physics_process(dt: float) -> void:
 		tap = Vector2(-1.0, -1.0)
 	var entered_meta := false
 	if run.mode == Run.Mode.TITLE:
-		var hit_title := Vector2(-1.0, -1.0)
-		if tap.x >= 0.0:
-			hit_title = tap
-		elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			hit_title = mouse_pos
-		if meta_pressed or (hit_title.x >= 0.0 and META_BUTTON.has_point(hit_title)):
-			run.mode = Run.Mode.META
-			confirm = false
-			entered_meta = true
-		elif hit_title.x >= 0.0:
-			# 只认「开始」按钮，点标题别处（例如点窗口获取焦点）不开局
-			confirm = START_BUTTON.has_point(hit_title)
-		elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			confirm = false
+		if _is_pc_title():
+			var pc_res := _handle_pc_title_input(mouse_pos, confirm, pause, meta_pressed)
+			confirm = bool(pc_res.get("start", false))
+			entered_meta = bool(pc_res.get("entered_meta", false))
+			if entered_meta:
+				hub_in_run = false
+				_enter_city(int(pc_res.get("tab", 0)))
+			pause = false
+		else:
+			var hit_title := Vector2(-1.0, -1.0)
+			if tap.x >= 0.0:
+				hit_title = tap
+			elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+				hit_title = mouse_pos
+			var mob_res := _handle_mobile_title_input(hit_title, confirm, pause, meta_pressed)
+			confirm = bool(mob_res.get("start", false))
+			entered_meta = bool(mob_res.get("entered_meta", false))
+			pause = false
+	if run.mode == Run.Mode.PLAY and touch == null and boot_guard <= 0.0 \
+			and Input.is_action_just_pressed(&"hub"):
+		hub_in_run = true
+		run.mode = Run.Mode.META
+		pc_hub.open(true)
+		entered_meta = true
 	if run.mode == Run.Mode.META and not entered_meta:
-		if meta_pressed or pause:
+		if touch == null and city != null and city.focused == "":
+			# 城中自由行走：移动 / 交互 / Q E 由主城自己处理，Esc 或 T 回标题
+			if pause or meta_pressed:
+				_exit_city()
+				run.mode = Run.Mode.TITLE
+		elif touch == null:
+			pc_hub.visible = true
+			pc_hub.handle_input(mouse_pos, confirm, pause)
+		elif meta_pressed or pause:
 			run.mode = Run.Mode.TITLE
 			meta_msg = ""
 			meta_msg_time = 0.0
@@ -248,6 +348,7 @@ func _physics_process(dt: float) -> void:
 	var simulation_dt := combat_feedback.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
 		dash_pressed, dash_held, charge_held)
+	_sync_pc_title_scale_mode()
 	if touch != null:
 		touch.clear_frame()
 	var room_changed := previous_room_revision != run.room_revision
@@ -280,13 +381,29 @@ func _process(dt: float) -> void:
 		meta_msg_time -= dt
 		if meta_msg_time <= 0.0:
 			meta_msg = ""
+	if pc_title_notice_time > 0.0:
+		pc_title_notice_time -= dt
+		if pc_title_notice_time <= 0.0:
+			pc_title_notice = ""
+	if mob_flash_t > 0.0:
+		mob_flash_t = maxf(0.0, mob_flash_t - dt / 0.28)
+	var sub_target := 1.0 if (pc_option_open and run.mode == Run.Mode.TITLE) else 0.0
+	pc_sub_t = move_toward(pc_sub_t, sub_target, dt / 0.30)
+	_sync_pc_title_scale_mode()
+	pc_title_art.visible = run.mode == Run.Mode.TITLE
+	pc_hub.visible = run.mode == Run.Mode.META and touch == null and (city == null or city.focused != "")
+	if pc_title_art.visible:
+		title_anim_time += dt
+		_update_title_pose(title_anim_time)
+		pc_title_art.queue_redraw()
 	battlefield.position = combat_feedback.shake_offset()
 	battlefield.refresh(dt)
 	hud.queue_redraw()
 
 func _draw_hud() -> void:
 	if run.mode == Run.Mode.META:
-		_draw_meta()
+		if touch != null:
+			_draw_meta()
 		return
 	if run.mode == Run.Mode.TITLE:
 		_draw_title()
@@ -458,27 +575,645 @@ func _draw_shop_hint() -> void:
 	_center(text, Vector2(480, 487), 16, GOLD if affordable else Color("#d97683"))
 
 func _draw_title() -> void:
-	hud.draw_rect(Rect2(Vector2.ZERO, SIZE), Color("#12101a"))
-	for i in 13:
-		var origin := Vector2(90 + i * 58, 424 + i % 3 * 19)
-		hud.draw_line(origin, origin + Vector2(178, -291), Color(0.42, 0.57, 0.66, 0.08), 1)
-	_draw_atlas_icon(Vector2i(1, 2), Vector2(480, 139), 75.0)
-	_center("冷刃回廊", Vector2(480, 247), 66, TEXT)
-	_center("COLD STEEL CORRIDOR", Vector2(480, 284), 17, CYAN)
-	hud.draw_line(Vector2(349, 311), Vector2(611, 311), EDGE, 1)
-	if touch != null:
-		_center("左下摇杆移动  ·  右下「斩」出刀  ·  「闪」闪避", Vector2(480, 367), 17, MUTED)
-		_center("按住「闪」奔跑  ·  轻触自动瞄最近的敌人", Vector2(480, 398), 16, MUTED)
-		_panel(START_BUTTON, GOLD)
-		_center("开始游戏", Vector2(480, 469), 20, GOLD)
+	if _is_pc_title():
+		_draw_pc_title()
+		return
+	_draw_mobile_title()
+
+func _is_pc_title() -> bool:
+	return not OS.has_feature("android") and not OS.has_feature("ios") \
+		and not OS.has_feature("mobile") and touch == null
+
+func _sync_pc_title_scale_mode() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var win := get_tree().root
+	if win == null:
+		return
+	var want_canvas := (run.mode == Run.Mode.TITLE or (run.mode == Run.Mode.META and touch == null))
+	if want_canvas == _pc_canvas_scale_active:
+		return
+	_pc_canvas_scale_active = want_canvas
+	win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS if want_canvas \
+		else Window.CONTENT_SCALE_MODE_VIEWPORT
+
+func _handle_mobile_title_input(hit_pos: Vector2, confirm: bool, pause: bool, meta_pressed: bool) -> Dictionary:
+	if boot_guard > 0.0:
+		return {"start": false, "entered_meta": false}
+	if pc_option_open:
+		if pause:
+			pc_option_open = false
+			return {"start": false, "entered_meta": false}
+		if hit_pos.x >= 0.0:
+			for i in MOBILE_OPT_RECTS.size():
+				if MOBILE_OPT_RECTS[i].has_point(hit_pos):
+					mob_flash_kind = 1
+					mob_flash_idx = i
+					mob_flash_t = 1.0
+					_apply_mobile_option(i)
+					break
+		return {"start": false, "entered_meta": false}
+	if meta_pressed:
+		run.mode = Run.Mode.META
+		return {"start": false, "entered_meta": true}
+	if hit_pos.x >= 0.0:
+		for i in MOBILE_MAIN_RECTS.size():
+			if not MOBILE_MAIN_RECTS[i].has_point(hit_pos):
+				continue
+			mob_flash_kind = 0
+			mob_flash_idx = i
+			mob_flash_t = 1.0
+			match i:
+				0:
+					return {"start": true, "entered_meta": false}
+				1:
+					pc_title_notice = "暂无可继续的对局存档" if pc_language == "zh" else "NO SAVED RUN"
+					pc_title_notice_time = 2.0
+				2:
+					pc_option_open = true
+				3:
+					get_tree().quit()
+			break
+		return {"start": false, "entered_meta": false}
+	if confirm and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		return {"start": true, "entered_meta": false}
+	return {"start": false, "entered_meta": false}
+
+func _apply_mobile_option(idx: int) -> void:
+	# 手机端选项顺序：0=主音量, 1=角色画面, 2=语言, 3=返回
+	match idx:
+		0:
+			_apply_pc_option(1, -1, true)
+		1:
+			_apply_pc_option(2, 1, true)
+		2:
+			_apply_pc_option(3, 1, true)
+		3:
+			pc_option_open = false
+
+func _handle_pc_title_input(mouse_pos: Vector2, confirm: bool, pause: bool, meta_pressed: bool) -> Dictionary:
+	if boot_guard > 0.0:
+		return {"start": false, "entered_meta": false}
+	var up := Input.is_action_just_pressed(&"move_up")
+	var down := Input.is_action_just_pressed(&"move_down")
+	var left := Input.is_action_just_pressed(&"move_left")
+	var right := Input.is_action_just_pressed(&"move_right")
+	var enter := Input.is_action_just_pressed(&"ui_accept")
+	var clicked := confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var key_confirm := (confirm and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or enter
+
+	if pc_option_open:
+		if pause:
+			pc_option_open = false
+			return {"start": false, "entered_meta": false}
+		if up:
+			pc_option_index = posmod(pc_option_index - 1, PC_OPTION_RECTS.size())
+		elif down:
+			pc_option_index = posmod(pc_option_index + 1, PC_OPTION_RECTS.size())
+		if mouse_pos != _last_pc_hover_pos:
+			_last_pc_hover_pos = mouse_pos
+			for i in PC_OPTION_RECTS.size():
+				if PC_OPTION_RECTS[i].has_point(mouse_pos):
+					pc_option_index = i
+					break
+		var activate_opt := false
+		if clicked:
+			for i in PC_OPTION_RECTS.size():
+				if PC_OPTION_RECTS[i].has_point(mouse_pos):
+					pc_option_index = i
+					activate_opt = true
+					break
+		elif key_confirm:
+			activate_opt = true
+		if activate_opt or left or right:
+			_apply_pc_option(pc_option_index, -1 if left else 1, activate_opt)
+		return {"start": false, "entered_meta": false}
+
+	if meta_pressed:
+		run.mode = Run.Mode.META
+		return {"start": false, "entered_meta": true, "tab": 1}
+
+	if up:
+		pc_menu_index = posmod(pc_menu_index - 1, PC_MENU_LABELS.size())
+	elif down:
+		pc_menu_index = posmod(pc_menu_index + 1, PC_MENU_LABELS.size())
+
+	if mouse_pos != _last_pc_hover_pos:
+		_last_pc_hover_pos = mouse_pos
+		for i in PC_MENU_RECTS.size():
+			if PC_MENU_RECTS[i].has_point(mouse_pos):
+				pc_menu_index = i
+				break
+
+	var chosen := -1
+	if clicked:
+		for i in PC_MENU_RECTS.size():
+			if PC_MENU_RECTS[i].has_point(mouse_pos):
+				pc_menu_index = i
+				chosen = i
+				break
+	elif key_confirm:
+		chosen = pc_menu_index
+
+	match chosen:
+		0:
+			run.mode = Run.Mode.META
+			return {"start": false, "entered_meta": true, "tab": 0}
+		1:
+			pc_title_notice = "暂无可继续的对局存档"
+			pc_title_notice_time = 2.0
+		2:
+			pc_option_open = true
+			pc_option_index = 0
+		3:
+			get_tree().quit()
+	return {"start": false, "entered_meta": false}
+
+func _detect_default_language() -> String:
+	return "zh" if OS.get_locale().to_lower().begins_with("zh") else "en"
+
+func _apply_pc_option(idx: int, step_dir: int, clicked_or_confirm: bool) -> void:
+	match idx:
+		0:
+			if DisplayServer.get_name() != "headless":
+				var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+				DisplayServer.window_set_mode(
+					DisplayServer.WINDOW_MODE_WINDOWED if is_fs else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		1:
+			var delta := 25 * step_dir if not clicked_or_confirm else -25
+			if clicked_or_confirm and pc_volume_pct == 0:
+				pc_volume_pct = 100
+			else:
+				pc_volume_pct = clampi(pc_volume_pct + delta, 0, 100)
+			AudioServer.set_bus_mute(0, pc_volume_pct == 0)
+			AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.001, pc_volume_pct / 100.0)))
+		2:
+			battlefield.armed_motion_enabled = not battlefield.armed_motion_enabled
+		3:
+			pc_language = "en" if pc_language == "zh" else "zh"
+			TranslationServer.set_locale("zh_CN" if pc_language == "zh" else "en")
+		4:
+			if clicked_or_confirm:
+				pc_option_open = false
+
+# Sample the painted branch and contact shadows below the moving part of the rig.
+# Each column gives source x, top and bottom. Feather only the outer ring.
+func _title_branch_contacts() -> Polygon2D:
+	var patch := Polygon2D.new()
+	patch.name = "BranchContacts"
+	patch.show_behind_parent = true
+	patch.texture = preload("res://assets/title_bg_pc.png")
+	patch.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	patch.scale = Vector2.ONE * (SIZE.x / PC_TITLE_BG_SRC.size.x)
+	patch.position = -PC_TITLE_BG_SRC.position * patch.scale
+	var columns := [
+		Vector3(1120, 1120, 1230), Vector3(1220, 1120, 1240),
+		Vector3(1350, 1120, 1320), Vector3(1500, 1120, 1340),
+		Vector3(1630, 1125, 1280), Vector3(1770, 1120, 1260),
+		Vector3(1930, 1120, 1260), Vector3(2050, 1120, 1230),
+	]
+	var points := PackedVector2Array()
+	var colors := PackedColorArray()
+	var faces: Array[PackedInt32Array] = []
+	for i in columns.size():
+		var col: Vector3 = columns[i]
+		for y in [col.y, col.y + 24, col.z - 44, col.z]:
+			var border: bool = i == 0 or i == columns.size() - 1 or y == col.y or y == col.z
+			points.append(Vector2(col.x, y))
+			colors.append(Color(1, 1, 1, 0 if border else 1))
+		for j in range(3):
+			if i > 0:
+				var k := i * 4 + j
+				faces.append(PackedInt32Array([k - 4, k, k + 1, k - 3]))
+	patch.polygon = points
+	patch.uv = points
+	patch.vertex_colors = colors
+	patch.polygons = faces
+	return patch
+
+func _setup_title_art_layers() -> void:
+	var empty_bg := Sprite2D.new()
+	empty_bg.name = "EmptyBg"
+	empty_bg.centered = false
+	empty_bg.region_enabled = true
+	empty_bg.region_rect = PC_TITLE_BG_SRC
+	empty_bg.scale = Vector2.ONE * (SIZE.x / PC_TITLE_BG_SRC.size.x)
+	empty_bg.show_behind_parent = true
+	empty_bg.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	empty_bg.texture = preload("res://assets/title_bg_empty_pc.png")
+	pc_title_art.add_child(empty_bg)
+	pc_title_art.add_child(_title_branch_contacts())
+
+	var art := Sprite2D.new()
+	art.name = "TitlePortrait"
+	art.centered = false
+	art.region_enabled = true
+	art.region_rect = PC_TITLE_BG_SRC
+	art.scale = Vector2.ONE * (SIZE.x / PC_TITLE_BG_SRC.size.x)
+	art.show_behind_parent = true
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	art.texture = preload("res://assets/title_char_orig_pc.png")
+	title_pose.shader = preload("res://title_pose.gdshader")
+	art.material = title_pose
+	pc_title_art.add_child(art)
+	_update_title_pose(0.0)
+
+# Source pixels. Each child inherits the exact endpoint of its parent bone.
+func _update_title_pose(seconds: float) -> void:
+	var phase := seconds * TAU / 3.8
+	var cycle := phase + 0.17 * (1.0 - cos(phase))
+	var lift := (1.0 - cos(cycle)) * 0.5
+	var lag := sin(cycle) * lift
+	var shoulder := Vector2(1.6 * lift, -8.5 * lift)
+	var upper := 0.011 * lift + 0.003 * lag
+	var fore := -0.012 * lift + 0.004 * lag
+	var grip := 0.009 * lift + 0.004 * lag
+	var arm := Vector2(-65, 155)
+	var reach := Vector2(-248, -103)
+	var elbow := shoulder + (arm.rotated(upper) - arm)
+	var wrist := elbow + (reach.rotated(fore) - reach)
+	title_pose.set_shader_parameter("chest", shoulder)
+	title_pose.set_shader_parameter("head", Vector2(-1.3 * lift, -9.0 * lift + 1.3 * lag))
+	title_pose.set_shader_parameter("upper_angle", upper)
+	title_pose.set_shader_parameter("fore_pose", Vector3(elbow.x, elbow.y, fore))
+	title_pose.set_shader_parameter("grip_pose", Vector3(wrist.x, wrist.y, grip))
+	title_pose.set_shader_parameter("wind_time", fmod(seconds, 19.0))
+
+func _draw_pc_title_art() -> void:
+	if not _is_pc_title():
+		# 手机端左侧做平滑渐变暗化托底，避免硬边割裂且确保大按钮可读性
+		pc_title_art.draw_rect(Rect2(0.0, 0.0, 320.0, SIZE.y), Color(0.02, 0.03, 0.06, 0.44))
+		const FADE_STEPS := 24
+		const FADE_SPAN := 160.0
+		var slice_w := FADE_SPAN / float(FADE_STEPS)
+		for i in FADE_STEPS:
+			var t := float(i + 1) / float(FADE_STEPS)
+			var a := 0.44 * (1.0 - t) * (1.0 - t)
+			pc_title_art.draw_rect(Rect2(320.0 + i * slice_w, 0.0, slice_w + 0.5, SIZE.y),
+				Color(0.02, 0.03, 0.06, a))
+	var ease_t := _pc_ease(pc_sub_t)
+	var logo_alpha := clampf(1.0 - ease_t / 0.45, 0.0, 1.0)
+	if logo_alpha > 0.005:
+		var base_rect := PC_LOGO_RECT if _is_pc_title() else MOBILE_LOGO_RECT
+		var logo_rect := Rect2(base_rect.position + Vector2(-42.0 * minf(ease_t / 0.45, 1.0), 0.0), base_rect.size)
+		pc_title_art.draw_texture_rect(pc_title_logo, logo_rect, false, Color(1.0, 1.0, 1.0, logo_alpha))
+
+func _draw_mobile_title() -> void:
+	var ease_t := _pc_ease(pc_sub_t)
+	var out_p := clampf(ease_t / 0.45, 0.0, 1.0)
+	var in_p := clampf((ease_t - 0.45) / 0.55, 0.0, 1.0)
+	var main_alpha := 1.0 - out_p
+	var sub_alpha := in_p
+	if main_alpha > 0.005:
+		_draw_mobile_main_menu(-44.0 * out_p, main_alpha)
+	if sub_alpha > 0.005:
+		_draw_mobile_options(44.0 * (1.0 - in_p), sub_alpha)
+
+func _mob_item_press_amount(kind: int, idx: int, rect: Rect2) -> float:
+	var flash := mob_flash_t if (mob_flash_kind == kind and mob_flash_idx == idx) else 0.0
+	var held := 0.0
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and rect.has_point(get_local_mouse_position()):
+		held = 0.85
+	return maxf(flash, held)
+
+func _draw_mob_glow_and_underline(center: Vector2, half_w: float, glow_col: Color,
+		press_amt: float, primary_rest: bool, alpha: float) -> void:
+	var glow_strength := press_amt if press_amt > 0.0 else (0.28 if primary_rest else 0.0)
+	if glow_strength > 0.005:
+		# 多层柔和水平光晕，无任何矩形硬框
+		for layer in 4:
+			var lf := float(layer + 1) / 4.0
+			var gw := half_w * (0.95 + lf * 0.65)
+			var gh := 6.0 + lf * 10.0
+			var ga := glow_strength * (1.0 - lf * 0.72) * 0.22 * alpha
+			hud.draw_rect(Rect2(center.x - gw, center.y - gh, gw * 2.0, gh * 2.0),
+				Color(glow_col.r, glow_col.g, glow_col.b, ga))
+
+	if press_amt > 0.01 or primary_rest:
+		var line_p := press_amt if press_amt > 0.01 else 0.68
+		var uw := half_w * (0.72 + 0.38 * line_p)
+		var uy := center.y + 17.0
+		var ua := (0.35 + 0.60 * press_amt) * alpha if press_amt > 0.01 else 0.42 * alpha
+		hud.draw_line(Vector2(center.x - uw, uy), Vector2(center.x + uw, uy),
+			Color(glow_col.r, glow_col.g, glow_col.b, ua), 1.6 if press_amt > 0.01 else 1.1)
+		if press_amt > 0.01:
+			# 中心高光短段
+			hud.draw_line(Vector2(center.x - uw * 0.45, uy), Vector2(center.x + uw * 0.45, uy),
+				Color(1.0, 1.0, 1.0, 0.78 * press_amt * alpha), 2.2)
+
+func _draw_mob_icon(icon_id: int, c: Vector2, col: Color, alpha: float) -> void:
+	var ic := Color(col.r, col.g, col.b, col.a * alpha)
+	var dark := Color(0.024, 0.035, 0.063, 0.9 * alpha)
+	match icon_id:
+		0:
+			# 小武士刀/锋刃图标
+			hud.draw_line(c + Vector2(-7, 6), c + Vector2(6, -7), dark, 4.0)
+			hud.draw_line(c + Vector2(-7, 6), c + Vector2(6, -7), ic, 2.0)
+			hud.draw_line(c + Vector2(-5, 0), c + Vector2(-1, 4), ic, 2.0)
+		1:
+			# 书签/续行菱形图标
+			hud.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-4, -7), c + Vector2(4, -7), c + Vector2(4, 7),
+				c + Vector2(0, 3), c + Vector2(-4, 7)
+			]), ic)
+		2:
+			# 余烬/血脉双层菱形图标
+			hud.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(0, -8), c + Vector2(6, 0), c + Vector2(0, 8), c + Vector2(-6, 0)
+			]), dark)
+			hud.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(0, -6), c + Vector2(4.5, 0), c + Vector2(0, 6), c + Vector2(-4.5, 0)
+			]), ic)
+		3:
+			# 设置齿轮十字星图标
+			hud.draw_circle(c, 5.5, dark)
+			hud.draw_arc(c, 4.5, 0.0, TAU, 12, ic, 1.8)
+			hud.draw_line(c + Vector2(0, -7.5), c + Vector2(0, 7.5), ic, 1.6)
+			hud.draw_line(c + Vector2(-7.5, 0), c + Vector2(7.5, 0), ic, 1.6)
+		4:
+			# 退出箭头图标
+			hud.draw_line(c + Vector2(-6, 0), c + Vector2(5, 0), ic, 2.0)
+			hud.draw_line(c + Vector2(1, -4), c + Vector2(6, 0), ic, 2.0)
+			hud.draw_line(c + Vector2(1, 4), c + Vector2(6, 0), ic, 2.0)
+		5:
+			# 音量喇叭波形图标
+			hud.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-7, -3), c + Vector2(-3, -3), c + Vector2(2, -7),
+				c + Vector2(2, 7), c + Vector2(-3, 3), c + Vector2(-7, 3)
+			]), ic)
+			hud.draw_arc(c + Vector2(2, 0), 5.0, -0.8, 0.8, 8, ic, 1.6)
+		6:
+			# 角色/剑士剪影菱形图标
+			hud.draw_circle(c + Vector2(0, -4), 3.2, ic)
+			hud.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-5.5, 6), c + Vector2(0, -1), c + Vector2(5.5, 6)
+			]), ic)
+		7:
+			# 语言地球经纬圆环图标
+			hud.draw_arc(c, 6.2, 0.0, TAU, 16, ic, 1.6)
+			hud.draw_line(c + Vector2(-6.2, 0), c + Vector2(6.2, 0), ic, 1.3)
+			hud.draw_line(c + Vector2(0, -6.2), c + Vector2(0, 6.2), ic, 1.3)
+
+func _draw_mobile_main_menu(shift_x: float, alpha: float) -> void:
+	var is_zh := pc_language == "zh"
+	var use_font: Font = font if is_zh else pc_menu_font
+	var track := 1.4 if is_zh else 2.2
+	var cx := MOBILE_LOGO_RECT.get_center().x + shift_x
+
+	hud.draw_line(Vector2(cx - 104, MOBILE_DIVIDER_Y), Vector2(cx + 104, MOBILE_DIVIDER_Y),
+		Color(0.49, 0.59, 0.71, 0.50 * alpha), 1.0)
+	var dia := Vector2(cx, MOBILE_DIVIDER_Y)
+	hud.draw_colored_polygon(PackedVector2Array([
+		dia + Vector2(0, -3.5), dia + Vector2(3.5, 0), dia + Vector2(0, 3.5), dia + Vector2(-3.5, 0)
+	]), Color(0.82, 0.91, 1.0, alpha))
+
+	var specs := [
+		["开始游戏" if is_zh else "NEW GAME", 24, Color("#f2f8ff"), Color("#e8c882"), 0, true],
+		["继续游戏" if is_zh else "CONTINUE", 21, Color("#738296"), Color("#8ea2ba"), 1, false],
+		["系统设置" if is_zh else "OPTION", 21, Color("#bdd0e4"), Color("#9ee7ed"), 3, false],
+		["退出游戏" if is_zh else "EXIT", 20, Color("#a996a2"), Color("#d06880"), 4, false],
+	]
+
+	for i in specs.size():
+		var rect := Rect2(MOBILE_MAIN_RECTS[i].position + Vector2(shift_x, 0.0), MOBILE_MAIN_RECTS[i].size)
+		var label: String = specs[i][0]
+		var fsize: int = specs[i][1]
+		var base_col: Color = specs[i][2]
+		var glow_col: Color = specs[i][3]
+		var icon_id: int = specs[i][4]
+		var is_primary: bool = specs[i][5]
+
+		var press_amt := _mob_item_press_amount(0, i, MOBILE_MAIN_RECTS[i])
+		var tw := _measure_font_width(label, fsize, use_font, track)
+		var icon_gap := 24.0
+		var content_w := tw + icon_gap
+		var center := rect.get_center()
+
+		_draw_mob_glow_and_underline(center, content_w * 0.5 + 16.0, glow_col, press_amt, is_primary, alpha)
+
+		var pop := 1.0 + 0.075 * sin(press_amt * PI * 0.5)
+		hud.draw_set_transform(center, 0.0, Vector2(pop, pop))
+		var text_col := base_col.lerp(Color("#ffffff"), press_amt * 0.75)
+		text_col.a *= alpha
+		var start_x := -content_w * 0.5
+		_draw_mob_icon(icon_id, Vector2(start_x + 7.0, 0.0), glow_col if (is_primary or press_amt > 0.1) else base_col, alpha)
+		_draw_outlined_text(label, Vector2(start_x + icon_gap, fsize * 0.34), fsize, text_col, alpha, use_font, track)
+		if is_primary or press_amt > 0.05:
+			var dia_a := alpha * (1.0 if is_primary else press_amt)
+			_draw_pc_diamond(Vector2(start_x - 13.0, 0.0), dia_a)
+			_draw_pc_diamond(Vector2(content_w * 0.5 + 14.0, 0.0), dia_a)
+		hud.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	if not pc_title_notice.is_empty():
+		var nw := _measure_font_width(pc_title_notice, 16, font, 1.0)
+		_draw_outlined_text(pc_title_notice, Vector2(cx - nw * 0.5, 554),
+			16, Color(GOLD.r, GOLD.g, GOLD.b, alpha), alpha, font, 1.0)
 	else:
-		_center("WASD 移动  ·  鼠标瞄准  ·  J / 空格 / 左键出刀", Vector2(480, 367), 17, MUTED)
-		_center("Shift 闪避 / 奔跑  ·  P / Esc 暂停  ·  F6 切换角色画面", Vector2(480, 398), 16, MUTED)
-		_center("按 J / 空格 或点击下方按钮开始", Vector2(480, 426), 14, MUTED)
-		_panel(START_BUTTON, GOLD)
-		_center("开始游戏", Vector2(480, 469), 20, GOLD)
-	_panel(META_BUTTON, CYAN)
-	_center("血脉传承 (T)  ·  余烬 %d" % run.meta.ember, Vector2(480, META_BUTTON.position.y + 25), 17, CYAN)
+		var hint := "摇杆移动  ·  「斩」出刀  ·  「闪」闪避" if is_zh else "STICK MOVE  ·  SLASH  ·  DASH"
+		var hf: Font = font if is_zh else pc_menu_font
+		var ht := 0.8 if is_zh else 1.8
+		var hw := _measure_font_width(hint, 13, hf, ht)
+		_draw_outlined_text(hint, Vector2(cx - hw * 0.5, 554), 13,
+			Color(0.56, 0.66, 0.76, 0.82 * alpha), alpha, hf, ht)
+
+func _draw_mobile_options(shift_x: float, alpha: float) -> void:
+	var is_zh := pc_language == "zh"
+	var use_font: Font = font if is_zh else pc_menu_font
+	var track := 1.2 if is_zh else 2.2
+	var cx := MOBILE_OPT_RECTS[0].get_center().x + shift_x
+	var header := "系统设置" if is_zh else "OPTION"
+	var hw := _measure_font_width(header, 30, use_font, track)
+	_draw_outlined_text(header, Vector2(cx - hw * 0.5, MOBILE_OPT_HEADER_Y), 30,
+		Color(0.93, 0.97, 1.0, alpha), alpha, use_font, track)
+
+	hud.draw_line(Vector2(cx - 130, MOBILE_OPT_DIVIDER_Y), Vector2(cx + 130, MOBILE_OPT_DIVIDER_Y),
+		Color(0.49, 0.59, 0.71, 0.55 * alpha), 1.2)
+	var dia := Vector2(cx, MOBILE_OPT_DIVIDER_Y)
+	hud.draw_colored_polygon(PackedVector2Array([
+		dia + Vector2(0, -3.5), dia + Vector2(3.5, 0), dia + Vector2(0, 3.5), dia + Vector2(-3.5, 0)
+	]), Color(0.82, 0.91, 1.0, alpha))
+
+	var vol_str := ("静音" if is_zh else "MUTE") if pc_volume_pct == 0 else "%d%%" % pc_volume_pct
+	var rows := [
+		["主音量" if is_zh else "VOLUME", vol_str, 5],
+		["角色画面" if is_zh else "CHARACTER", ("3D 动作" if battlefield.armed_motion_enabled else "经典 2D") if is_zh else ("3D ARMED" if battlefield.armed_motion_enabled else "CLASSIC 2D"), 6],
+		["语言" if is_zh else "LANGUAGE", "简体中文" if is_zh else "ENGLISH", 7],
+	]
+	for i in rows.size():
+		var rect := Rect2(MOBILE_OPT_RECTS[i].position + Vector2(shift_x, 0.0), MOBILE_OPT_RECTS[i].size)
+		var press_amt := _mob_item_press_amount(1, i, MOBILE_OPT_RECTS[i])
+		var center := rect.get_center()
+		_draw_mob_glow_and_underline(center, rect.size.x * 0.44, CYAN, press_amt, false, alpha)
+
+		var pop := 1.0 + 0.055 * sin(press_amt * PI * 0.5)
+		hud.draw_set_transform(center, 0.0, Vector2(pop, pop))
+		var half_w := rect.size.x * 0.5
+		var kcol := Color(0.88, 0.94, 1.0, alpha).lerp(Color("#ffffff"), press_amt * 0.6)
+		var vcol := Color(CYAN.r, CYAN.g, CYAN.b, alpha).lerp(Color("#ffffff"), press_amt * 0.5)
+		_draw_mob_icon(int(rows[i][2]), Vector2(-half_w + 18.0, 0.0), vcol, alpha)
+		_draw_outlined_text(rows[i][0], Vector2(-half_w + 38.0, 7.5), 22, kcol, alpha, use_font, track)
+		var val: String = rows[i][1]
+		var vw := _measure_font_width(val, 22, use_font, track)
+		_draw_outlined_text(val, Vector2(half_w - vw - 14.0, 7.5), 22, vcol, alpha, use_font, track)
+		if press_amt > 0.05:
+			_draw_pc_diamond(Vector2(-half_w - 2.0, 0.0), alpha * press_amt)
+		hud.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	var r_back := Rect2(MOBILE_OPT_RECTS[3].position + Vector2(shift_x, 0.0), MOBILE_OPT_RECTS[3].size)
+	var back_press := _mob_item_press_amount(1, 3, MOBILE_OPT_RECTS[3])
+	var back_lbl := "返回主界面" if is_zh else "BACK"
+	var bw := _measure_font_width(back_lbl, 23, use_font, track)
+	var bc := r_back.get_center()
+	_draw_mob_glow_and_underline(bc, bw * 0.5 + 20.0, Color("#a8ccf0"), back_press, true, alpha)
+	var bpop := 1.0 + 0.07 * sin(back_press * PI * 0.5)
+	hud.draw_set_transform(bc, 0.0, Vector2(bpop, bpop))
+	_draw_outlined_text(back_lbl, Vector2(-bw * 0.5, 8.0), 23,
+		Color(0.94, 0.98, 1.0, alpha), alpha, use_font, track)
+	_draw_pc_diamond(Vector2(-bw * 0.5 - 16.0, 0.0), alpha)
+	_draw_pc_diamond(Vector2(bw * 0.5 + 16.0, 0.0), alpha)
+	hud.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	var tip := "轻触选项即可切换" if is_zh else "TAP AN ITEM TO TOGGLE"
+	var tw := _measure_font_width(tip, 14, use_font, track)
+	_draw_outlined_text(tip, Vector2(cx - tw * 0.5, 496), 14,
+		Color(0.60, 0.70, 0.80, 0.84 * alpha), alpha, use_font, track)
+
+func _pc_ease(t: float) -> float:
+	var c := clampf(t, 0.0, 1.0)
+	return c * c * (3.0 - 2.0 * c)
+
+func _draw_pc_title() -> void:
+	var ease_t := _pc_ease(pc_sub_t)
+	var out_p := clampf(ease_t / 0.45, 0.0, 1.0)
+	var in_p := clampf((ease_t - 0.45) / 0.55, 0.0, 1.0)
+	var main_alpha := 1.0 - out_p
+	var sub_alpha := in_p
+	if main_alpha > 0.005:
+		_draw_pc_main_menu(-40.0 * out_p, main_alpha)
+	if sub_alpha > 0.005:
+		_draw_pc_options(40.0 * (1.0 - in_p), sub_alpha)
+
+func _draw_pc_main_menu(shift_x: float, alpha: float) -> void:
+	var cx := PC_LOGO_RECT.get_center().x + shift_x
+	hud.draw_line(Vector2(cx - 86, PC_DIVIDER_Y), Vector2(cx + 86, PC_DIVIDER_Y),
+		Color(0.49, 0.59, 0.71, 0.55 * alpha), 1.0)
+	var dia := Vector2(cx, PC_DIVIDER_Y)
+	hud.draw_colored_polygon(PackedVector2Array([
+		dia + Vector2(0, -3), dia + Vector2(3, 0), dia + Vector2(0, 3), dia + Vector2(-3, 0)
+	]), Color(0.82, 0.91, 1.0, alpha))
+
+	for i in PC_MENU_LABELS.size():
+		var label: String = PC_MENU_LABELS[i]
+		var rect: Rect2 = PC_MENU_RECTS[i]
+		var selected := (i == pc_menu_index) and not pc_option_open
+		var disabled := (i == 1)
+		var fill := Color("#eef8ff") if selected else (Color("#5e6b7c") if disabled else Color("#8fa2b8"))
+		fill.a *= alpha
+		var text_w := _measure_pc_menu_width(label, 19)
+		var tx := cx - text_w * 0.5
+		var ty := rect.position.y + 23.0
+		_draw_pc_menu_text(label, Vector2(tx, ty), 19, fill, alpha)
+		if selected:
+			_draw_pc_diamond(Vector2(tx - 15.0, ty - 6.0), alpha)
+			_draw_pc_diamond(Vector2(tx + text_w + 15.0, ty - 6.0), alpha)
+
+	if not pc_title_notice.is_empty():
+		_center(pc_title_notice, Vector2(cx, 496), 14, Color(GOLD.r, GOLD.g, GOLD.b, alpha))
+
+func _draw_pc_options(shift_x: float, alpha: float) -> void:
+	var cx := PC_LOGO_RECT.get_center().x + shift_x
+	var is_zh := pc_language == "zh"
+	var opt_font: Font = font if is_zh else pc_menu_font
+	var opt_track := 1.0 if is_zh else 2.4
+	var header := "设置" if is_zh else "OPTION"
+	var header_size := 28 if is_zh else 32
+	var hw := _measure_font_width(header, header_size, opt_font, opt_track)
+	_draw_outlined_text(header, Vector2(cx - hw * 0.5, PC_OPTION_HEADER_Y), header_size,
+		Color(0.93, 0.97, 1.0, alpha), alpha, opt_font, opt_track)
+
+	hud.draw_line(Vector2(cx - 108, PC_OPTION_DIVIDER_Y), Vector2(cx + 108, PC_OPTION_DIVIDER_Y),
+		Color(0.49, 0.59, 0.71, 0.55 * alpha), 1.0)
+	var dia := Vector2(cx, PC_OPTION_DIVIDER_Y)
+	hud.draw_colored_polygon(PackedVector2Array([
+		dia + Vector2(0, -3), dia + Vector2(3, 0), dia + Vector2(0, 3), dia + Vector2(-3, 0)
+	]), Color(0.82, 0.91, 1.0, alpha))
+
+	var is_fs := DisplayServer.get_name() != "headless" \
+		and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	var vol_str := ("静音" if is_zh else "MUTE") if pc_volume_pct == 0 else "%d%%" % pc_volume_pct
+	var rows := [
+		["显示模式" if is_zh else "DISPLAY", ("全屏" if is_fs else "窗口") if is_zh else ("FULLSCREEN" if is_fs else "WINDOWED")],
+		["主音量" if is_zh else "VOLUME", vol_str],
+		["角色画面" if is_zh else "CHARACTER", ("3D 动作" if battlefield.armed_motion_enabled else "经典 2D") if is_zh else ("3D ARMED" if battlefield.armed_motion_enabled else "CLASSIC 2D")],
+		["语言" if is_zh else "LANGUAGE", "简体中文" if is_zh else "ENGLISH"],
+		["返回" if is_zh else "BACK", ""],
+	]
+	var key_size := 17
+	var val_size := 16
+	var back_size := 19
+	for i in rows.size():
+		var rect: Rect2 = PC_OPTION_RECTS[i]
+		var sel := i == pc_option_index
+		var ty := rect.position.y + 25.0
+		if i == 4:
+			var back_lbl: String = rows[4][0]
+			var back_w := _measure_font_width(back_lbl, back_size, opt_font, opt_track)
+			var bx := cx - back_w * 0.5
+			var bcol := Color(0.93, 0.97, 1.0, alpha) if sel else Color(0.56, 0.64, 0.72, alpha)
+			_draw_outlined_text(back_lbl, Vector2(bx, ty), back_size, bcol, alpha, opt_font, opt_track)
+			if sel:
+				_draw_pc_diamond(Vector2(bx - 15.0, ty - 6.0), alpha)
+				_draw_pc_diamond(Vector2(bx + back_w + 15.0, ty - 6.0), alpha)
+		else:
+			var lx := rect.position.x + 14.0 + shift_x
+			var rx := rect.end.x - 10.0 + shift_x
+			var kcol := Color(0.93, 0.97, 1.0, alpha) if sel else Color(0.56, 0.64, 0.72, alpha)
+			var vcol := Color(0.82, 0.92, 1.0, alpha) if sel else Color(0.45, 0.55, 0.66, alpha)
+			if sel:
+				_draw_pc_diamond(Vector2(lx - 13.0, ty - 6.0), alpha)
+			_draw_outlined_text(rows[i][0], Vector2(lx, ty), key_size, kcol, alpha, opt_font, opt_track)
+			var val: String = rows[i][1]
+			var vw := _measure_font_width(val, val_size, opt_font, opt_track)
+			_draw_outlined_text(val, Vector2(rx - vw, ty), val_size, vcol, alpha, opt_font, opt_track)
+
+	var hint := "A / D 调整   ·   ESC 返回" if is_zh else "A / D  ADJUST   ·   ESC  BACK"
+	var hint_size := 12 if is_zh else 11
+	var hint_w := _measure_font_width(hint, hint_size, opt_font, opt_track)
+	_draw_outlined_text(hint, Vector2(cx - hint_w * 0.5, 476), hint_size,
+		Color(0.46, 0.55, 0.66, 0.85 * alpha), alpha, opt_font, opt_track)
+
+func _draw_pc_diamond(c: Vector2, alpha: float) -> void:
+	hud.draw_colored_polygon(PackedVector2Array([
+		c + Vector2(0, -4.5), c + Vector2(4.5, 0), c + Vector2(0, 4.5), c + Vector2(-4.5, 0)
+	]), Color(0.024, 0.035, 0.063, alpha))
+	hud.draw_colored_polygon(PackedVector2Array([
+		c + Vector2(0, -3.2), c + Vector2(3.2, 0), c + Vector2(0, 3.2), c + Vector2(-3.2, 0)
+	]), Color(0.816, 0.220, 0.361, alpha))
+
+func _measure_pc_menu_width(text: String, size: int) -> float:
+	return _measure_font_width(text, size, pc_menu_font, 2.4)
+
+func _draw_pc_menu_text(text: String, pos: Vector2, size: int, color: Color, alpha := 1.0) -> void:
+	_draw_outlined_text(text, pos, size, color, alpha, pc_menu_font, 2.4)
+
+func _measure_font_width(text: String, size: int, f: Font, tracking: float) -> float:
+	var total := 0.0
+	for i in text.length():
+		total += f.get_string_size(text.substr(i, 1), HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+		if i < text.length() - 1:
+			total += tracking
+	return total
+
+func _draw_outlined_text(text: String, pos: Vector2, size: int, color: Color, alpha: float,
+		f: Font, tracking: float) -> void:
+	var x := pos.x
+	var outline := Color(0.024, 0.035, 0.063, 0.95 * alpha)
+	for i in text.length():
+		var ch := text.substr(i, 1)
+		for offset in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1), Vector2(0, 1.5)]:
+			hud.draw_string(f, Vector2(x, pos.y) + offset, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, size, outline)
+		hud.draw_string(f, Vector2(x, pos.y), ch, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
+		x += f.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + tracking
 
 func _draw_event() -> void:
 	if run.event_index < 0:
@@ -637,7 +1372,7 @@ func _draw_pause() -> void:
 	_overlay()
 	_panel(Rect2(312, 196, 336, 238))
 	_center("暂停", Vector2(480, 268), 42, TEXT)
-	_center("轻触屏幕继续" if touch != null else "按 P 或 Esc 继续", Vector2(480, 314), 18, CYAN)
+	_center("轻触屏幕继续" if touch != null else "按 P / Esc 继续  ·  Tab 角色主界面", Vector2(480, 314), 17, CYAN)
 	_panel(PAUSE_END_BUTTON, Color("#e4828b"))
 	_center("结束游戏" if touch != null else "结束游戏（按 R）",
 		Vector2(480, PAUSE_END_BUTTON.position.y + 29), 20, Color("#f0a0a6"))
@@ -656,6 +1391,74 @@ func _draw_atlas_icon(cell: Vector2i, center: Vector2, size: float) -> void:
 
 func _label(label: String, position: Vector2, size: int, color: Color) -> void:
 	hud.draw_string(font, position, label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
+
+func _enter_city(tab: int) -> void:
+	if city == null:
+		city = (load("res://hub_city.tscn") as PackedScene).instantiate()
+		city.set(&"ui_font", font)
+		city.point_activated.connect(_on_city_point)
+		add_child(city)
+	battlefield.visible = false
+	pc_hub.city_mode = true
+	pc_hub.visible = false
+	hub_in_run = false
+	if tab > 0:
+		city.focus_tab(tab)
+		pc_hub.open(false, tab)
+
+
+func _exit_city() -> void:
+	if city != null:
+		city.queue_free()
+		city = null
+	pc_hub.city_mode = false
+	battlefield.visible = true
+
+
+## 主城交互点：回廊之门直接开局，其余推近并打开对应页签
+func _on_city_point(id: String, tab: int) -> void:
+	if tab < 0:
+		_exit_city()
+		hub_in_run = false
+		run.start(randi())
+		return
+	city.focus_point(id)
+	pc_hub.open(false, tab)
+	pc_hub.visible = true
+
+
+func _on_hub_tab_selected(idx: int) -> void:
+	if city != null and city.focused != "":
+		city.focus_tab(idx)
+
+
+func _on_hub_start_run() -> void:
+	_exit_city()
+	hub_in_run = false
+	pc_hub.visible = false
+	run.start(randi())
+	run.ui_confirm_latch = true
+
+func _on_hub_start_region(theme_idx: int) -> void:
+	_exit_city()
+	hub_in_run = false
+	pc_hub.visible = false
+	run.start(randi(), theme_idx)
+	run.ui_confirm_latch = true
+
+func _on_hub_close() -> void:
+	pc_hub.visible = false
+	if city != null and not hub_in_run:
+		city.close_focus()
+		return
+	run.mode = Run.Mode.PLAY if hub_in_run else Run.Mode.TITLE
+	hub_in_run = false
+
+func _on_hub_end_run() -> void:
+	pc_hub.visible = false
+	hub_in_run = false
+	run.mode = Run.Mode.PAUSE
+	run.end_run()
 
 func _center(label: String, position: Vector2, size: int, color: Color) -> void:
 	_label(label, position - Vector2(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x * 0.5, 0),
