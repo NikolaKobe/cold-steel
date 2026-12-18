@@ -1,5 +1,11 @@
 # 开发记录
 
+## 2026-12-19 · 更新 README（HD-2D 主城与最新操作说明）
+
+- 原因：同步最新合入的 HD-2D 主城与上游 v1.55~v1.63 改动，修正 README 中过时的蓄力解锁等级并补充主城操作与代码导航。
+- 涉及文件：`README.md`。
+- 验证：文档改动，核对链接路径与按键映射与当前代码一致。
+
 ## 2026-12-19 · 合并上游 GitHub master（v1.53~v1.63）
 
 - 合并 `https://github.com/NikolaKobe/cold-steel` 的 `master` (`2ff26c7`) 到本地分支 `feature/hub-city-ui`。

@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [Godot 工程](Godot/project.godot) · [开发记录](CHANGELOG.md) · [MIT 许可](LICENSE)
 
-一款俯视角像素动作肉鸽。带着霜月太刀深入随机地牢，在战斗房、宝藏房和商店之间选择路线，挑战各层首领。用鼠标控制出刀方向，在移动中衔接月斩、突刺、环斩和剑气。桌面用键鼠，手机用虚拟摇杆和「斩」「闪」两个按钮，同一套工程还能导出 Android APK。
+一款俯视角像素动作肉鸽。带着霜月太刀深入随机地牢，在战斗房、宝藏房和商店之间选择路线，挑战各层首领。用鼠标控制出刀方向，在移动中衔接月斩、突刺、环斩和剑气。PC 端新增 HD-2D 3D 主城，可自由行走并在工坊、祭坛、石碑、演武场与藏经阁间整备后踏入回廊。桌面用键鼠，手机用虚拟摇杆和「斩」「闪」两个按钮，同一套工程还能导出 Android APK。
 
 ## 游戏截图
 
@@ -50,7 +50,8 @@ godot --headless --path Godot --export-debug "Android" path/to/coldsteel.apk
 | 移动与瞄准 | WASD 或方向键移动，鼠标瞄准 | 左下虚拟摇杆，方向即朝向 |
 | 开始、攻击、确认 | J、空格或鼠标左键，按住可连续攻击 | 右下「斩」按钮，按住连续攻击 |
 | 闪避与奔跑 | Shift | 右下「闪」按钮，按下冲刺，按住转奔跑 |
-| 蓄力剑气 | 按住 K 或鼠标右键（九级解锁） | 按住「蓄」按钮，满一秒松手放出加宽剑气 |
+| 蓄力剑气 | 按住 K 或鼠标右键（1 级解锁，蓄力期间锁方向禁移动） | 按住「蓄」按钮，满一秒松手放出加宽剑气 |
+| 主城整备（PC） | WASD 移动，Shift 奔跑，J/空格/回车交互，Q/E 切换交互点或页签，Esc 返回，T 直达传承，F 直接入廊 | — |
 | 选择奖励 | A / D 或左右方向键 | 左右轻触 |
 | 购买 | 靠近商品按 J | 靠近并轻触商品 |
 | 暂停与恢复 | P 或 Esc | 右上角暂停键 |
@@ -71,6 +72,8 @@ godot --headless --path Godot --export-debug "Android" path/to/coldsteel.apk
 | 位置 | 当前职责 |
 | --- | --- |
 | [Main.gd](Godot/Main.gd) | 输入、界面、场景接线及 60 Hz 模拟调度。渲染上限为 60 FPS |
+| [hub_city.gd](Godot/hub_city.gd) / [pc_hub_ui.gd](Godot/pc_hub_ui.gd) | PC 端 HD-2D 3D 主城场景、交互镜头与六页签整备界面 |
+| [data_registry.gd](Godot/data_registry.gd) | 统一读取与校验 `Godot/data/*.json`（道具、怪物、招式、地牢主题、材质与主城配置） |
 | [run.gd](Godot/run.gd) / [dungeon.gd](Godot/dungeon.gd) | 战斗、敌人、房间生成、层主题、障碍物和门的连接 |
 | [battlefield.gd](Godot/battlefield.gd) | 房间整图、主题阻挡物、角色、武器和特效绘制 |
 | [touch_controls.gd](Godot/touch_controls.gd) | 触屏虚拟摇杆与「斩」「闪」按钮，含按下判定与冷却表现 |
