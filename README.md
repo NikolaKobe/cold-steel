@@ -6,6 +6,12 @@
 
 ## 游戏截图
 
+PC 端 HD-2D 3D 主城与六页签整备界面：
+
+![HD-2D 主城黄昏广场](screenshots/hub-city.png)
+
+![主城交互与六页签整备界面](screenshots/hub-city-ui.png)
+
 血石地窟的近战与首领战：
 
 ![血石地窟中的太刀近战](screenshots/bloodstone-combat.png)
