@@ -82,6 +82,7 @@ var run: Variant = null
 var font: Font = null
 var accent_font: Font = null
 var in_run := false
+var touch_mode := false  ## 手机：提示文字去掉按键名
 var city_mode := false   ## P6：叠在 3D 主城上，不画静态背景和右侧立绘舞台（舞台区露出推近的城景）
 
 var tab_index := 0
@@ -265,7 +266,17 @@ func handle_input(mouse_pos: Vector2, confirm: bool, pause: bool) -> void:
 
 	if not clicked:
 		return
+	_handle_click(mouse_pos, items)
 
+
+## 触屏点击（项目关闭了触摸模拟鼠标，手机上由 Main 把轻触位置转过来）
+func handle_tap(pos: Vector2) -> void:
+	if not visible or run == null:
+		return
+	_handle_click(pos, _current_items())
+
+
+func _handle_click(mouse_pos: Vector2, items: Array) -> void:
 	# 底部页签点击
 	if TAB_Q_RECT.has_point(mouse_pos):
 		_select_tab(posmod(tab_index - 1, TABS.size()))
@@ -1380,7 +1391,7 @@ func _draw_bottom_right_hints() -> void:
 	var btns := [
 		[ACTION_PRIMARY_RECT, "J / 点击 确认", C_CYAN],
 		[ACTION_SECONDARY_RECT, "R 结束本局" if in_run else "F 进入回廊", C_DEMON if in_run else C_GOLD],
-		[ACTION_TERTIARY_RECT, "ESC 返回战斗" if in_run else ("ESC 返回主城" if city_mode else "ESC 返回标题"), C_MUTED],
+		[ACTION_TERTIARY_RECT, "ESC 返回战斗" if in_run else (("返回主城" if touch_mode else "ESC 返回主城") if city_mode else "ESC 返回标题"), C_MUTED],
 	]
 	for b: Array in btns:
 		var r: Rect2 = b[0]

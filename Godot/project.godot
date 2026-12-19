@@ -10,6 +10,8 @@ config_version=5
 
 [application]
 
+config/quit_on_go_back=false
+
 config/name="冷刃回廊"
 config/icon="res://assets/icon.png"
 run/main_scene="res://Main.tscn"

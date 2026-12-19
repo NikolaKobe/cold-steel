@@ -1,5 +1,15 @@
 # 开发记录
 
+## 2026-12-19 · HD-2D 主城手机端（P7 手机部分）
+
+- 入口：手机标题「开始」改为进入 3D 主城（与 PC 一致），从回廊之门开局；原手机局外界面 `_draw_meta` 只在不进城时使用。
+- 触屏：`touch_controls.gd` 新增 `city_mode`——左摇杆行走，推到外圈（≥ 0.9）奔跑并显示「奔跑」；靠近交互点时右下出现写着地点名的交互键；交互键上方左右键按 `interact.order` 快速移动；右上「返」回标题。页签面板打开时切回 `ui_mode`，轻触交给面板。
+- 面板：`pc_hub_ui.handle_tap()`——项目关了触摸模拟鼠标，原面板只认鼠标点击，现在由 Main 把轻触位置转给面板，页签、子分类、列表、主操作、「返回主城」都可轻触；`touch_mode` 下提示去掉按键名。主城头顶提示在手机上不带「J」（`hub_city.prompt_key`）。
+- 安卓返回键：`project.godot` 设 `application/config/quit_on_go_back=false`，`Main._notification` 接 `NOTIFICATION_WM_GO_BACK_REQUEST`：标题页退出游戏，其余等同暂停 / 返回（面板开着先收面板，城中回标题，局内暂停）。原来按返回键在任何界面都直接退出游戏。
+- 渲染：安卓默认 Mobile 渲染器沿用 Web 那套近似（贴地雾、加亮光束、移轴着色器），另外打开像素法线贴图（Mobile 支持，Compatibility 不开）。本机 `--rendering-method mobile` 黄昏 GPU 平均 0.64 ms（Forward+ 约 1.0～1.7 ms），对比图 `art/hub-city/p7/fplus_vs_mobile.jpg`。手机上仍按 960 × 600 渲染后放大（viewport 缩放），不按屏幕原生分辨率渲染 3D。
+- 测试：新增 `tests/hub_city_mobile.gd`（`-- --touch`），全程触屏事件：标题轻触进城、摇杆走 / 跑 / 松手停、交互键显示地点名并打开页签、轻触页签镜头跟到石碑、「返回主城」、切换地点、系统返回键收面板、「返」回标题、回廊之门开局、局内返回键暂停，headless 与窗口（Mobile 渲染器）都 PASS。`data_system_test`、`hub_city_walk`、`migration_smoke`、`hub_city_p6`、`hub_city_capture`、`armed_combat_scene` PASS。截图在工作区 `art/hub-city/p7/`，设计稿更新到 v2.5。
+- 未做：安卓实机未测（本机无 Godot 4.8 导出模板和 Android SDK，未出 APK）；面板列表不支持手指拖动滚动；面板里部分按键提示（Q / E、Z / C、「J / 点击确认」「F 进入回廊」）仍是 PC 文案；NPC。
+
 ## 2026-12-19 · README 补充 HD-2D 主城截图
 
 - 原因：在自述文件「游戏截图」章节补上最新 HD-2D 主城实机图与主城六页签整备界面汇总图。

@@ -14,6 +14,13 @@ const DASH_CENTER := Vector2(714.0, 498.0)
 const DASH_RADIUS := 44.0
 const CHARGE_CENTER := Vector2(836.0, 342.0)
 const CHARGE_RADIUS := 38.0
+## 主城自由行走（city_mode）：左摇杆走（推到外圈奔跑），右侧交互键，交互键上方左右切换交互点，右上返回标题
+const INTERACT_CENTER := Vector2(836.0, 446.0)
+const INTERACT_RADIUS := 58.0
+const TRAVEL_PREV := Vector2(760.0, 330.0)
+const TRAVEL_NEXT := Vector2(912.0, 330.0)
+const TRAVEL_RADIUS := 28.0
+const RUN_THRESHOLD := 0.9
 
 var move_vec := Vector2.ZERO
 var aim_vec := Vector2.ZERO
@@ -32,6 +39,10 @@ var charge_ready := false
 var demon_mode := false
 var tap_pos := Vector2(-1.0, -1.0)
 var ui_mode := false
+var city_mode := false
+var city_label := ""   ## 附近交互点名称；空串时交互键不显示
+var interact_pressed := false
+var travel_step := 0
 
 var _move_finger := -1
 var _aim_finger := -1
@@ -52,6 +63,8 @@ func clear_frame() -> void:
 	pause_pressed = false
 	dash_pressed = false
 	charge_pressed = false
+	interact_pressed = false
+	travel_step = 0
 	tap_pos = Vector2(-1.0, -1.0)
 
 
@@ -81,6 +94,9 @@ func _input(event: InputEvent) -> void:
 func _handle_touch(index: int, pos: Vector2, pressed: bool) -> void:
 	if pressed and ui_mode:
 		tap_pos = pos
+		return
+	if city_mode:
+		_handle_city_touch(index, pos, pressed)
 		return
 	if pressed:
 		if pos.distance_to(ATK_CENTER) <= ATK_RADIUS * 1.30:
@@ -120,6 +136,30 @@ func _handle_touch(index: int, pos: Vector2, pressed: bool) -> void:
 			charge_aim_vec = Vector2.ZERO
 
 
+func _handle_city_touch(index: int, pos: Vector2, pressed: bool) -> void:
+	if not pressed:
+		if index == _move_finger:
+			_move_finger = -1
+			move_vec = Vector2.ZERO
+		return
+	if city_label != "" and pos.distance_to(INTERACT_CENTER) <= INTERACT_RADIUS * 1.25:
+		interact_pressed = true
+	elif pos.distance_to(PAUSE_CENTER) <= PAUSE_RADIUS * 1.70:
+		pause_pressed = true
+	elif pos.distance_to(TRAVEL_PREV) <= TRAVEL_RADIUS * 1.4:
+		travel_step = -1
+	elif pos.distance_to(TRAVEL_NEXT) <= TRAVEL_RADIUS * 1.4:
+		travel_step = 1
+	elif pos.distance_to(PAD_CENTER) <= PAD_RADIUS * 1.85 or (pos.x < 430.0 and pos.y > 290.0):
+		_move_finger = index
+		_update_move(pos)
+
+
+## 摇杆推到外圈视为奔跑
+func is_running() -> bool:
+	return move_vec.length() >= RUN_THRESHOLD
+
+
 func _handle_drag(index: int, pos: Vector2) -> void:
 	if index == _move_finger:
 		_update_move(pos)
@@ -155,6 +195,9 @@ func _update_aim(pos: Vector2) -> void:
 
 func _draw() -> void:
 	if ui_mode:
+		return
+	if city_mode:
+		_draw_city()
 		return
 	# 左摇杆
 	draw_circle(PAD_CENTER, PAD_RADIUS, Color(0.05, 0.04, 0.08, 0.42))
@@ -220,3 +263,39 @@ func _draw() -> void:
 	draw_arc(PAUSE_CENTER, PAUSE_RADIUS, 0.0, TAU, 32, Color(0.62, 0.57, 0.71, 0.55), 2.0, true)
 	draw_rect(Rect2(PAUSE_CENTER + Vector2(-7.0, -8.0), Vector2(4.0, 16.0)), Color(0.86, 0.81, 0.91, 0.85))
 	draw_rect(Rect2(PAUSE_CENTER + Vector2(3.0, -8.0), Vector2(4.0, 16.0)), Color(0.86, 0.81, 0.91, 0.85))
+
+func _text_center(txt: String, center: Vector2, size: int, color: Color) -> void:
+	var ts := FONT.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size)
+	draw_string(FONT, center + Vector2(-ts.x * 0.5, ts.y * 0.34), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
+
+
+func _draw_city() -> void:
+	# 摇杆：外圈在奔跑时变亮
+	var running := is_running()
+	draw_circle(PAD_CENTER, PAD_RADIUS, Color(0.05, 0.04, 0.08, 0.36))
+	draw_arc(PAD_CENTER, PAD_RADIUS, 0.0, TAU, 56,
+		Color(0.94, 0.77, 0.51, 0.80) if running else Color(0.62, 0.57, 0.71, 0.55), 3.0 if running else 2.0, true)
+	draw_arc(PAD_CENTER, PAD_RADIUS * RUN_THRESHOLD * 0.55 + 18.0, 0.0, TAU, 40, Color(0.62, 0.57, 0.71, 0.16), 1.0, true)
+	draw_circle(PAD_CENTER + _knob, 30.0, Color(0.85, 0.79, 0.93, 0.45) if move_vec != Vector2.ZERO else Color(0.68, 0.63, 0.78, 0.32))
+	draw_arc(PAD_CENTER + _knob, 30.0, 0.0, TAU, 32, Color(0.88, 0.83, 0.93, 0.70), 2.0, true)
+	if running:
+		_text_center("奔跑", PAD_CENTER + Vector2(0, -PAD_RADIUS - 16.0), 16, Color(0.94, 0.77, 0.51, 0.9))
+	# 交互键：靠近交互点才出现，按钮上写地点名
+	if city_label != "":
+		draw_circle(INTERACT_CENTER, INTERACT_RADIUS, Color(0.94, 0.77, 0.51, 0.22))
+		draw_arc(INTERACT_CENTER, INTERACT_RADIUS, 0.0, TAU, 56, Color(0.94, 0.77, 0.51, 0.85), 2.0, true)
+		var label := city_label
+		var fs := 22 if label.length() <= 3 else (18 if label.length() <= 4 else 15)
+		_text_center(label, INTERACT_CENTER, fs, Color(0.98, 0.94, 0.86, 0.95))
+	# 交互点快速移动
+	for c: Vector2 in [TRAVEL_PREV, TRAVEL_NEXT]:
+		draw_circle(c, TRAVEL_RADIUS, Color(0.05, 0.04, 0.08, 0.36))
+		draw_arc(c, TRAVEL_RADIUS, 0.0, TAU, 32, Color(0.62, 0.57, 0.71, 0.55), 2.0, true)
+		var d := -1.0 if c == TRAVEL_PREV else 1.0
+		draw_colored_polygon(PackedVector2Array([c + Vector2(9.0 * d, 0), c + Vector2(-6.0 * d, -9.0), c + Vector2(-6.0 * d, 9.0)]),
+			Color(0.86, 0.81, 0.91, 0.85))
+	_text_center("切换地点", (TRAVEL_PREV + TRAVEL_NEXT) * 0.5, 14, Color(0.86, 0.81, 0.91, 0.70))
+	# 返回标题
+	draw_circle(PAUSE_CENTER, PAUSE_RADIUS, Color(0.05, 0.04, 0.08, 0.42))
+	draw_arc(PAUSE_CENTER, PAUSE_RADIUS, 0.0, TAU, 32, Color(0.62, 0.57, 0.71, 0.55), 2.0, true)
+	_text_center("返", PAUSE_CENTER, 20, Color(0.86, 0.81, 0.91, 0.9))

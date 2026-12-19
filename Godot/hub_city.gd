@@ -28,6 +28,8 @@ var follow_camera := true
 var drive := Vector2.ZERO
 ## 测试或自动行走时强制奔跑
 var drive_run := false
+## 交互提示前的按键名；手机上为空（由右下交互键代替）
+var prompt_key := "J"
 var _cam_limit := 0.0
 var sprite: Sprite3D
 var facing := "front"
@@ -60,6 +62,8 @@ var preset := ""
 var lit: Dictionary = {}
 ## Forward+ 才有体积雾、SSAO、SSIL 和相机景深
 var fplus := false
+## 安卓默认的 Mobile 渲染器：没有体积雾、SSAO、SSIL（走与 Web 相同的近似），但支持法线贴图
+var mobile_r := false
 var key_light: DirectionalLight3D
 var particle_systems := 0
 var normal_maps := 0
@@ -68,6 +72,7 @@ var normal_maps := 0
 func _ready() -> void:
 	layout = Data.hub_city()
 	fplus = RenderingServer.get_current_rendering_method() == "forward_plus"
+	mobile_r = RenderingServer.get_current_rendering_method() == "mobile"
 	preset = str(layout.lighting.preset)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--preset=") and layout.lighting.presets.has(arg.trim_prefix("--preset=")):
@@ -442,7 +447,7 @@ func _pixel_material(key: String) -> StandardMaterial3D:
 	var surf: Array = layout.lighting.surface.get(base, layout.lighting.surface.get("_default", [0.0, 1.0]))
 	m.roughness = float(surf[1])
 	m.metallic_specular = 0.3
-	if fplus and float(surf[0]) > 0.0 and not key.ends_with("_emit"):
+	if (fplus or mobile_r) and float(surf[0]) > 0.0 and not key.ends_with("_emit"):
 		m.normal_enabled = true
 		m.normal_texture = _normal_from_albedo(tex)
 		m.normal_scale = float(surf[0])
@@ -903,7 +908,8 @@ func _update_prompt() -> void:
 	if not _prompt_box.visible:
 		return
 	var pos: Vector2 = near_point.pos
-	var txt := "J  进入回廊" if int(near_point.tab) < 0 else "J  " + str(near_point.name)
+	var name := "进入回廊" if int(near_point.tab) < 0 else str(near_point.name)
+	var txt := name if prompt_key == "" else prompt_key + "  " + name
 	if _prompt.text != txt:
 		_prompt.text = txt
 		_prompt_box.reset_size()
