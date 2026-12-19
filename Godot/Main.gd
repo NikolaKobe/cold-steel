@@ -74,6 +74,8 @@ var hub_in_run := false
 var touch: Control = null
 var meta_msg := ""
 var boot_guard := 0.3
+## 安卓系统返回键（project.godot 关了 quit_on_go_back）：标题页退出游戏，其余当作暂停 / 返回
+var _back_requested := false
 var meta_msg_time := 0.0
 var pc_menu_index := 0
 var pc_option_open := false
@@ -144,6 +146,14 @@ func _ready() -> void:
 		touch = TouchControls.new()
 		layer.add_child(touch)
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if run != null and run.mode == Run.Mode.TITLE and not pc_option_open:
+			get_tree().quit()
+		else:
+			_back_requested = true
+
+
 func _input(event: InputEvent) -> void:
 	if not pc_hub.visible:
 		return
@@ -170,7 +180,8 @@ func _physics_process(dt: float) -> void:
 	var confirm := Input.is_action_just_pressed(&"confirm")
 	var attack := Input.is_action_pressed(&"confirm")
 	var buy := Input.is_action_just_pressed(&"buy")
-	var pause := Input.is_action_just_pressed(&"pause")
+	var pause := Input.is_action_just_pressed(&"pause") or _back_requested
+	_back_requested = false
 	var restart := Input.is_action_just_pressed(&"restart")
 	var meta_pressed := Input.is_action_just_pressed(&"meta")
 	var dash_pressed := Input.is_action_just_pressed(&"dash")
@@ -180,8 +191,10 @@ func _physics_process(dt: float) -> void:
 	var mouse_pos := get_local_mouse_position()
 	var aim_point := mouse_pos
 	var tap := Vector2(-1.0, -1.0)
+	var city_free: bool = run.mode == Run.Mode.META and city != null and city.focused == ""
 	if touch != null:
-		touch.ui_mode = run.mode != Run.Mode.PLAY
+		touch.ui_mode = run.mode != Run.Mode.PLAY and not city_free
+		touch.city_mode = city_free
 		if touch.move_vec != Vector2.ZERO:
 			movement = touch.move_vec
 		if touch.attack_pressed:
@@ -302,8 +315,14 @@ func _physics_process(dt: float) -> void:
 			elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 				hit_title = mouse_pos
 			var mob_res := _handle_mobile_title_input(hit_title, confirm, pause, meta_pressed)
-			confirm = bool(mob_res.get("start", false))
 			entered_meta = bool(mob_res.get("entered_meta", false))
+			# 手机「开始」也进 3D 主城（与 PC 一致），从回廊之门开局
+			if bool(mob_res.get("start", false)) or entered_meta:
+				run.mode = Run.Mode.META
+				hub_in_run = false
+				_enter_city(1 if entered_meta and not bool(mob_res.get("start", false)) else 0)
+				entered_meta = true
+			confirm = false
 			pause = false
 	if run.mode == Run.Mode.PLAY and touch == null and boot_guard <= 0.0 \
 			and Input.is_action_just_pressed(&"hub"):
@@ -312,14 +331,28 @@ func _physics_process(dt: float) -> void:
 		pc_hub.open(true)
 		entered_meta = true
 	if run.mode == Run.Mode.META and not entered_meta:
-		if touch == null and city != null and city.focused == "":
-			# 城中自由行走：移动 / 交互 / Q E 由主城自己处理，Esc 或 T 回标题
-			if pause or meta_pressed:
+		if city != null and city.focused == "":
+			# 城中自由行走：键盘移动 / 交互 / Q E 由主城自己处理；手机由触屏控件驱动。Esc / T / 返回键回标题
+			if touch != null:
+				city.drive = touch.move_vec
+				city.drive_run = touch.is_running()
+				var near: Dictionary = city.get(&"near_point")
+				touch.city_label = "" if near.is_empty() else ("进入回廊" if int(near.tab) < 0 else str(near.name))
+				if touch.interact_pressed and not near.is_empty():
+					city.drive = Vector2.ZERO
+					city.activate(str(near.id))
+				elif touch.travel_step != 0:
+					city.travel(touch.travel_step)
+			if city != null and city.focused == "" and (pause or meta_pressed):
 				_exit_city()
 				run.mode = Run.Mode.TITLE
-		elif touch == null:
+		elif touch == null or city != null:
+			if city != null:
+				city.drive = Vector2.ZERO
 			pc_hub.visible = true
 			pc_hub.handle_input(mouse_pos, confirm, pause)
+			if touch != null and tap.x >= 0.0 and pc_hub.visible:
+				pc_hub.handle_tap(tap)
 		elif meta_pressed or pause:
 			run.mode = Run.Mode.TITLE
 			meta_msg = ""
@@ -391,7 +424,7 @@ func _process(dt: float) -> void:
 	pc_sub_t = move_toward(pc_sub_t, sub_target, dt / 0.30)
 	_sync_pc_title_scale_mode()
 	pc_title_art.visible = run.mode == Run.Mode.TITLE
-	pc_hub.visible = run.mode == Run.Mode.META and touch == null and (city == null or city.focused != "")
+	pc_hub.visible = run.mode == Run.Mode.META and (touch == null or city != null) and (city == null or city.focused != "")
 	if pc_title_art.visible:
 		title_anim_time += dt
 		_update_title_pose(title_anim_time)
@@ -402,7 +435,7 @@ func _process(dt: float) -> void:
 
 func _draw_hud() -> void:
 	if run.mode == Run.Mode.META:
-		if touch != null:
+		if touch != null and city == null:
 			_draw_meta()
 		return
 	if run.mode == Run.Mode.TITLE:
@@ -1400,6 +1433,9 @@ func _enter_city(tab: int) -> void:
 		add_child(city)
 	battlefield.visible = false
 	pc_hub.city_mode = true
+	pc_hub.touch_mode = touch != null
+	if touch != null:
+		city.prompt_key = ""
 	pc_hub.visible = false
 	hub_in_run = false
 	if tab > 0:
