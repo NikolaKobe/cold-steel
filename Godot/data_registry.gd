@@ -871,7 +871,8 @@ static func _load_hub_city() -> void:
 	for dir in ["front", "back", "left", "right"]:
 		if not raw_cols.has(dir):
 			_errors.append("hub_city player_sprite has no column for '%s'" % dir)
-		columns[dir] = int(raw_cols.get(dir, 0))
+	for dir: String in raw_cols:
+		columns[dir] = int(raw_cols[dir])
 	var tex_path := str(ps.get("texture", ""))
 	if not ResourceLoader.exists(tex_path):
 		_errors.append("hub_city player_sprite texture missing: %s" % tex_path)
@@ -912,13 +913,14 @@ static func _load_hub_city() -> void:
 				_errors.append("hub_city fidget '%s' needs fps > 0" % fn)
 			f_anims[fn] = {"row_base": int(fa.get("row_base", 0)), "frames": maxi(fn_n, 1), "fps": float(fa.get("fps", 8.0))}
 		var f_tex := load(f_tex_path) as Texture2D if ResourceLoader.exists(f_tex_path) else null
+		var f_dirs := int(raw_f.get("dir_count", 4))
 		if f_tex != null and f_frame.size() == 2:
 			var f_need := Vector2i(f_stride * int(f_frame[0]), 0)
 			for fn: String in f_anims:
-				f_need.y = maxi(f_need.y, (int(f_anims[fn].row_base) + columns.size()) * int(f_frame[1]))
+				f_need.y = maxi(f_need.y, (int(f_anims[fn].row_base) + f_dirs) * int(f_frame[1]))
 			if f_tex.get_width() < f_need.x or f_tex.get_height() < f_need.y:
 				_errors.append("hub_city fidget sheet %dx%d smaller than layout needs %dx%d" % [f_tex.get_width(), f_tex.get_height(), f_need.x, f_need.y])
-		player_sprite["fidgets"] = {"texture": f_tex_path, "stride": f_stride,
+		player_sprite["fidgets"] = {"texture": f_tex_path, "stride": f_stride, "dir_count": f_dirs,
 			"frame": Vector2i(int(f_frame[0]), int(f_frame[1])) if f_frame.size() == 2 else player_sprite.frame,
 			"delay_range": Vector2(f_delay[0], f_delay[1]) if f_delay.size() == 2 else Vector2(4.5, 8.5),
 			"anims": f_anims}

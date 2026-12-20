@@ -586,9 +586,13 @@
       "front": 0,
       "back": 1,
       "left": 2,
-      "right": 3
+      "right": 3,
+      "front_left": 4,
+      "front_right": 5,
+      "back_left": 6,
+      "back_right": 7
     },
-    "stride": 6,
+    "stride": 12,
     "anims": {
       "idle": {
         "row": 0,
@@ -597,13 +601,13 @@
       },
       "walk": {
         "row": 1,
-        "frames": 6,
-        "fps": 10
+        "frames": 12,
+        "fps": 17
       },
       "run": {
         "row": 2,
-        "frames": 6,
-        "fps": 14
+        "frames": 12,
+        "fps": 25
       }
     },
     "fidgets": {
@@ -613,6 +617,7 @@
         64
       ],
       "stride": 32,
+      "dir_count": 8,
       "delay_range": [
         6.0,
         12.0
@@ -624,19 +629,19 @@
           "fps": 8
         },
         "kick": {
-          "row_base": 4,
+          "row_base": 8,
           "frames": 24,
           "fps": 8
         },
         "stretch": {
-          "row_base": 8,
+          "row_base": 16,
           "frames": 32,
           "fps": 8
         }
       }
     },
     "walk_speed": 3.2,
-    "run_speed": 6.0,
+    "run_speed": 5.6,
     "shadow": {
       "_doc": "主角投影：当前帧剪影压成半透明黑色铺在地面，沿主光方向投出（地面偏移 = 高度 × 水平分量 / 竖直分量），长度上限 max_len 倍身高；alpha 按时段主光强度缩放（主光 2.0 以上为满值，夜里月光减半）；剪影按人物正对太阳处理，侧光下才不会压成一条线。脚下 blob 暗斑保留做接触阴影。",
       "alpha": 0.8,
