@@ -807,6 +807,10 @@ func _start_random_fidget() -> void:
 	var spec: Dictionary = layout.player_sprite
 	if _fidget_tex == null or not spec.has("fidgets"):
 		return
+	var f_dirs := int(spec.fidgets.get("dir_count", 4))
+	if int(spec.columns.get(facing, 0)) >= f_dirs:
+		_reset_idle_wait()
+		return
 	var names: Array = spec.fidgets.anims.keys()
 	if names.is_empty():
 		return
@@ -849,9 +853,18 @@ func _play(name: String, dt: float) -> void:
 			return
 	var anims: Dictionary = spec.anims
 	if name != anim:
+		var keep_phase := (anim == "walk" and name == "run") or (anim == "run" and name == "walk")
+		if keep_phase:
+			var old_frames := maxf(1.0, float(anims[anim].frames))
+			var phase := (float(anim_frame) + _anim_t) / old_frames
+			var new_frames := maxf(1.0, float(anims[name].frames))
+			var pos := phase * new_frames
+			anim_frame = int(pos) % int(anims[name].frames)
+			_anim_t = fmod(pos, 1.0)
+		else:
+			anim_frame = 0
+			_anim_t = 0.0
 		anim = name
-		anim_frame = 0
-		_anim_t = 0.0
 	else:
 		_anim_t += dt * float(anims[name].fps)
 		if _anim_t >= 1.0:
@@ -870,7 +883,7 @@ func _apply_frame() -> void:
 		var fg: Dictionary = spec.fidgets
 		frame = fg.frame
 		var fa: Dictionary = fg.anims[_fidget_name]
-		row = int(fa.row_base) + int(spec.columns[facing])
+		row = int(fa.row_base) + int(spec.columns.get(facing, 0))
 		col = mini(anim_frame, int(fa.frames) - 1)
 	else:
 		var a: Dictionary = spec.anims[anim]
@@ -882,11 +895,18 @@ func _apply_frame() -> void:
 		_shadow_mat.set_shader_parameter("region", Vector4(col * frame.x / ts.x, row * frame.y / ts.y, frame.x / ts.x, frame.y / ts.y))
 
 
-## 四方向：横向分量大于纵向时取左右，否则朝镜头为正面、远离镜头为背面
+## 方向映射：配置含斜向键时使用 8 方向（45° 一档），否则回退 4 方向
 func _update_facing(dir: Vector2) -> void:
 	if dir.length_squared() < 0.01:
 		return
-	var want := ("right" if dir.x > 0.0 else "left") if absf(dir.x) > absf(dir.y) else ("front" if dir.y > 0.0 else "back")
+	var cols: Dictionary = layout.player_sprite.columns
+	var want := ""
+	if cols.has("front_left") and cols.has("front_right") and cols.has("back_left") and cols.has("back_right"):
+		const DIRS_8 := ["right", "front_right", "front", "front_left", "left", "back_left", "back", "back_right"]
+		var idx := posmod(roundi(dir.angle() / (PI * 0.25)), 8)
+		want = DIRS_8[idx]
+	else:
+		want = ("right" if dir.x > 0.0 else "left") if absf(dir.x) > absf(dir.y) else ("front" if dir.y > 0.0 else "back")
 	if want != facing:
 		_set_facing(want)
 

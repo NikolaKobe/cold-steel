@@ -1,5 +1,57 @@
 # 开发记录
 
+## 2026-12-20 · 补齐主城主角 8 向长待机小动作并修复斜向待机围巾翘起
+
+- 原因：
+  1. 此前 `hero_fidget_sheet.png`（`hair` / `kick` / `stretch`）仅有 4 向，斜向站立时无法播放对应小动作。
+  2. 斜向普通待机 `front_left_idle` 沿用了正面的 `[36, 38, 41, 44]`，但 `h3[36]` 处于围巾被风吹宽 `32 px` 的峰值帧，循环时围巾会突然翘起。
+- 涉及文件：`Godot/assets/hub_city/hero_sheet.png`、`Godot/assets/hub_city/hero_fidget_sheet.png`、`Godot/data/hub_city.json`、`art/hub-city/sprite_pipeline/hero_oblique_fidget_90.json`、`hero_oblique_fidget_124.json`（原 4 向小动作表已备份至 `work_48x64/hero_fidget_sheet_4dir.png`）。
+- 行为变化：
+  - `hero_sheet.png`：将 `front_left_idle` 与 `back_left_idle` 换为最安静的 `[44, 47, 50, 53]`（围巾自然垂落无翘起）。
+  - `hero_fidget_sheet.png`：通过 MiniMax H3 新增 6 段斜向长待机小动作视频（`front_left` / `back_left` × `idle_hair_long` 90f、`idle_kick_long` 90f、`idle_stretch_xl` 124f），镜像得到右斜向，锁定第 0 帧站姿 `(cx0, ground0)` 防止脚滑与浮空，扩展为 `24 行 × 32 列`（`1536×1536`，仍兼容 WebGL 2048 贴图限制）。
+  - `hub_city.json`：`fidgets.dir_count` 设为 `8`，三套动作 `row_base` 改为 `0 / 8 / 16`。
+  - `hub_city.gd`：移除 `_apply_frame()` 中残留的 `_fidget_dir(facing)` 4 向回落逻辑，改为直接使用当前 8 向 `facing` 索引 `hero_fidget_sheet.png`。
+- 验证：
+  - `Godot_v4.8-stable_win64_console.exe --headless --path Godot --import --quit` 重新导入 `hero_sheet.png` 与 `hero_fidget_sheet.png` 成功（exit 0）。
+  - `tests/data_system_test.gd`：`PASS`（exit 0）。
+  - 待验证：桌面实机 8 向长待机触发与斜向围巾呼吸待机观感。
+
+## 2026-12-20 · 主城主角扩展为 8 方向（含待机 / 行走 / 奔跑）
+
+- 原因：此前主城主角仅支持 4 个正交朝向（`front` / `back` / `left` / `right`），斜向移动时只有正交切换。
+- 涉及文件：`Godot/assets/hub_city/hero_sheet.png`、`Godot/data/hub_city.json`、`Godot/data_registry.gd`、`Godot/hub_city.gd`、`art/hub-city/sprite_pipeline/hero_oblique.json`（及 `work/anchor`、`work/h3` 下新增 `front_left` / `back_left` 素材，原 4 向表备份至 `work_48x64/hero_sheet_4dir_12f.png`）。
+- 行为变化：
+  - 使用 Qwen-Image 2.1 + BiRefNet 生成 `front_left` / `back_left` 两个 45° 站姿锚点（seed `20261221`），再用 MiniMax H3 生成 6 段动作视频（`idle` / `walk` / `run`），并镜像出 `front_right` / `back_right`。
+  - 精灵表扩展为 **`8 朝向 × stride=12`（`4608×192`）**，沿用原 3 锚点共用色板与单周期弧长均匀采样（`idle` 4 帧、`walk` / `run` 各 12 帧）：
+    - `front_left_idle`: `[36, 38, 41, 44]`（`P=10`）；`front_left_walk`: `[15, 17, 19, 21, 23, 25, 26, 28, 31, 33, 35, 37]`（`P=24`）；`front_left_run`: `[11, 12, 14, 15, 16, 17, 19, 20, 21, 22, 23, 25]`（`P=15`）。
+    - `back_left_idle`: `[36, 38, 41, 44]`（`P=10`）；`back_left_walk`: `[17, 19, 21, 23, 25, 26, 28, 30, 33, 35, 37, 38]`（`P=23`）；`back_left_run`: `[24, 26, 27, 28, 29, 30, 32, 33, 34, 36, 37, 38]`（`P=16`）。
+  - `hub_city.json`：`columns` 新增 `front_left: 4`、`front_right: 5`、`back_left: 6`、`back_right: 7`（保留前 4 向列序号不变）。
+  - `data_registry.gd`：加载 `columns` 中的全部扩展朝向键（仍校验包含基础 4 向）；`fidgets` 校验高度改为按 `dir_count`（默认 `4`）与主角总朝向数解耦。
+  - `hub_city.gd`：`_update_facing()` 在配置含斜向键时按 45° 分 8 扇区切换朝向；斜向待机时不触发仅含 4 向的长待机小动作（`hair` / `kick` / `stretch`），避免角色突然转回 4 向、播完再弹回 8 向。
+- 验证：
+  - `Godot_v4.8-stable_win64_console.exe --headless --path Godot --import --quit` 重新导入 `hero_sheet.png` 成功（exit 0）。
+  - `tests/data_system_test.gd`：`PASS`（exit 0；退出时仍报原有 `2 resources still in use`）。
+  - 待验证：桌面实机 8 向移动与斜向转正交衔接手感。
+
+## 2026-12-20 · 优化主城主角跑步与行走序列帧（单周期弧长 12 帧 + 重出正面跑步 + 保留走跑相位）
+
+- 原因：检查发现原 `hero_sheet.png`（`stride=6`）的奔跑序列帧存在三个问题：
+  1. `pixelize.py` 自动选周期给 `back_run`（`P=29`）和 `left_run`（`P=25`）选进了 2 个完整左右步循环（4 步），硬塞进 6 帧相当于每步仅 1.5 帧，导致 `left_run` 腾空帧跳高 3 纹素、相邻帧跨度极不均匀。
+  2. 原 `front_run` 视频动作幅度弱、眼睛像素在 `7~18` 之间闪烁，且 `h3[24]` 与 `h3[25]` 几乎重复（IoU `0.994`）。
+  3. 移速 `run_speed = 6.0` 与 `6 帧 @ 14 fps` 未对齐，且 `hub_city.gd` 切换 `walk` ↔ `run` 会硬重置到第 0 帧。
+- 涉及文件：`Godot/assets/hub_city/hero_sheet.png`、`Godot/data/hub_city.json`、`Godot/hub_city.gd`、`art/hub-city/sprite_pipeline/hero_48x64.json`（及 `work/h3/front_run`，旧版已备份至 `work/h3/front_run_old` 与 `work_48x64/hero_sheet_old_6f.png`）。
+- 行为变化：
+  - 使用本地 ComfyUI 重出 `front_run`（seed `20261220`，强化抬膝摆臂与双眼清晰度，振幅 `amp` 由 `0.061~0.072` 提升至 `0.080~0.093`）。
+  - 精灵表先试 `stride=8`，确认后进一步升级为 **`stride=12`（`2304×192`）**：`idle` 保持 4 帧，`walk` 与 `run` 统一改用**单周期（2 步）+ 按运动弧长均匀采样 12 帧**（其中 `left_run` 为 12/12 逐帧全取）：
+    - `front_walk`: `[12, 14, 16, 17, 20, 21, 23, 25, 27, 29, 31, 33]`（`P=22`）；`back_walk`: `[11, 13, 14, 17, 19, 21, 23, 25, 26, 29, 31, 33]`（`P=24`）；`left_walk`: `[22, 25, 26, 28, 30, 32, 34, 37, 38, 40, 42, 44]`（`P=24`）。
+    - `front_run`: `[31, 33, 34, 35, 36, 37, 38, 40, 41, 42, 44, 45]`（`P=15`）；`back_run`: `[32, 33, 34, 36, 37, 38, 39, 41, 42, 43, 44, 45]`（`P=14`）；`left_run`: `[17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]`（`P=12`，相邻差 `11.63~15.36`，接缝 `13.08`）。
+  - `hub_city.json`：`stride` 改为 `12`，`walk` 改为 `12 帧 @ 17 fps`、`run` 改为 `12 帧 @ 25 fps`，`run_speed` 由 `6.0` 微调至 `5.6` 以匹配步幅。
+  - `hub_city.gd`：`_play()` 在 `walk` ↔ `run` 之间切换时保留归一化步态相位，不再硬跳回第 0 帧。
+- 验证：
+  - `Godot_v4.8-stable_win64_console.exe --headless --path Godot --import --quit` 重新导入 `hero_sheet.png` 成功（exit 0）。
+  - `tests/data_system_test.gd`：`PASS`（exit 0；退出时仍报原有 `2 resources still in use`）。
+  - 待验证：桌面实机跑动与 PC 主城 TAA 开关对比观感。
+
 ## 2026-12-20 · 道具预览脚本加「正式游戏模式」截图
 
 - 原因：`hub_prop_preview.gd` 默认走项目设置的 viewport 模式（960×600 渲染再放大），只是单独运行场景时的样子；正式游戏 PC 主城是 canvas_items 模式，3D 按窗口像素渲染，旧截图会低估贴图细节。
