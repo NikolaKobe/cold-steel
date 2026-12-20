@@ -299,11 +299,14 @@ static func _load_moves() -> void:
 			"damage": float(raw.get("damage", 0.0)),
 			"cooldown": float(raw.get("cooldown", 0.5)),
 			"arc": float(raw.get("arc", 90.0)),
+			"arc_offset": float(raw.get("arc_offset", 0.0)),
 			"reach": float(raw.get("reach", 40.0)),
 			"push": float(raw.get("push", 0.0)),
 			"duration": float(raw.get("duration", 0.3)),
 			"contact_start": float(raw.get("contact_start", 0.1)),
+			"contact_end": float(raw.get("contact_end", 0.9)),
 			"lunge": float(raw.get("lunge", 0.0)),
+			"wave_release": float(raw.get("wave_release", 0.30)),
 			"level": int(raw.get("level", 1)),
 		}
 		_moves_by_id[id] = _moves.size()

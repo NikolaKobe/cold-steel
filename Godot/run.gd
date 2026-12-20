@@ -38,6 +38,10 @@ const CHARGE_LUNGE_OFFSETS := [
 # 任一侧血脉气息达到该值就立即觉醒对应血脉
 const BREATH_THRESHOLD := 60.0
 const WAVE_RELEASE_PROGRESS := 0.30
+# 满蓄放出的居合斩沿用 v1.67 的独立判定时长（不跟随普攻第三式 2.03 秒的完整收招节奏）
+const CHARGED_SWING_DURATION := 0.52
+# 攻击动作期间受击：不切受击动画，改用主角白色闪烁提示（时长与普通受击动画相当）
+const HIT_FLASH_DURATION := 0.36
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI }
@@ -50,6 +54,8 @@ class Player:
 	var max_hp := 3.0
 	var invulnerable := 0.0
 	var hurt := 0.0
+	# 攻击动作期间受击的闪烁计时（1 → 0）
+	var hit_flash := 0.0
 	var death_time := 0.0
 	var level := 1
 	var xp := 0.0
@@ -94,6 +100,8 @@ class Player:
 	var slash_from := Vector2.ZERO
 	var slash_to := Vector2.ZERO
 	var dash_origin := Vector2.ZERO
+	# 这次闪避是否用来取消了出招/蓄力（取消时不再触发龙族御风剑气，闪避结束即可正常移动）
+	var dash_cancel := false
 	var rage_duration_bonus := 0.0
 	var breath_dragon := 0.0
 	var breath_demon := 0.0
@@ -257,6 +265,8 @@ class Swing:
 	var move := 0
 	var angle := 0.0
 	var elapsed := 0.0
+	# 本次出招的攻速倍率（attack_speed × 血怒等临时加速），出手瞬间锁定，刀速/判定/后摇一起随它加快
+	var speed := 1.0
 	var direction := -1
 	var fired := false
 	var charged := false
@@ -302,7 +312,9 @@ func restore_player_from_save() -> bool:
 	player = Player.new()
 	player.max_hp = 3.0 + meta.level_of("G2")
 	player.hp = player.max_hp
-	if not meta.has_player_save():
+	# 阵亡/通关后的旧版存档可能残留 hp<=0 的角色快照；不要把它当成可继续的角色复活
+	if not meta.has_player_save() or float(meta.player_data.get("hp", 1.0)) <= 0.0:
+		meta.clear_player_data()
 		return false
 	player.from_save_dict(meta.player_data, Data.items().size())
 	player.max_hp = maxf(player.max_hp, 3.0 + meta.level_of("G2"))
@@ -360,10 +372,10 @@ func start(seed_value: int, start_theme := -1, restore_player := false) -> void:
 	_start_floor(0)
 
 func end_run() -> void:
-	# 暂停界面「结束游戏」：按阵亡规则结算余烬并落盘，然后回主界面
+	# 暂停界面「结束游戏」：按阵亡规则结算余烬并落盘，然后回主界面；本局角色不保留
 	if mode != Mode.PAUSE:
 		return
-	save_player_snapshot()
+	meta.clear_player_data()
 	ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
 	mode = Mode.TITLE
 
@@ -377,7 +389,7 @@ func next_floor() -> void:
 	var settle_cfg := Data.meta_settle()
 	if dungeon.depth + 1 >= dungeon.floor_count():
 		ember_gained += int(settle_cfg.win_ember) + meta.take_daily_win_bonus()
-		save_player_snapshot()
+		meta.clear_player_data()
 		ember_kept = meta.settle(ember_gained, true, dungeon.depth + 1, kills)
 		mode = Mode.WIN
 		return
@@ -460,7 +472,8 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	if player.hp <= 0.0:
 		player.death_time += dt
 		if player.death_time > 1.1:
-			save_player_snapshot()
+			# 死亡结束本局：只结算局外余烬与战绩，清掉本局角色（等级/道具/血脉），下次进副本从 Lv.1 重新开始
+			meta.clear_player_data()
 			ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
 			mode = Mode.OVER
 			return
@@ -472,6 +485,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			if player.dodge_check <= 0.0:
 				add_breath(1.0, 0.0)
 		player.hurt = maxf(0.0, player.hurt - 3.0 * dt)
+		player.hit_flash = maxf(0.0, player.hit_flash - dt / HIT_FLASH_DURATION)
 		player.cooldown = maxf(0.0, player.cooldown - dt)
 		player.dash_cooldown = maxf(0.0, player.dash_cooldown - dt)
 		var was_dashing := player.dash_time > 0.0
@@ -479,7 +493,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		# 蓄力：按住时站定不动（不能移动、方向在起手时锁定）；满 1.0 秒后松手放出加宽剑气，按住太久则自动放出
 		var demon_ready: bool = player.branch != BRANCH_DEMON \
 			or (player.buff_cd <= 0.0 and player.buff_time <= 0.0)
-		var can_charge: bool = player.level >= Data.move(3).level and not swing.active \
+		var can_charge: bool = player.level >= Data.move(Data.move_index("wave")).level and not swing.active \
 			and player.cooldown <= 0.0 and player.dash_time <= 0.0 and demon_ready
 		if charge_held and can_charge:
 			if not player.charging:
@@ -496,14 +510,14 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			elif player.charge_time >= CHARGE_OVERHOLD:
 				player.charging = false
 				player.charge_time = 0.0
-				start_swing(3)
+				start_swing(Data.move_index("wave"))
 				swing.charged = true
 		else:
 			if player.charging and player.charge_time >= CHARGE_TIME and player.branch != BRANCH_DEMON:
 				# 蓄满后松手就放；一直按着则在超时后自动放出
 				player.charging = false
 				player.charge_time = 0.0
-				start_swing(3)
+				start_swing(Data.move_index("wave"))
 				swing.charged = true
 			elif player.charging:
 				player.charging = false
@@ -514,7 +528,6 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			player.buff_cd = 30.0
 		player.charge_was_held = charge_held
 		if player.charging:
-			dash_pressed = false
 			attack = false
 		if dash_pressed and player.dash_cooldown <= 0.0:
 			_start_dash(movement)
@@ -554,7 +567,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		if not player.charging:
 			player.aim = (aim_point - player.pos).angle()
 		_update_charge_lunge()
-		if attack and not swing.active and player.cooldown <= 0.0:
+		if attack and not swing.active and player.cooldown <= 0.0 and player.dash_time <= 0.0:
 			if time - player.last_attack > 1.15 or Data.move(player.next_move).level > player.level:
 				player.next_move = 0
 			start_swing(player.next_move)
@@ -629,6 +642,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	player.charging = false
 	player.charge_time = 0.0
 	player.charge_lunge = Vector2.ZERO
+	player.hit_flash = 0.0
 	room_revision += 1
 	var room = dungeon.rooms[index]
 	if room.cleared or room.spawned:
@@ -840,67 +854,77 @@ func _apply_modifier(mod: Dictionary) -> void:
 		_: push_error("Unknown item modifier stat: %s" % stat)
 
 func start_swing(move: int) -> void:
-	# 魔族的第四下不走剑气，换成更大更快的环斩
-	var effective := move
-	var demon_finisher: bool = player.branch == BRANCH_DEMON and move == 3
-	if demon_finisher:
-		effective = 2
+	var wave_move: int = Data.move_index("wave")
+	# 魔族第三下（剑气位）不再放剑气，换成范围更大更快的终结大劈
+	var demon_finisher: bool = player.branch == BRANCH_DEMON and move == wave_move
 	swing.active = true
 	swing.boost = demon_finisher
-	swing.move = effective
+	swing.move = move
 	swing.angle = player.aim
+	# 记录当前面向（与画面朝向一致），键盘出刀时“朝面前方向”据此判定
+	player.move_dir = Vector2.from_angle(player.aim)
 	swing.elapsed = 0.0
 	swing.direction *= -1
 	swing.fired = false
 	swing.charged = false
 	swing.hits.clear()
 	swing.egg_hits.clear()
-	var haste: float = 1.5 if player.buff_time > 0.0 else 1.0
-	player.cooldown = Data.move(effective).cooldown / (player.attack_speed * haste) * (0.72 if demon_finisher else 1.0)
+	swing.speed = attack_speed_factor()
+	player.cooldown = Data.move(move).cooldown / swing.speed * (0.72 if demon_finisher else 1.0)
 	player.next_move = (move + 1) % Data.moves().size()
-	# 龙族砍掉突刺；魔族第四下换成范围更大更快的环斩，不再放剑气
-	if player.branch == BRANCH_DRAGON and player.next_move == 1:
-		player.next_move = 2
 	player.last_attack = time
 
-func _in_swing(position: Vector2, radius: float, reach: float, half_arc: float) -> bool:
+func _in_swing(position: Vector2, radius: float, reach: float, half_arc: float, arc_offset := 0.0) -> bool:
 	var offset := position - player.pos
-	return offset.length_squared() <= pow(reach + radius, 2) and +		absf(angle_difference(swing.angle, offset.angle())) <= half_arc + 0.12
+	var center: float = swing.angle + deg_to_rad(arc_offset)
+	return offset.length_squared() <= pow(reach + radius, 2) and \
+		absf(angle_difference(center, offset.angle())) <= half_arc + 0.12
 
 func update_swing(dt: float) -> void:
 	if not swing.active:
 		return
+	var wave_move: int = Data.move_index("wave")
 	var move: Dictionary = Data.move(swing.move)
-	swing.elapsed += dt
+	# 攻速不只缩冷却：整段出招的时间轴（前摇/命中帧/剑气释放/后摇）按攻速倍率同步加快
+	swing.elapsed += dt * swing.speed
 	var progress := swing_progress()
 	var reach: float = move.reach * player.reach * (1.42 if swing.boost else 1.0)
 	var half_arc := deg_to_rad(move.arc) * 0.5
-	if progress >= move.contact_start and progress < 0.9:
+	# 满蓄居合斩沿用旧剑气的命中窗口；普攻按各自动画的挥砍帧区间结算
+	var contact_end: float = 0.9 if swing.charged else float(move.contact_end)
+	var arc_offset: float = 0.0 if swing.charged else float(move.arc_offset)
+	if progress >= move.contact_start and progress < contact_end:
 		for bullet in bullets:
-			if bullet.life > 0.0 and _in_swing(bullet.pos, 6.0, reach, half_arc):
+			if bullet.life > 0.0 and _in_swing(bullet.pos, 6.0, reach, half_arc, arc_offset):
 				bullet.life = 0
 		for enemy in enemies:
 			if enemy.hp <= 0.0 or enemy in swing.hits \
-					or not _in_swing(enemy.pos, _hurt_radius(enemy), reach, half_arc):
+					or not _in_swing(enemy.pos, _hurt_radius(enemy), reach, half_arc, arc_offset):
 				continue
 			swing.hits.append(enemy)
 			var crit := rng.randf() < player.crit
 			var damage: float = move.damage * _damage_multiplier() * (2.0 if crit else 1.0)
 			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit, true)
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
-			if egg.broken or egg in swing.egg_hits or not _in_swing(egg.pos, egg.radius, reach, half_arc):
+			if egg.broken or egg in swing.egg_hits or not _in_swing(egg.pos, egg.radius, reach, half_arc, arc_offset):
 				continue
 			swing.egg_hits.append(egg)
 			_damage_egg(egg, player.pos.direction_to(egg.pos))
 	if progress < 0.55:
-		var step: float = move.lunge * sin(PI * progress / 0.55) * dt
-		player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(swing.angle) * step)
+		# 满蓄放出的剑气（居合斩）不再顺着面向往前滑步：取消释放剑气时的前踏步，人留在蓄满前踏后的位置原地出手
+		var in_place_wave: bool = swing.move == wave_move and swing.charged
+		if not in_place_wave:
+			var step: float = move.lunge * sin(PI * progress / 0.55) * dt
+			player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(swing.angle) * step)
 	var dragon: bool = player.branch == BRANCH_DRAGON
-	if not swing.fired and progress > WAVE_RELEASE_PROGRESS and (swing.move == 3 or dragon):
+	var wave_finisher: bool = swing.move == wave_move and not swing.boost
+	# 满蓄居合斩沿用旧进度；普攻大劈缩短后摇后按自身动画帧位（f18 下劈起始）发剑气
+	var release_at: float = WAVE_RELEASE_PROGRESS if swing.charged else float(move.wave_release)
+	if not swing.fired and progress > release_at and (wave_finisher or dragon):
 		swing.fired = true
 		var angle := swing.angle
-		if swing.move == 3:
-			# 第四下「剑气」：保持原尺寸（龙族全普攻带剑气，但最后一下不再额外放大）
+		if wave_finisher:
+			# 第三下「剑气·大劈」：保持原尺寸（龙族全普攻带剑气，但最后一下不再额外放大）
 			var width: float = player.wave_width * (CHARGE_WIDTH if swing.charged else 1.0)
 			var base_width := width
 			var dragon_dual: bool = dragon and player.level >= 15 \
@@ -908,7 +932,7 @@ func update_swing(dt: float) -> void:
 			if dragon_dual:
 				# 十五级后（需局外「双流」）是两道：贴近人物那道更宽，后面一道窄一点、拉开距离
 				width = base_width * 1.2
-			var damage: float = Data.move(3).damage * _damage_multiplier() * (CHARGE_DAMAGE if swing.charged else 1.15)
+			var damage: float = Data.move(wave_move).damage * _damage_multiplier() * (CHARGE_DAMAGE if swing.charged else 1.15)
 			if rng.randf() < player.crit:
 				damage *= 2.0
 			var wave := _make_shot(player.pos + Vector2.from_angle(angle) * 28.0,
@@ -927,7 +951,7 @@ func update_swing(dt: float) -> void:
 				second.pierce = true
 				waves.append(second)
 		else:
-			# 龙族所有普攻都带剑气：月斩 / 环斩按招式各自规格放出小剑气
+			# 龙族所有普攻都带剑气：前两式按各自规格放出小剑气
 			var width_factor := 0.55 if swing.move == 0 else 0.75
 			var damage_factor := 0.50 if swing.move == 0 else 0.60
 			var wave := _make_shot(player.pos + Vector2.from_angle(angle) * 28.0,
@@ -983,11 +1007,13 @@ func _start_demon_rage() -> void:
 	_set_banner("血怒 · 攻速 +50%", 1.8)
 
 func _on_dash_end() -> void:
+	var canceled_attack := player.dash_cancel
+	player.dash_cancel = false
 	if player.branch == BRANCH_DRAGON:
-		# 龙族：闪避收尾甩剑气要靠局外「御风」解锁
-		if meta.level_of("D3") > 0:
+		# 龙族：闪避收尾甩剑气要靠局外「御风」解锁；用来取消出招/蓄力的闪避不再自动甩剑气，保证取消后能正常移动
+		if meta.level_of("D3") > 0 and not canceled_attack:
 			player.aim = player.dash_dir.angle()
-			start_swing(3)
+			start_swing(Data.move_index("wave"))
 			swing.charged = true
 	elif player.branch == BRANCH_DEMON:
 		# 魔族：人先在原地消失半秒，再在前方身位现身斩出
@@ -1002,6 +1028,7 @@ func _blink_strike() -> void:
 	var reach: float = 96.0 * (1.5 if far_blink else 1.0)
 	var from := player.pos
 	player.pos = _move_player(player.blink_dir * reach)
+	player.move_dir = player.blink_dir
 	var to := player.pos
 	player.blink_trail.assign([from, to])
 	# 「影袭」没解锁时只位移，不伤路径上的敌人
@@ -1050,13 +1077,33 @@ func _segment_distance(point: Vector2, a: Vector2, b: Vector2) -> float:
 	var t := clampf((point - a).dot(span) / span.length_squared(), 0.0, 1.0)
 	return point.distance_to(a + span * t)
 
+func _cancel_attack_for_dodge() -> bool:
+	# 闪避取消：出招与蓄力过程都可在任何时刻被闪避打断，打断后立刻恢复正常移动
+	var canceled := false
+	if player.charging:
+		player.charging = false
+		player.charge_time = 0.0
+		player.charge_lunge = Vector2.ZERO
+		canceled = true
+	if swing.active:
+		swing.active = false
+		swing.charged = false
+		swing.fired = false
+		swing.boost = false
+		swing.hits.clear()
+		swing.egg_hits.clear()
+		canceled = true
+	return canceled
+
 func _start_dash(movement: Vector2) -> void:
 	if player.hp <= 0.0:
 		return
+	player.dash_cancel = _cancel_attack_for_dodge()
 	var direction := movement
 	if direction.length() < 0.25:
 		direction = Vector2.from_angle(player.aim)
 	player.dash_dir = direction.normalized()
+	player.move_dir = player.dash_dir
 	player.dash_origin = player.pos
 	player.dash_time = DASH_DURATION
 	player.dash_cooldown = DASH_COOLDOWN
@@ -1067,8 +1114,14 @@ func _start_dash(movement: Vector2) -> void:
 	player.dash_trail.clear()
 	player.dash_trail.append(player.pos)
 
+func attack_speed_factor() -> float:
+	# 攻速 = 道具/事件/成长累加的 attack_speed × 血怒 1.5；至少 0.1 防止除零或倒放
+	var haste: float = 1.5 if player.buff_time > 0.0 else 1.0
+	return maxf(0.1, player.attack_speed * haste)
+
 func swing_progress() -> float:
-	return clampf(swing.elapsed / Data.move(swing.move).duration, 0.0, 1.0)
+	var duration: float = CHARGED_SWING_DURATION if swing.charged else Data.move(swing.move).duration
+	return clampf(swing.elapsed / duration, 0.0, 1.0)
 
 func _damage_multiplier() -> float:
 	return player.damage * (1.0 + 0.04 * clampi(combo - 1, 0, 10))
@@ -1140,8 +1193,11 @@ func hurt_player(damage: float) -> void:
 	player.dodge_check = 0.0
 	player.hp = maxf(0.0, player.hp - damage)
 	player.invulnerable = 0.85
-	# 蓄力中受击不播受击动画：保持蓄力架势继续蓄，但受击保护（0.85 秒无敌）照给
-	if not player.charging:
+	# 普通受击播受击动画；攻击动作期间不播受击动画，保持当前出招动作并用主角闪烁提示受击
+	# 蓄力中同样不播受击动画：保持蓄力架势继续蓄，但受击保护（0.85 秒无敌）照给
+	if swing.active:
+		player.hit_flash = 1.0
+	elif not player.charging:
 		player.hurt = 1.0
 	hurt_slowdown = maxf(hurt_slowdown, 0.06)
 	notice.emit(player.pos, "-%s" % str(snappedf(damage, 0.01)), Color.LIGHT_CORAL)

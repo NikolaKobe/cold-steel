@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Godot project](Godot/project.godot) · [Development log](CHANGELOG.md) · [MIT license](LICENSE)
 
-A top-down pixel-art action roguelike. Take a katana through a procedurally generated dungeon, choose a route through combat rooms, treasure rooms, and shops, and face the boss of each floor. Aim with the mouse and chain slashes, thrusts, spinning strikes, and sword waves. Keyboard and mouse on desktop, an on-screen stick with two buttons on phones, all from the same Godot project that also exports an Android APK.
+A top-down pixel-art action roguelike. Take a katana through a procedurally generated dungeon, choose a route through combat rooms, treasure rooms, and shops, and face the boss of each floor. Mouse attacks aim with the mouse, while keyboard attacks (J / Space / K) strike toward the character’s facing direction; chain Moon Slash, Sweep, and the Great Cleave sword wave. Keyboard and mouse on desktop, an on-screen stick with two buttons on phones, all from the same Godot project that also exports an Android APK.
 
 ## Gameplay screenshots
 
@@ -47,9 +47,9 @@ Run `--import` after changing any asset, otherwise the export reuses a stale imp
 
 | Action | Keyboard and mouse | Touch |
 | --- | --- | --- |
-| Move and aim | WASD or arrow keys to move, mouse to aim | Stick at the lower left, its direction is also the facing |
-| Start, attack, confirm | J, Space, or left click. Hold to repeat attacks | Slash button at the lower right, hold to keep attacking |
-| Dash and sprint | Shift | Dash button: tap to dash, hold to sprint |
+| Move and aim | WASD or arrow keys move; left click aims at the mouse, while J / Space attacks toward the character’s facing (or the held movement direction) | Stick at the lower left, its direction is also the facing |
+| Start, attack, confirm | J, Space, or left click. Hold to repeat attacks; attack-speed bonuses speed up both the swing animation and its cooldown | Slash button at the lower right, hold to keep attacking |
+| Dash and sprint | Shift or L to dodge; hold Shift to sprint | Dash button: tap to dash, hold to sprint |
 | Charged wave | Hold K or right mouse (from level 9) | Hold the Charge button, release at full to fire a wider wave |
 | Select reward | A / D or left / right arrows | Tap left or right |
 | Buy | J near an item | Tap an item while standing near it |
