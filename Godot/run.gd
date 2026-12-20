@@ -101,6 +101,102 @@ class Player:
 	var rage_kills := 0
 	var buff_max := 20.0
 
+	func to_save_dict() -> Dictionary:
+		var bag: Array[int] = []
+		for item_idx in inventory:
+			bag.append(item_idx)
+		return {
+			"hp": hp,
+			"max_hp": max_hp,
+			"level": level,
+			"xp": xp,
+			"xp_need": xp_need,
+			"coins": coins,
+			"next_move": next_move,
+			"lifesteal": lifesteal,
+			"reach": reach,
+			"damage": damage,
+			"speed": speed,
+			"crit": crit,
+			"attack_speed": attack_speed,
+			"wave_width": wave_width,
+			"charge_speed": charge_speed,
+			"rage_duration_bonus": rage_duration_bonus,
+			"buff_max": buff_max,
+			"branch": branch,
+			"branch_level": branch_level,
+			"breath_dragon": breath_dragon,
+			"breath_demon": breath_demon,
+			"inventory": bag,
+		}
+
+	func from_save_dict(data: Dictionary, item_count: int) -> void:
+		if data.is_empty():
+			return
+		max_hp = maxf(1.0, float(data.get("max_hp", max_hp)))
+		hp = clampf(float(data.get("hp", max_hp)), 0.0, max_hp)
+		level = clampi(int(data.get("level", level)), 1, MAX_LEVEL)
+		xp = maxf(0.0, float(data.get("xp", xp)))
+		xp_need = maxf(1.0, float(data.get("xp_need", xp_need)))
+		coins = maxi(0, int(data.get("coins", coins)))
+		next_move = clampi(int(data.get("next_move", next_move)), 0, 3)
+		lifesteal = maxf(0.0, float(data.get("lifesteal", lifesteal)))
+		reach = maxf(0.1, float(data.get("reach", reach)))
+		damage = maxf(0.1, float(data.get("damage", damage)))
+		speed = maxf(0.1, float(data.get("speed", speed)))
+		crit = clampf(float(data.get("crit", crit)), 0.0, 1.0)
+		attack_speed = maxf(0.1, float(data.get("attack_speed", attack_speed)))
+		wave_width = maxf(0.1, float(data.get("wave_width", wave_width)))
+		charge_speed = maxf(0.1, float(data.get("charge_speed", charge_speed)))
+		rage_duration_bonus = maxf(0.0, float(data.get("rage_duration_bonus", rage_duration_bonus)))
+		buff_max = maxf(1.0, float(data.get("buff_max", buff_max)))
+		branch = clampi(int(data.get("branch", branch)), 0, 2)
+		branch_level = clampi(int(data.get("branch_level", branch_level)), 1, MAX_LEVEL)
+		breath_dragon = clampf(float(data.get("breath_dragon", breath_dragon)), 0.0, 100.0)
+		breath_demon = clampf(float(data.get("breath_demon", breath_demon)), 0.0, 100.0)
+		inventory.clear()
+		var raw_bag = data.get("inventory", [])
+		if typeof(raw_bag) == TYPE_ARRAY:
+			for raw_item in raw_bag:
+				var idx := int(raw_item)
+				if idx >= 0 and idx < item_count:
+					inventory.append(idx)
+
+	func reset_transient_state() -> void:
+		pos = Dungeon.START
+		aim = -PI / 2.0
+		invulnerable = 0.0
+		hurt = 0.0
+		death_time = 0.0
+		last_attack = -99.0
+		cooldown = 0.0
+		charging = false
+		charge_time = 0.0
+		charge_lunge = Vector2.ZERO
+		dash_time = 0.0
+		dash_cooldown = 0.0
+		dash_dir = Vector2.DOWN
+		sprinting = false
+		move_dir = Vector2.DOWN
+		dash_trail.clear()
+		buff_time = 0.0
+		buff_cd = 0.0
+		charge_was_held = false
+		blink = 0.0
+		blink_dir = Vector2.DOWN
+		blink_trail.clear()
+		afterimage_time = 0.0
+		afterimage_pos = Vector2.ZERO
+		input_lock = 0.0
+		blade_glow = 0.0
+		eye_glow = 0.0
+		slash_time = 0.0
+		slash_from = Vector2.ZERO
+		slash_to = Vector2.ZERO
+		dash_origin = Vector2.ZERO
+		dodge_check = 0.0
+		rage_kills = 0
+
 class Enemy:
 	var type: EnemyType
 	var id := ""
@@ -199,11 +295,56 @@ var movement_input := Vector2.ZERO
 # 用「确认/攻击」键从主界面开局时，这一下按住不算出招（否则一进关就自动挥一刀还锁住移动）
 var ui_confirm_latch := false
 
-func start(seed_value: int, start_theme := -1) -> void:
+func save_player_snapshot() -> void:
+	meta.save_player_data(player.to_save_dict())
+
+func restore_player_from_save() -> bool:
+	player = Player.new()
+	player.max_hp = 3.0 + meta.level_of("G2")
+	player.hp = player.max_hp
+	if not meta.has_player_save():
+		return false
+	player.from_save_dict(meta.player_data, Data.items().size())
+	player.max_hp = maxf(player.max_hp, 3.0 + meta.level_of("G2"))
+	if player.hp <= 0.0:
+		player.hp = player.max_hp
+	player.reset_transient_state()
+	return true
+
+func reset_character_for_new_game() -> void:
+	player = Player.new()
+	player.max_hp = 3.0 + meta.level_of("G2")
+	player.hp = player.max_hp
+	meta.clear_player_data()
+
+func start_new_game_in_slot(slot_idx: int) -> void:
+	meta.slot = clampi(slot_idx, 0, Meta.MAX_SLOTS - 1)
+	meta.reset_all()
+	player = Player.new()
+	player.max_hp = 3.0
+	player.hp = player.max_hp
+	save_player_snapshot()
+
+func load_slot(slot_idx: int) -> bool:
+	meta.set_slot(slot_idx)
+	if meta.has_player_save():
+		return restore_player_from_save()
+	player = Player.new()
+	player.max_hp = 3.0 + meta.level_of("G2")
+	player.hp = player.max_hp
+	return meta.has_save()
+
+func start(seed_value: int, start_theme := -1, restore_player := false) -> void:
 	rng.seed = seed_value
 	dungeon.forced_start_theme = start_theme
 	ui_confirm_latch = false
-	player = Player.new()
+	if restore_player and meta.has_player_save():
+		restore_player_from_save()
+	else:
+		player = Player.new()
+		# 局外「坚盾」：每条命开局多一格血
+		player.max_hp = 3.0 + meta.level_of("G2")
+		player.hp = player.max_hp
 	swing = Swing.new()
 	offers.clear()
 	kills = 0
@@ -214,16 +355,15 @@ func start(seed_value: int, start_theme := -1) -> void:
 	event_pick = 0
 	ember_gained = 0
 	ember_kept = 0
-	# 局外「坚盾」：每条命开局多一格血
-	player.max_hp = 3.0 + meta.level_of("G2")
-	player.hp = player.max_hp
 	mode = Mode.PLAY
+	save_player_snapshot()
 	_start_floor(0)
 
 func end_run() -> void:
 	# 暂停界面「结束游戏」：按阵亡规则结算余烬并落盘，然后回主界面
 	if mode != Mode.PAUSE:
 		return
+	save_player_snapshot()
 	ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
 	mode = Mode.TITLE
 
@@ -237,12 +377,14 @@ func next_floor() -> void:
 	var settle_cfg := Data.meta_settle()
 	if dungeon.depth + 1 >= dungeon.floor_count():
 		ember_gained += int(settle_cfg.win_ember) + meta.take_daily_win_bonus()
+		save_player_snapshot()
 		ember_kept = meta.settle(ember_gained, true, dungeon.depth + 1, kills)
 		mode = Mode.WIN
 		return
 	ember_gained += int(settle_cfg.floor_ember)
 	player.coins += 6
 	player.hp = minf(player.max_hp, player.hp + 1.0)
+	save_player_snapshot()
 	_start_floor(dungeon.depth + 1)
 
 func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
@@ -293,6 +435,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		else:
 			ui_confirm_latch = false
 	if pause:
+		save_player_snapshot()
 		mode = Mode.PAUSE
 		return
 	if dt <= 0.0:
@@ -317,6 +460,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	if player.hp <= 0.0:
 		player.death_time += dt
 		if player.death_time > 1.1:
+			save_player_snapshot()
 			ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
 			mode = Mode.OVER
 			return
@@ -672,6 +816,7 @@ func apply_item(item: int) -> void:
 	var data := Data.item(item)
 	for mod: Dictionary in data.modifiers:
 		_apply_modifier(mod)
+	save_player_snapshot()
 	notice.emit(player.pos, "获得 " + data.name, Color.PALE_GREEN)
 
 func _apply_modifier(mod: Dictionary) -> void:
@@ -1050,15 +1195,19 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 
 func _gain_xp(amount: float) -> void:
 	player.xp += amount
+	var leveled := false
 	while player.xp >= player.xp_need and player.level < MAX_LEVEL:
 		player.xp -= player.xp_need
 		player.level += 1
+		leveled = true
 		# 九级以后放缓曲线，二十级不至于刷到天荒地老
 		player.xp_need = roundf(player.xp_need * (1.11 if player.level >= 10 else 1.18))
 		notice.emit(player.pos, "等级 %d" % player.level, Color.KHAKI)
 		_apply_branch_growth()
 	if player.level >= MAX_LEVEL:
 		player.xp = player.xp_need
+	if leveled:
+		save_player_snapshot()
 
 # 任意一侧血脉气息达到阈值即觉醒对应血脉（不再看等级）
 func _auto_branch() -> int:
@@ -1109,6 +1258,7 @@ func _resolve_event(pick: int) -> void:
 	notice.emit(player.pos, str(opt.fx), Color(1.0, 0.86, 0.52))
 	if float(opt.xp) > 0.0:
 		_gain_xp(float(opt.xp))
+	save_player_snapshot()
 
 func _take_branch(choice: int, auto := false) -> void:
 	player.branch = choice
@@ -1120,6 +1270,7 @@ func _take_branch(choice: int, auto := false) -> void:
 		player.wave_width += 0.03 * meta.level_of("D2")
 	_apply_branch_growth()
 	mode = Mode.PLAY
+	save_player_snapshot()
 	var name_text := "龙族血脉" if choice == BRANCH_DRAGON else "魔族后裔"
 	if auto:
 		_set_banner("血脉觉醒 · " + name_text, 2.8)

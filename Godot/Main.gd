@@ -38,6 +38,9 @@ const MOBILE_OPT_RECTS := [
 	Rect2(34, 392, 352, 66),
 ]
 const PC_TITLE_BG_SRC := Rect2(128, 0, 2304, 1440)
+const PC_TITLE_BG_FULL := Rect2(0, 0, 2560, 1440)
+const SETTINGS_PATH := "user://settings.cfg"
+const PC_ASPECT_MODES := ["auto", "16:9", "16:10"]
 const PC_LOGO_RECT := Rect2(46, 66, 304, 214)
 const PC_DIVIDER_Y := 302.0
 const PC_MENU_LABELS := ["NEW GAME", "CONTINUE", "OPTION", "EXIT"]
@@ -54,7 +57,14 @@ const PC_OPTION_RECTS := [
 	Rect2(44, 274, 308, 38),
 	Rect2(44, 316, 308, 38),
 	Rect2(44, 358, 308, 38),
-	Rect2(98, 412, 200, 36),
+	Rect2(44, 400, 308, 38),
+	Rect2(98, 454, 200, 36),
+]
+const PC_SLOT_RECTS := [
+	Rect2(44, 232, 308, 62),
+	Rect2(44, 302, 308, 62),
+	Rect2(44, 372, 308, 62),
+	Rect2(98, 454, 200, 36),
 ]
 const PAUSE_END_BUTTON := Rect2(360, 348, 240, 44)
 const META_BACK := Rect2(360, 548, 240, 36)
@@ -80,8 +90,16 @@ var meta_msg_time := 0.0
 var pc_menu_index := 0
 var pc_option_open := false
 var pc_option_index := 0
+var pc_slot_mode := "" # ""=关闭, "new"=新游戏选档, "continue"=继续游戏选档
+var pc_slot_index := 0
+var pc_slot_summaries: Array[Dictionary] = []
+var pc_slot_confirm_overwrite := -1
+var pc_slot_confirm_delete := -1
+var _delete_key_held := false
 var pc_sub_t := 0.0
 var pc_volume_pct := 100
+var pc_aspect_mode := "auto"
+var _active_aspect_mode := "16:10"
 var pc_language := "en"
 var pc_title_notice := ""
 var pc_title_notice_time := 0.0
@@ -90,6 +108,7 @@ var mob_flash_idx := -1
 var mob_flash_t := 0.0
 var _last_pc_hover_pos := Vector2(-1.0, -1.0)
 var _pc_canvas_scale_active := false
+var pending_restore_player := false
 var font: Font = preload("res://assets/fonts/coldsteel_font.ttf")
 var pc_menu_font: Font = preload("res://assets/fonts/Almendra-Bold.ttf")
 var pc_title_logo: Texture2D = preload("res://assets/title_logo_pc.png")
@@ -99,7 +118,9 @@ var title_anim_time := 0.0
 
 func _ready() -> void:
 	pc_language = _detect_default_language()
+	_load_display_settings()
 	TranslationServer.set_locale("zh_CN" if pc_language == "zh" else "en")
+	_apply_aspect_mode(true)
 	_register_keys(&"move_left", [KEY_A, KEY_LEFT])
 	_register_keys(&"move_right", [KEY_D, KEY_RIGHT])
 	_register_keys(&"move_up", [KEY_W, KEY_UP])
@@ -148,10 +169,13 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if run != null and run.mode == Run.Mode.TITLE and not pc_option_open:
+		if run != null and run.mode == Run.Mode.TITLE and not pc_option_open and pc_slot_mode == "":
 			get_tree().quit()
 		else:
 			_back_requested = true
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
+		if run != null and run.mode != Run.Mode.TITLE and (pending_restore_player or run.mode == Run.Mode.PLAY or run.mode == Run.Mode.PAUSE or run.meta.has_player_save()):
+			run.save_player_snapshot()
 
 
 func _input(event: InputEvent) -> void:
@@ -320,7 +344,8 @@ func _physics_process(dt: float) -> void:
 			if bool(mob_res.get("start", false)) or entered_meta:
 				run.mode = Run.Mode.META
 				hub_in_run = false
-				_enter_city(1 if entered_meta and not bool(mob_res.get("start", false)) else 0)
+				var mob_tab := int(mob_res.get("tab", 1 if entered_meta and not bool(mob_res.get("start", false)) else 0))
+				_enter_city(mob_tab)
 				entered_meta = true
 			confirm = false
 			pause = false
@@ -420,7 +445,7 @@ func _process(dt: float) -> void:
 			pc_title_notice = ""
 	if mob_flash_t > 0.0:
 		mob_flash_t = maxf(0.0, mob_flash_t - dt / 0.28)
-	var sub_target := 1.0 if (pc_option_open and run.mode == Run.Mode.TITLE) else 0.0
+	var sub_target := 1.0 if ((pc_option_open or pc_slot_mode != "") and run.mode == Run.Mode.TITLE) else 0.0
 	pc_sub_t = move_toward(pc_sub_t, sub_target, dt / 0.30)
 	_sync_pc_title_scale_mode()
 	pc_title_art.visible = run.mode == Run.Mode.TITLE
@@ -630,8 +655,97 @@ func _sync_pc_title_scale_mode() -> void:
 	win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS if want_canvas \
 		else Window.CONTENT_SCALE_MODE_VIEWPORT
 
+func _open_slot_picker(mode: String) -> void:
+	pc_option_open = false
+	pc_slot_mode = mode
+	pc_slot_confirm_overwrite = -1
+	pc_slot_confirm_delete = -1
+	_refresh_slot_summaries()
+	pc_slot_index = 0
+	if mode == "new":
+		for i in Meta.MAX_SLOTS:
+			if not bool(pc_slot_summaries[i].get("exists", false)):
+				pc_slot_index = i
+				break
+	else:
+		for i in Meta.MAX_SLOTS:
+			if bool(pc_slot_summaries[i].get("exists", false)):
+				pc_slot_index = i
+				break
+
+func _close_slot_picker() -> void:
+	pc_slot_mode = ""
+	pc_slot_confirm_overwrite = -1
+	pc_slot_confirm_delete = -1
+
+func _refresh_slot_summaries() -> void:
+	pc_slot_summaries.clear()
+	for i in Meta.MAX_SLOTS:
+		pc_slot_summaries.append(Meta.read_slot_summary(i))
+
+func _activate_slot_choice(idx: int) -> Dictionary:
+	var is_zh := pc_language == "zh"
+	if idx == Meta.MAX_SLOTS:
+		_close_slot_picker()
+		return {"start": false, "entered_meta": false}
+	if idx < 0 or idx >= Meta.MAX_SLOTS:
+		return {"start": false, "entered_meta": false}
+	_refresh_slot_summaries()
+	var exists := bool(pc_slot_summaries[idx].get("exists", false))
+	pc_slot_confirm_delete = -1
+	if pc_slot_mode == "new":
+		if exists and pc_slot_confirm_overwrite != idx:
+			pc_slot_confirm_overwrite = idx
+			return {"start": false, "entered_meta": false}
+		run.start_new_game_in_slot(idx)
+		pending_restore_player = false
+		_close_slot_picker()
+		run.mode = Run.Mode.META
+		return {"start": false, "entered_meta": true, "tab": 0}
+	if pc_slot_mode == "continue":
+		if not exists:
+			pc_title_notice = "此槽位为空" if is_zh else "EMPTY SLOT"
+			pc_title_notice_time = 1.6
+			return {"start": false, "entered_meta": false}
+		run.load_slot(idx)
+		pending_restore_player = run.meta.has_player_save()
+		_close_slot_picker()
+		run.mode = Run.Mode.META
+		return {"start": false, "entered_meta": true, "tab": 0}
+	return {"start": false, "entered_meta": false}
+
+func _delete_selected_slot(idx: int) -> void:
+	if idx < 0 or idx >= Meta.MAX_SLOTS:
+		return
+	_refresh_slot_summaries()
+	if not bool(pc_slot_summaries[idx].get("exists", false)):
+		return
+	pc_slot_confirm_overwrite = -1
+	if pc_slot_confirm_delete != idx:
+		pc_slot_confirm_delete = idx
+		return
+	Meta.delete_slot(idx)
+	pc_slot_confirm_delete = -1
+	_refresh_slot_summaries()
+	if run.meta.slot == idx:
+		run.meta.reset_all()
+		run.player = Run.Player.new()
+		pending_restore_player = false
+
 func _handle_mobile_title_input(hit_pos: Vector2, confirm: bool, pause: bool, meta_pressed: bool) -> Dictionary:
 	if boot_guard > 0.0:
+		return {"start": false, "entered_meta": false}
+	if pc_slot_mode != "":
+		if pause:
+			_close_slot_picker()
+			return {"start": false, "entered_meta": false}
+		if hit_pos.x >= 0.0:
+			for i in MOBILE_OPT_RECTS.size():
+				if MOBILE_OPT_RECTS[i].has_point(hit_pos):
+					mob_flash_kind = 1
+					mob_flash_idx = i
+					mob_flash_t = 1.0
+					return _activate_slot_choice(i)
 		return {"start": false, "entered_meta": false}
 	if pc_option_open:
 		if pause:
@@ -658,10 +772,13 @@ func _handle_mobile_title_input(hit_pos: Vector2, confirm: bool, pause: bool, me
 			mob_flash_t = 1.0
 			match i:
 				0:
-					return {"start": true, "entered_meta": false}
+					_open_slot_picker("new")
 				1:
-					pc_title_notice = "暂无可继续的对局存档" if pc_language == "zh" else "NO SAVED RUN"
-					pc_title_notice_time = 2.0
+					if Meta.any_save_exists():
+						_open_slot_picker("continue")
+					else:
+						pc_title_notice = "暂无可继续的存档" if pc_language == "zh" else "NO SAVE DATA"
+						pc_title_notice_time = 2.0
 				2:
 					pc_option_open = true
 				3:
@@ -669,18 +786,19 @@ func _handle_mobile_title_input(hit_pos: Vector2, confirm: bool, pause: bool, me
 			break
 		return {"start": false, "entered_meta": false}
 	if confirm and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		return {"start": true, "entered_meta": false}
+		_open_slot_picker("new")
+		return {"start": false, "entered_meta": false}
 	return {"start": false, "entered_meta": false}
 
 func _apply_mobile_option(idx: int) -> void:
 	# 手机端选项顺序：0=主音量, 1=角色画面, 2=语言, 3=返回
 	match idx:
 		0:
-			_apply_pc_option(1, -1, true)
+			_apply_pc_option(2, -1, true)
 		1:
-			_apply_pc_option(2, 1, true)
-		2:
 			_apply_pc_option(3, 1, true)
+		2:
+			_apply_pc_option(4, 1, true)
 		3:
 			pc_option_open = false
 
@@ -694,6 +812,46 @@ func _handle_pc_title_input(mouse_pos: Vector2, confirm: bool, pause: bool, meta
 	var enter := Input.is_action_just_pressed(&"ui_accept")
 	var clicked := confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	var key_confirm := (confirm and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or enter
+
+	if pc_slot_mode != "":
+		if pause:
+			_close_slot_picker()
+			return {"start": false, "entered_meta": false}
+		if up:
+			pc_slot_index = posmod(pc_slot_index - 1, PC_SLOT_RECTS.size())
+			pc_slot_confirm_overwrite = -1
+			pc_slot_confirm_delete = -1
+		elif down:
+			pc_slot_index = posmod(pc_slot_index + 1, PC_SLOT_RECTS.size())
+			pc_slot_confirm_overwrite = -1
+			pc_slot_confirm_delete = -1
+		if mouse_pos != _last_pc_hover_pos:
+			_last_pc_hover_pos = mouse_pos
+			for i in PC_SLOT_RECTS.size():
+				if PC_SLOT_RECTS[i].has_point(mouse_pos):
+					if pc_slot_index != i:
+						pc_slot_confirm_overwrite = -1
+						pc_slot_confirm_delete = -1
+					pc_slot_index = i
+					break
+		if Input.is_key_pressed(KEY_DELETE) and not _delete_key_held:
+			_delete_key_held = true
+			_delete_selected_slot(pc_slot_index)
+			return {"start": false, "entered_meta": false}
+		elif not Input.is_key_pressed(KEY_DELETE):
+			_delete_key_held = false
+		var activate_slot := false
+		if clicked:
+			for i in PC_SLOT_RECTS.size():
+				if PC_SLOT_RECTS[i].has_point(mouse_pos):
+					pc_slot_index = i
+					activate_slot = true
+					break
+		elif key_confirm:
+			activate_slot = true
+		if activate_slot:
+			return _activate_slot_choice(pc_slot_index)
+		return {"start": false, "entered_meta": false}
 
 	if pc_option_open:
 		if pause:
@@ -750,11 +908,13 @@ func _handle_pc_title_input(mouse_pos: Vector2, confirm: bool, pause: bool, meta
 
 	match chosen:
 		0:
-			run.mode = Run.Mode.META
-			return {"start": false, "entered_meta": true, "tab": 0}
+			_open_slot_picker("new")
 		1:
-			pc_title_notice = "暂无可继续的对局存档"
-			pc_title_notice_time = 2.0
+			if Meta.any_save_exists():
+				_open_slot_picker("continue")
+			else:
+				pc_title_notice = "暂无可继续的存档" if pc_language == "zh" else "NO SAVE DATA"
+				pc_title_notice_time = 2.0
 		2:
 			pc_option_open = true
 			pc_option_index = 0
@@ -765,6 +925,64 @@ func _handle_pc_title_input(mouse_pos: Vector2, confirm: bool, pause: bool, meta
 func _detect_default_language() -> String:
 	return "zh" if OS.get_locale().to_lower().begins_with("zh") else "en"
 
+func _load_display_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) != OK:
+		return
+	var saved_aspect := str(cfg.get_value("display", "aspect", "auto"))
+	if saved_aspect in PC_ASPECT_MODES:
+		pc_aspect_mode = saved_aspect
+
+func _save_display_settings() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	cfg.set_value("display", "aspect", pc_aspect_mode)
+	cfg.save(SETTINGS_PATH)
+
+func _resolve_aspect_mode() -> String:
+	if pc_aspect_mode == "16:9" or pc_aspect_mode == "16:10":
+		return pc_aspect_mode
+	if DisplayServer.get_name() == "headless":
+		return "16:10"
+	var ref_size := DisplayServer.window_get_size() if OS.has_feature("mobile") else DisplayServer.screen_get_size()
+	if ref_size.y > 0 and float(ref_size.x) / float(ref_size.y) >= 1.7:
+		return "16:9"
+	return "16:10"
+
+func _aspect_viewport_size(mode: String) -> Vector2i:
+	return Vector2i(1067, 600) if mode == "16:9" else Vector2i(960, 600)
+
+func _apply_aspect_mode(resize_window: bool) -> void:
+	_active_aspect_mode = _resolve_aspect_mode()
+	var vp_size := _aspect_viewport_size(_active_aspect_mode)
+	var win := get_tree().root if get_tree() != null else null
+	if win != null:
+		win.content_scale_size = vp_size
+	position = Vector2((float(vp_size.x) - SIZE.x) * 0.5, 0.0)
+	if resize_window and DisplayServer.get_name() != "headless" and not OS.has_feature("mobile"):
+		if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED:
+			var scr := DisplayServer.screen_get_size()
+			var cur := DisplayServer.window_get_size()
+			var ratio := float(vp_size.x) / float(vp_size.y)
+			var h := clampi(cur.y, 540, int(scr.y * 0.85))
+			var w := mini(int(round(float(h) * ratio)), int(scr.x * 0.92))
+			if w != cur.x or h != cur.y:
+				var pos := DisplayServer.window_get_position()
+				DisplayServer.window_set_size(Vector2i(w, h))
+				DisplayServer.window_set_position(Vector2i(
+					clampi(pos.x + (cur.x - w) / 2, 0, maxi(0, scr.x - w)),
+					clampi(pos.y + (cur.y - h) / 2, 0, maxi(0, scr.y - h))
+				))
+	if city != null and city.has_method("update_camera_aspect"):
+		city.update_camera_aspect()
+
+func _aspect_label(mode: String, is_zh: bool) -> String:
+	if mode == "auto":
+		return ("自动 (%s)" % _active_aspect_mode) if is_zh else ("AUTO (%s)" % _active_aspect_mode)
+	return mode
+
 func _apply_pc_option(idx: int, step_dir: int, clicked_or_confirm: bool) -> void:
 	match idx:
 		0:
@@ -772,7 +990,14 @@ func _apply_pc_option(idx: int, step_dir: int, clicked_or_confirm: bool) -> void
 				var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 				DisplayServer.window_set_mode(
 					DisplayServer.WINDOW_MODE_WINDOWED if is_fs else DisplayServer.WINDOW_MODE_FULLSCREEN)
+				_apply_aspect_mode(false)
 		1:
+			var cur_i := maxi(0, PC_ASPECT_MODES.find(pc_aspect_mode))
+			var next_i := posmod(cur_i + (1 if clicked_or_confirm else step_dir), PC_ASPECT_MODES.size())
+			pc_aspect_mode = PC_ASPECT_MODES[next_i]
+			_save_display_settings()
+			_apply_aspect_mode(true)
+		2:
 			var delta := 25 * step_dir if not clicked_or_confirm else -25
 			if clicked_or_confirm and pc_volume_pct == 0:
 				pc_volume_pct = 100
@@ -780,12 +1005,12 @@ func _apply_pc_option(idx: int, step_dir: int, clicked_or_confirm: bool) -> void
 				pc_volume_pct = clampi(pc_volume_pct + delta, 0, 100)
 			AudioServer.set_bus_mute(0, pc_volume_pct == 0)
 			AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.001, pc_volume_pct / 100.0)))
-		2:
-			battlefield.armed_motion_enabled = not battlefield.armed_motion_enabled
 		3:
+			battlefield.armed_motion_enabled = not battlefield.armed_motion_enabled
+		4:
 			pc_language = "en" if pc_language == "zh" else "zh"
 			TranslationServer.set_locale("zh_CN" if pc_language == "zh" else "en")
-		4:
+		5:
 			if clicked_or_confirm:
 				pc_option_open = false
 
@@ -825,12 +1050,14 @@ func _title_branch_contacts() -> Polygon2D:
 	return patch
 
 func _setup_title_art_layers() -> void:
+	var bg_scale := SIZE.y / PC_TITLE_BG_FULL.size.y
 	var empty_bg := Sprite2D.new()
 	empty_bg.name = "EmptyBg"
 	empty_bg.centered = false
 	empty_bg.region_enabled = true
-	empty_bg.region_rect = PC_TITLE_BG_SRC
-	empty_bg.scale = Vector2.ONE * (SIZE.x / PC_TITLE_BG_SRC.size.x)
+	empty_bg.region_rect = PC_TITLE_BG_FULL
+	empty_bg.scale = Vector2.ONE * bg_scale
+	empty_bg.position = Vector2(-PC_TITLE_BG_SRC.position.x * bg_scale, 0.0)
 	empty_bg.show_behind_parent = true
 	empty_bg.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	empty_bg.texture = preload("res://assets/title_bg_empty_pc.png")
@@ -841,8 +1068,9 @@ func _setup_title_art_layers() -> void:
 	art.name = "TitlePortrait"
 	art.centered = false
 	art.region_enabled = true
-	art.region_rect = PC_TITLE_BG_SRC
-	art.scale = Vector2.ONE * (SIZE.x / PC_TITLE_BG_SRC.size.x)
+	art.region_rect = PC_TITLE_BG_FULL
+	art.scale = Vector2.ONE * bg_scale
+	art.position = Vector2(-PC_TITLE_BG_SRC.position.x * bg_scale, 0.0)
 	art.show_behind_parent = true
 	art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	art.texture = preload("res://assets/title_char_orig_pc.png")
@@ -900,7 +1128,10 @@ func _draw_mobile_title() -> void:
 	if main_alpha > 0.005:
 		_draw_mobile_main_menu(-44.0 * out_p, main_alpha)
 	if sub_alpha > 0.005:
-		_draw_mobile_options(44.0 * (1.0 - in_p), sub_alpha)
+		if pc_slot_mode != "":
+			_draw_mobile_slots(44.0 * (1.0 - in_p), sub_alpha)
+		else:
+			_draw_mobile_options(44.0 * (1.0 - in_p), sub_alpha)
 
 func _mob_item_press_amount(kind: int, idx: int, rect: Rect2) -> float:
 	var flash := mob_flash_t if (mob_flash_kind == kind and mob_flash_idx == idx) else 0.0
@@ -1000,9 +1231,12 @@ func _draw_mobile_main_menu(shift_x: float, alpha: float) -> void:
 		dia + Vector2(0, -3.5), dia + Vector2(3.5, 0), dia + Vector2(0, 3.5), dia + Vector2(-3.5, 0)
 	]), Color(0.82, 0.91, 1.0, alpha))
 
+	var has_save := Meta.any_save_exists()
+	var cont_col := Color("#f2f8ff") if has_save else Color("#738296")
+	var cont_glow := Color("#9ee7ed") if has_save else Color("#8ea2ba")
 	var specs := [
 		["开始游戏" if is_zh else "NEW GAME", 24, Color("#f2f8ff"), Color("#e8c882"), 0, true],
-		["继续游戏" if is_zh else "CONTINUE", 21, Color("#738296"), Color("#8ea2ba"), 1, false],
+		["继续游戏" if is_zh else "CONTINUE", 21, cont_col, cont_glow, 1, false],
 		["系统设置" if is_zh else "OPTION", 21, Color("#bdd0e4"), Color("#9ee7ed"), 3, false],
 		["退出游戏" if is_zh else "EXIT", 20, Color("#a996a2"), Color("#d06880"), 4, false],
 	]
@@ -1124,7 +1358,10 @@ func _draw_pc_title() -> void:
 	if main_alpha > 0.005:
 		_draw_pc_main_menu(-40.0 * out_p, main_alpha)
 	if sub_alpha > 0.005:
-		_draw_pc_options(40.0 * (1.0 - in_p), sub_alpha)
+		if pc_slot_mode != "":
+			_draw_pc_slots(40.0 * (1.0 - in_p), sub_alpha)
+		else:
+			_draw_pc_options(40.0 * (1.0 - in_p), sub_alpha)
 
 func _draw_pc_main_menu(shift_x: float, alpha: float) -> void:
 	var cx := PC_LOGO_RECT.get_center().x + shift_x
@@ -1138,8 +1375,8 @@ func _draw_pc_main_menu(shift_x: float, alpha: float) -> void:
 	for i in PC_MENU_LABELS.size():
 		var label: String = PC_MENU_LABELS[i]
 		var rect: Rect2 = PC_MENU_RECTS[i]
-		var selected := (i == pc_menu_index) and not pc_option_open
-		var disabled := (i == 1)
+		var selected := (i == pc_menu_index) and not pc_option_open and pc_slot_mode == ""
+		var disabled := (i == 1) and not Meta.any_save_exists()
 		var fill := Color("#eef8ff") if selected else (Color("#5e6b7c") if disabled else Color("#8fa2b8"))
 		fill.a *= alpha
 		var text_w := _measure_pc_menu_width(label, 19)
@@ -1152,6 +1389,145 @@ func _draw_pc_main_menu(shift_x: float, alpha: float) -> void:
 
 	if not pc_title_notice.is_empty():
 		_center(pc_title_notice, Vector2(cx, 496), 14, Color(GOLD.r, GOLD.g, GOLD.b, alpha))
+
+func _draw_pc_slots(shift_x: float, alpha: float) -> void:
+	if pc_slot_summaries.size() != Meta.MAX_SLOTS:
+		_refresh_slot_summaries()
+	var cx := PC_LOGO_RECT.get_center().x + shift_x
+	var is_zh := pc_language == "zh"
+	var opt_font: Font = font if is_zh else pc_menu_font
+	var opt_track := 1.0 if is_zh else 2.2
+	var is_new := pc_slot_mode == "new"
+	var header := ("选择新存档" if is_new else "选择存档") if is_zh else ("NEW GAME · SLOTS" if is_new else "CONTINUE · SLOTS")
+	var header_size := 26 if is_zh else 24
+	var hw := _measure_font_width(header, header_size, opt_font, opt_track)
+	_draw_outlined_text(header, Vector2(cx - hw * 0.5, PC_OPTION_HEADER_Y), header_size,
+		Color(0.93, 0.97, 1.0, alpha), alpha, opt_font, opt_track)
+	hud.draw_line(Vector2(cx - 108, PC_OPTION_DIVIDER_Y), Vector2(cx + 108, PC_OPTION_DIVIDER_Y),
+		Color(0.49, 0.59, 0.71, 0.55 * alpha), 1.0)
+	var dia := Vector2(cx, PC_OPTION_DIVIDER_Y)
+	hud.draw_colored_polygon(PackedVector2Array([
+		dia + Vector2(0, -3), dia + Vector2(3, 0), dia + Vector2(0, 3), dia + Vector2(-3, 0)
+	]), Color(0.82, 0.91, 1.0, alpha))
+
+	for i in Meta.MAX_SLOTS:
+		var rect: Rect2 = PC_SLOT_RECTS[i]
+		var r := Rect2(rect.position + Vector2(shift_x, 0.0), rect.size)
+		var sel := i == pc_slot_index
+		var info: Dictionary = pc_slot_summaries[i]
+		var exists := bool(info.get("exists", false))
+		var warn_ov := pc_slot_confirm_overwrite == i
+		var warn_del := pc_slot_confirm_delete == i
+		var bg_col := Color(0.10, 0.13, 0.20, 0.78 * alpha) if sel else Color(0.05, 0.07, 0.11, 0.62 * alpha)
+		var edge_col := (Color("#e86f72") if (warn_ov or warn_del) else (Color("#9ee7ed") if sel else Color("#3a4558")))
+		edge_col.a = (0.95 if sel or warn_ov or warn_del else 0.70) * alpha
+		hud.draw_rect(r, bg_col, true)
+		hud.draw_rect(r, edge_col, false, 1.5 if sel or warn_ov or warn_del else 1.0)
+
+		var title := ("存档 %d" % (i + 1)) if is_zh else ("SLOT %d" % (i + 1))
+		var badge := ""
+		var detail := ""
+		var detail_col := Color(0.68, 0.75, 0.84, alpha)
+		if exists:
+			var lv := int(info.get("level", 1))
+			var emb := int(info.get("ember", 0))
+			var bag := int(info.get("bag_count", 0))
+			var wins := int(info.get("wins", 0))
+			var best_f := int(info.get("best_floor", 0))
+			badge = ("Lv.%d · %d 烬" % [lv, emb]) if is_zh else ("Lv.%d · %d EMB" % [lv, emb])
+			if warn_del:
+				detail = "再次按 DEL 删除此存档" if is_zh else "PRESS DEL AGAIN TO DELETE"
+				detail_col = Color(0.95, 0.48, 0.48, alpha)
+			elif warn_ov:
+				detail = "再次点击/确认以覆盖清空" if is_zh else "CLICK AGAIN TO OVERWRITE"
+				detail_col = Color(0.96, 0.78, 0.42, alpha)
+			else:
+				detail = ("行囊 %d · 最深 %d 层 · 登顶 %d" % [bag, best_f, wins]) if is_zh \
+					else ("BAG %d · FL %d · WINS %d" % [bag, best_f, wins])
+		else:
+			badge = "空槽位" if is_zh else "EMPTY"
+			detail = ("点击开始全新存档" if is_new else "无存档数据") if is_zh \
+				else ("CLICK TO START FRESH" if is_new else "NO DATA")
+			detail_col = Color(0.50, 0.58, 0.68, alpha)
+		var lx := r.position.x + 14.0
+		var rx := r.end.x - 12.0
+		var kcol := Color(0.93, 0.97, 1.0, alpha) if sel else Color(0.72, 0.80, 0.88, alpha)
+		var bcol := Color(0.92, 0.78, 0.46, alpha) if exists else Color(0.50, 0.58, 0.68, alpha)
+		if sel:
+			_draw_pc_diamond(Vector2(lx - 13.0, r.position.y + 20.0), alpha)
+		_draw_outlined_text(title, Vector2(lx, r.position.y + 26.0), 16, kcol, alpha, opt_font, opt_track)
+		var bw := _measure_font_width(badge, 14, opt_font, opt_track)
+		_draw_outlined_text(badge, Vector2(rx - bw, r.position.y + 26.0), 14, bcol, alpha, opt_font, opt_track)
+		_draw_outlined_text(detail, Vector2(lx, r.position.y + 49.0), 12, detail_col, alpha, opt_font, 0.6)
+
+	var back_rect: Rect2 = PC_SLOT_RECTS[Meta.MAX_SLOTS]
+	var back_sel := pc_slot_index == Meta.MAX_SLOTS
+	var back_lbl := "返回" if is_zh else "BACK"
+	var back_w := _measure_font_width(back_lbl, 19, opt_font, opt_track)
+	var bx := cx - back_w * 0.5
+	var by := back_rect.position.y + 25.0
+	_draw_outlined_text(back_lbl, Vector2(bx, by), 19,
+		Color(0.93, 0.97, 1.0, alpha) if back_sel else Color(0.56, 0.64, 0.72, alpha), alpha, opt_font, opt_track)
+	if back_sel:
+		_draw_pc_diamond(Vector2(bx - 15.0, by - 6.0), alpha)
+		_draw_pc_diamond(Vector2(bx + back_w + 15.0, by - 6.0), alpha)
+
+	var hint := "ENTER 确认  ·  DEL 删除  ·  ESC 返回" if is_zh else "ENTER CONFIRM  ·  DEL DELETE  ·  ESC BACK"
+	var hint_size := 12 if is_zh else 11
+	var hint_w := _measure_font_width(hint, hint_size, opt_font, opt_track)
+	var hint_y: float = PC_SLOT_RECTS[Meta.MAX_SLOTS].position.y + 64.0
+	_draw_outlined_text(hint, Vector2(cx - hint_w * 0.5, hint_y), hint_size,
+		Color(0.46, 0.55, 0.66, 0.85 * alpha), alpha, opt_font, opt_track)
+
+func _draw_mobile_slots(shift_x: float, alpha: float) -> void:
+	if pc_slot_summaries.size() != Meta.MAX_SLOTS:
+		_refresh_slot_summaries()
+	var is_zh := pc_language == "zh"
+	var use_font: Font = font if is_zh else pc_menu_font
+	var track := 1.0 if is_zh else 2.2
+	var cx := MOBILE_LOGO_RECT.get_center().x + shift_x
+	var is_new := pc_slot_mode == "new"
+	var header := ("选择新存档" if is_new else "选择存档") if is_zh else ("NEW GAME" if is_new else "CONTINUE")
+	var hw := _measure_font_width(header, 28, use_font, track)
+	_draw_outlined_text(header, Vector2(cx - hw * 0.5, MOBILE_OPT_HEADER_Y), 28,
+		Color(0.94, 0.98, 1.0, alpha), alpha, use_font, track)
+	hud.draw_line(Vector2(cx - 108, MOBILE_OPT_DIVIDER_Y), Vector2(cx + 108, MOBILE_OPT_DIVIDER_Y),
+		Color(0.49, 0.59, 0.71, 0.55 * alpha), 1.0)
+	for i in Meta.MAX_SLOTS:
+		var rect := Rect2(MOBILE_OPT_RECTS[i].position + Vector2(shift_x, 0.0), MOBILE_OPT_RECTS[i].size)
+		var info: Dictionary = pc_slot_summaries[i]
+		var exists := bool(info.get("exists", false))
+		var warn_ov := pc_slot_confirm_overwrite == i
+		hud.draw_rect(rect, Color(0.08, 0.11, 0.17, 0.72 * alpha), true)
+		var ecol := Color("#e86f72") if warn_ov else (Color("#9ee7ed") if exists else Color("#3a4558"))
+		ecol.a = 0.85 * alpha
+		hud.draw_rect(rect, ecol, false, 1.5)
+		var title := ("存档 %d" % (i + 1)) if is_zh else ("SLOT %d" % (i + 1))
+		var right_txt := ""
+		if warn_ov:
+			right_txt = "再点覆盖" if is_zh else "TAP AGAIN"
+		elif exists:
+			right_txt = ("Lv.%d · %d 烬" % [int(info.get("level", 1)), int(info.get("ember", 0))])
+		else:
+			right_txt = "空槽位" if is_zh else "EMPTY"
+		_draw_outlined_text(title, Vector2(rect.position.x + 16.0, rect.position.y + 30.0), 21,
+			Color(0.93, 0.97, 1.0, alpha), alpha, use_font, track)
+		var rw := _measure_font_width(right_txt, 17, use_font, track)
+		_draw_outlined_text(right_txt, Vector2(rect.end.x - rw - 16.0, rect.position.y + 30.0), 17,
+			Color(0.92, 0.78, 0.46, alpha) if exists else Color(0.55, 0.63, 0.72, alpha), alpha, use_font, track)
+		var sub := ""
+		if exists:
+			sub = ("行囊 %d · 最深 %d 层 · 登顶 %d" % [int(info.get("bag_count", 0)), int(info.get("best_floor", 0)), int(info.get("wins", 0))]) if is_zh \
+				else ("BAG %d · FL %d · WINS %d" % [int(info.get("bag_count", 0)), int(info.get("best_floor", 0)), int(info.get("wins", 0))])
+		else:
+			sub = ("轻触创建全新存档" if is_new else "无存档数据") if is_zh else ("TAP TO CREATE" if is_new else "NO DATA")
+		_draw_outlined_text(sub, Vector2(rect.position.x + 16.0, rect.position.y + 54.0), 13,
+			Color(0.68, 0.76, 0.85, alpha), alpha, use_font, 0.6)
+	var r_back := Rect2(MOBILE_OPT_RECTS[3].position + Vector2(shift_x, 0.0), MOBILE_OPT_RECTS[3].size)
+	var back_lbl := "返回主界面" if is_zh else "BACK"
+	var bw := _measure_font_width(back_lbl, 23, use_font, track)
+	_draw_outlined_text(back_lbl, Vector2(r_back.get_center().x - bw * 0.5, r_back.get_center().y + 8.0), 23,
+		Color(0.94, 0.98, 1.0, alpha), alpha, use_font, track)
 
 func _draw_pc_options(shift_x: float, alpha: float) -> void:
 	var cx := PC_LOGO_RECT.get_center().x + shift_x
@@ -1176,6 +1552,7 @@ func _draw_pc_options(shift_x: float, alpha: float) -> void:
 	var vol_str := ("静音" if is_zh else "MUTE") if pc_volume_pct == 0 else "%d%%" % pc_volume_pct
 	var rows := [
 		["显示模式" if is_zh else "DISPLAY", ("全屏" if is_fs else "窗口") if is_zh else ("FULLSCREEN" if is_fs else "WINDOWED")],
+		["画面比例" if is_zh else "ASPECT", _aspect_label(pc_aspect_mode, is_zh)],
 		["主音量" if is_zh else "VOLUME", vol_str],
 		["角色画面" if is_zh else "CHARACTER", ("3D 动作" if battlefield.armed_motion_enabled else "经典 2D") if is_zh else ("3D ARMED" if battlefield.armed_motion_enabled else "CLASSIC 2D")],
 		["语言" if is_zh else "LANGUAGE", "简体中文" if is_zh else "ENGLISH"],
@@ -1188,8 +1565,8 @@ func _draw_pc_options(shift_x: float, alpha: float) -> void:
 		var rect: Rect2 = PC_OPTION_RECTS[i]
 		var sel := i == pc_option_index
 		var ty := rect.position.y + 25.0
-		if i == 4:
-			var back_lbl: String = rows[4][0]
+		if i == 5:
+			var back_lbl: String = rows[5][0]
 			var back_w := _measure_font_width(back_lbl, back_size, opt_font, opt_track)
 			var bx := cx - back_w * 0.5
 			var bcol := Color(0.93, 0.97, 1.0, alpha) if sel else Color(0.56, 0.64, 0.72, alpha)
@@ -1212,7 +1589,8 @@ func _draw_pc_options(shift_x: float, alpha: float) -> void:
 	var hint := "A / D 调整   ·   ESC 返回" if is_zh else "A / D  ADJUST   ·   ESC  BACK"
 	var hint_size := 12 if is_zh else 11
 	var hint_w := _measure_font_width(hint, hint_size, opt_font, opt_track)
-	_draw_outlined_text(hint, Vector2(cx - hint_w * 0.5, 476), hint_size,
+	var hint_y: float = PC_OPTION_RECTS[PC_OPTION_RECTS.size() - 1].position.y + 64.0
+	_draw_outlined_text(hint, Vector2(cx - hint_w * 0.5, hint_y), hint_size,
 		Color(0.46, 0.55, 0.66, 0.85 * alpha), alpha, opt_font, opt_track)
 
 func _draw_pc_diamond(c: Vector2, alpha: float) -> void:
@@ -1456,7 +1834,8 @@ func _on_city_point(id: String, tab: int) -> void:
 	if tab < 0:
 		_exit_city()
 		hub_in_run = false
-		run.start(randi())
+		run.start(randi(), -1, pending_restore_player)
+		pending_restore_player = true
 		return
 	city.focus_point(id)
 	pc_hub.open(false, tab)
@@ -1472,14 +1851,16 @@ func _on_hub_start_run() -> void:
 	_exit_city()
 	hub_in_run = false
 	pc_hub.visible = false
-	run.start(randi())
+	run.start(randi(), -1, pending_restore_player)
+	pending_restore_player = true
 	run.ui_confirm_latch = true
 
 func _on_hub_start_region(theme_idx: int) -> void:
 	_exit_city()
 	hub_in_run = false
 	pc_hub.visible = false
-	run.start(randi(), theme_idx)
+	run.start(randi(), theme_idx, pending_restore_player)
+	pending_restore_player = true
 	run.ui_confirm_latch = true
 
 func _on_hub_close() -> void:

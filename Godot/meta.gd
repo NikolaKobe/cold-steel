@@ -1,25 +1,111 @@
 extends RefCounted
-# 局外成长：血脉余烬与十条传承节点（节点与结算参数见 res://data/meta.json），存档在 user://coldsteel_meta.json
+# 局外成长与角色存档：支持 3 个独立存档槽位（冷刃槽位文件 user://coldsteel_slot_1..3.json，自动兼容旧版 user://coldsteel_meta.json）
 
 const Data = preload("res://data_registry.gd")
-const SAVE_PATH := "user://coldsteel_meta.json"
+const MAX_SLOTS := 3
+const LEGACY_SAVE_PATH := "user://coldsteel_meta.json"
+const SAVE_PATH := "user://coldsteel_slot_1.json"
 
+var slot := 0
 var ember := 0
 var persist := true
 var levels := {}
 var stats := {"runs": 0, "wins": 0, "best_floor": 0, "kills": 0, "last_win_day": ""}
+var player_data := {}
+var updated_at := ""
 
-func _init() -> void:
+func _init(p_slot := 0) -> void:
+	slot = clampi(p_slot, 0, MAX_SLOTS - 1)
 	load_meta()
 
-func load_meta() -> void:
-	if not FileAccess.file_exists(SAVE_PATH):
-		return
-	var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
+static func slot_path(slot_idx: int) -> String:
+	return "user://coldsteel_slot_%d.json" % (clampi(slot_idx, 0, MAX_SLOTS - 1) + 1)
+
+static func _read_slot_file(slot_idx: int) -> Dictionary:
+	var path := slot_path(slot_idx)
+	if not FileAccess.file_exists(path):
+		if slot_idx == 0 and FileAccess.file_exists(LEGACY_SAVE_PATH):
+			path = LEGACY_SAVE_PATH
+		else:
+			return {}
+	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
-		return
+		return {}
 	var parsed = JSON.parse_string(file.get_as_text())
-	if typeof(parsed) != TYPE_DICTIONARY:
+	return parsed if typeof(parsed) == TYPE_DICTIONARY else {}
+
+static func read_slot_summary(slot_idx: int) -> Dictionary:
+	var idx := clampi(slot_idx, 0, MAX_SLOTS - 1)
+	var data := _read_slot_file(idx)
+	if data.is_empty():
+		return {
+			"slot": idx,
+			"exists": false,
+			"ember": 0,
+			"wins": 0,
+			"best_floor": 0,
+			"kills": 0,
+			"runs": 0,
+			"level": 1,
+			"bag_count": 0,
+			"branch": 0,
+			"updated_at": "",
+		}
+	var st = data.get("stats", {})
+	var st_dict: Dictionary = st if typeof(st) == TYPE_DICTIONARY else {}
+	var pl = data.get("player", {})
+	var pl_dict: Dictionary = pl if typeof(pl) == TYPE_DICTIONARY else {}
+	var raw_bag = pl_dict.get("inventory", [])
+	var bag_count: int = raw_bag.size() if typeof(raw_bag) == TYPE_ARRAY else 0
+	return {
+		"slot": idx,
+		"exists": true,
+		"ember": maxi(0, int(data.get("ember", 0))),
+		"wins": int(st_dict.get("wins", 0)),
+		"best_floor": int(st_dict.get("best_floor", 0)),
+		"kills": int(st_dict.get("kills", 0)),
+		"runs": int(st_dict.get("runs", 0)),
+		"level": maxi(1, int(pl_dict.get("level", 1))),
+		"bag_count": bag_count,
+		"branch": clampi(int(pl_dict.get("branch", 0)), 0, 2),
+		"updated_at": str(data.get("updated_at", "")),
+	}
+
+static func any_save_exists() -> bool:
+	for i in MAX_SLOTS:
+		if bool(read_slot_summary(i).get("exists", false)):
+			return true
+	return false
+
+static func delete_slot(slot_idx: int) -> void:
+	var idx := clampi(slot_idx, 0, MAX_SLOTS - 1)
+	var path := slot_path(idx)
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if idx == 0 and FileAccess.file_exists(LEGACY_SAVE_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(LEGACY_SAVE_PATH))
+
+func current_path() -> String:
+	return slot_path(slot)
+
+func set_slot(new_slot: int) -> void:
+	slot = clampi(new_slot, 0, MAX_SLOTS - 1)
+	_clear_memory()
+	load_meta()
+
+func _clear_memory() -> void:
+	ember = 0
+	levels.clear()
+	stats = {"runs": 0, "wins": 0, "best_floor": 0, "kills": 0, "last_win_day": ""}
+	player_data.clear()
+	updated_at = ""
+
+func reset_all() -> void:
+	_clear_memory()
+
+func load_meta() -> void:
+	var parsed := _read_slot_file(slot)
+	if parsed.is_empty():
 		return
 	ember = maxi(0, int(parsed.get("ember", 0)))
 	levels.clear()
@@ -32,14 +118,43 @@ func load_meta() -> void:
 		for key in stats:
 			if saved_stats.has(key):
 				stats[key] = saved_stats[key]
+	var saved_player = parsed.get("player", {})
+	player_data = saved_player.duplicate(true) if typeof(saved_player) == TYPE_DICTIONARY else {}
+	updated_at = str(parsed.get("updated_at", ""))
 
 func save_meta() -> void:
 	if not persist:
 		return
-	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	updated_at = Time.get_datetime_string_from_system(false, true)
+	var file := FileAccess.open(current_path(), FileAccess.WRITE)
 	if file == null:
 		return
-	file.store_string(JSON.stringify({"ember": ember, "levels": levels, "stats": stats}, "  "))
+	file.store_string(JSON.stringify({
+		"ember": ember,
+		"levels": levels,
+		"stats": stats,
+		"player": player_data,
+		"updated_at": updated_at,
+	}, "  "))
+
+func has_player_save() -> bool:
+	return not player_data.is_empty()
+
+func has_save() -> bool:
+	if has_player_save() or ember > 0 or int(stats.get("runs", 0)) > 0:
+		return true
+	for key in levels:
+		if int(levels[key]) > 0:
+			return true
+	return false
+
+func save_player_data(data: Dictionary) -> void:
+	player_data = data.duplicate(true)
+	save_meta()
+
+func clear_player_data() -> void:
+	player_data.clear()
+	save_meta()
 
 func level_of(id: String) -> int:
 	return int(levels.get(id, 0))

@@ -42,9 +42,14 @@ func _test() -> void:
 	_check(scene.run.mode == Run.Mode.TITLE, "Main scene should open on the title")
 	while scene.boot_guard > 0.0:
 		await physics_frame
+	scene.run.meta.persist = false
 	await _press(&"confirm")
+	_check(scene.pc_slot_mode == "new", "Start input on PC should open the new-game slot picker")
+	await _press(&"confirm")
+	if scene.pc_slot_mode == "new":
+		await _press(&"confirm") # overwrite confirmation if all slots already exist
 	_check(scene.run.mode == Run.Mode.META and scene.city != null and not scene.pc_hub.visible,
-		"Start input on PC should enter the hub city first")
+		"Confirming a slot on PC should enter the hub city first")
 	var stele: Dictionary = scene.city._point("stele")
 	scene.city.place_player(stele.pos.x, stele.pos.y)
 	await physics_frame

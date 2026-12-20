@@ -13,6 +13,10 @@
     ],
     "_doc_follow": "镜头左右、前后都跟主角：主角胸口（脚底 + 0.9 米）保持在屏幕水平中线、竖直位置 post.focus_center（移轴清晰带中心），城市整体平移；注视点 z 夹在 bounds_z 内（> -1 时画面底部开始露出城外，-13 时门拱完整），x 按 bounds_x 夹住。"
   },
+  "render": {
+    "_doc": "PC（Forward+）主城抗锯齿：3D 内部渲染宽度至少 min_width（窗口更窄时用 scaling_3d_scale 超采样，上限 2 倍），MSAA 4×、TAA，像素贴图改线性 + 各向异性过滤。手机（Mobile 渲染器）和 Web（Compatibility）不受影响，方案待定。离开主城时恢复。",
+    "pc": {"min_width": 1920, "msaa": 4, "taa": true, "aniso": true}
+  },
   "post": {
     "focus_center": 0.55,
     "focus_half": 0.16,
