@@ -1,5 +1,205 @@
 # 开发记录
 
+## 2026-12-20 · 道具预览脚本加「正式游戏模式」截图
+
+- 原因：`hub_prop_preview.gd` 默认走项目设置的 viewport 模式（960×600 渲染再放大），只是单独运行场景时的样子；正式游戏 PC 主城是 canvas_items 模式，3D 按窗口像素渲染，旧截图会低估贴图细节。
+- `Godot/tests/hub_prop_preview.gd`：新增 `--game=宽x高`，窗口设为该分辨率、`content_scale_mode = canvas_items`、逻辑尺寸按宽高比取 1067×600 或 960×600（同 `Main.gd`），3D 按窗口像素渲染；`PREVIEW` 行加打印截图尺寸和 `scaling_3d_scale`。不加参数时行为不变。
+- 验证：小船（80 纹素/米）`--game=1920x1080`、`--game=2560x1440`、默认三次均 exit 0，截图 1920×1079 / 2560×1439 / 960×600（高度少 1 像素是窗口被屏幕高度限制）。
+- 同日评估结论（未改项目文件）：PixelArtistry 仓库流程（VecShape→Direct3D-V3→UltraTex）、Qwen 多视角/顺序补画贴图、Pixal3D 完整高模（840 万面）烘法线和 AO，烘到同一 696 三角低模后游戏机位都不比原流程好；完整高模烘 AO 出黑色条纹。道具流程保持不变。
+
+## 2026-12-19 · 图生 3D 加入 TRELLIS.2 路线，与 Pixal3D 用小船对比
+
+- 原因：确认 ComfyUI 模板「Pixal3D & TRELLIS.2」两条路线哪条更适合当烘焙细节源。
+- 下载 `trellis_2_int8_convrot.safetensors`（Comfy-Org/TRELLIS.2，5.25 GB）到 ComfyUI `models/diffusion_models/`。
+- `art/hub-city/model3d/img2model.py`：新增 `--model pixal3d|trellis2`（切换模板节点 316），默认仍为 Pixal3D。
+- 测试：同一参考图 `ref/boat_20261219/ComfyUI_00134_.png`、seed 42、6 万面、2048 贴图，摆正到 3.6 米；对比图 `out/cmp/boat_pixal3d_vs_trellis2.jpg`。
+- 结论：继续用 Pixal3D。TRELLIS.2 船桨中段出现片状破面，铆钉、缆绳等几何细节更弱；外壳更光顺、贴图木板条略清楚。只测了一件一个 seed。
+- 追加：本地 ComfyUI 从 0.41.0（`bdc63e72f`）升到 v0.49.3，回滚信息在 `G:\ComfyUI_ROB3901\_upgrade_backup`；下载 Direct3D-V3 1.1 int8 三级权重 + DINOv3 ViT-H。
+- 新增 `art/hub-city/model3d/d3v3_refine.py`：Pixal3D 粗形 → Direct3D-V3 512/1024/1536 几何细化，正面图可选彩色参考图或 MoGe 法线图，`--save_stages` 另存各级。
+- 小船实测（`out/cmp/boat_d3v3_stages.jpg`、`boat_d3v3_stages_zoom.jpg`）：彩色正面图明显好于 MoGe 法线图；1024 级木板缝、缆绳、铆钉最干净，1536 级多出表面颗粒（结果减到 50 万面，比较不完全公平）。三级采样耗时 11 s / 2 min 04 s / 4 min 37 s。
+- `clean_glb.py` 新增 `CLEAN_ALSO=源=目标`：把同一摆正缩放变换（最小二乘求仿射，残差 1e-7 m）套到同坐标系的另一模型；`bake_onto.py` 新增 `BAKE_NORMAL_FROM`：法线从另一个高模烘，固有色仍取第一个。
+- 烘焙实测（同一 696 三角低模、80 纹素/米、440 px）：Direct3D-V3 1024 的法线贴图木板缝更连贯、噪点少，但船舱内有几处射线打错的黄斑；游戏机位截图（`out/cmp/boat_bake_game_zoom.jpg`、法线贴图 `boat_bake_normal_maps.jpg`）两者几乎看不出差别。建议：小道具默认不加 Direct3D-V3（待定）。
+- 决定（用户定）：删除 TRELLIS.2 权重，保留 Direct3D-V3 权重；小道具不加 Direct3D-V3，只在 Pixal3D 高模烘到低模后游戏内观感不佳时再用。`d3v3_refine.py` 默认改为彩色正面图、跑到 1024 级（`--max_res`）；`img2model.py` 帮助文字注明 TRELLIS.2 已删；skill `hd2d-3d-prop` 写入此规则和用法。
+- AO 通道：`bake_onto.py` 新增 `BAKE_AO=1`（`BAKE_AO_DIST` 默认 0.4 m、`BAKE_AO_SAMPLES` 默认 128），从高模几何烘环境光遮蔽，经「glTF Material Output」节点组写进 glTF `occlusionTexture`，Godot 导入为 `ao_texture`（只压暗环境光）。`Godot/tests/hub_prop_preview.gd` 像素档缩图加入 AO 槽，并打印 `PREVIEW_MAT ao=... normal=...`。
+- AO 小船实测（`out/cmp/boat_ao_presets.jpg`、`boat_ao_compat.jpg`，同一 696 三角低模）：Forward+ 下船身变暗超过 4 级灰度的像素 day 7.2% / dusk 0.8% / night 0%，肉眼几乎看不出（SSAO 已覆盖大部分）；Compatibility（Web）下 day 6.3% / dusk 7.2%，船舱内侧和座板边缘略有加深。烘焙多 2～4 秒、多一张贴图。
+- 决定（用户定）：AO 默认开启——`bake_onto.py` 改为默认烘 AO（`BAKE_AO=0` 关闭）；skill `hd2d-3d-prop` 第 5 步写明 AO 输出与「只烘 AO、不烘光照」的理由，并把道具烘焙密度更正为 80 纹素/米。
+- 清理：测试中间网格和渲染图（约 2.8 GB，含 ComfyUI output/input 里的 `hub_cmp_*`）已删（AO 测试的中间文件同样删除），只保留 9 张对比图在 `art/hub-city/model3d/out/cmp/`。
+
+## 2026-12-19 · 主城环境贴图定为 80 纹素/米（高清重绘 + 三档密度实测，设计稿 v2.9）
+
+- 原因：环境贴图整体改为高清，需要先测多高的纹素密度适合风格化画面。
+- 新增 `art/hub-city/hdtex/`：`gen_hdtex.py`（本地图生图把 11 张主材质重绘成 1024 px，`raw/`）、`prep_hdtex.py`（按原像素贴图校正配色、做无缝、输出 40 / 80 / 160 纹素/米三档及法线贴图，`d40/ d80/ d160/`）。每张仍覆盖 3.2 米，模型 UV 不变。
+- 新增 `Godot/tests/hub_hdtex_compare.gd`：PC 画质下同一机位依次换四档贴图截图，只在内存里换，不改项目文件。
+- 验证：白天、黄昏、夜晚三次运行均 exit 0，输出 `HDTEX_COMPARE ... mats=10 size=(1920, 1200)`。
+- 游戏贴图 `assets/hub_city/tex` 未替换。
+- 结论：定为 80 纹素/米（每张 256 px 覆盖 3.2 米），道具烘焙入库同一密度，人物保留像素风；写入设计稿 v2.9（`art/hub-city/design-v1.html`，新增对比图 `p11-hdtex.jpg` 与路线 P11）。
+
+## 2026-12-19 · 升级为 3 槽位独立存档（NEW GAME 真正从零开始）
+
+- 原因：此前单存档模式下 `NEW GAME` 仍保留余烬/传承/战绩，无法真正从头开档，也无法同时保留多份进度。
+- 涉及文件：`Godot/meta.gd`、`Godot/run.gd`、`Godot/Main.gd`、`Godot/pc_hub_ui.gd`、`Godot/tests/migration_smoke.gd`。
+- 行为变化：
+  - `meta.gd`：支持 3 个独立槽位（`user://coldsteel_slot_1.json` ~ `3.json`），每个槽位各自独立保存 `ember`、`levels`、`stats`、`player`（含背包）与 `updated_at`；旧版 `user://coldsteel_meta.json` 自动兼容为槽位 1 读取。新增 `slot_path()`、`read_slot_summary()`、`any_save_exists()`、`delete_slot()`、`set_slot()`、`reset_all()`。
+  - `run.gd`：新增 `start_new_game_in_slot(slot_idx)`（彻底清零余烬、传承、战绩、角色属性与背包，从 Lv.1 / 3 HP 重新开始）与 `load_slot(slot_idx)`（完整恢复指定槽位）。
+  - `Main.gd`：PC 与手机端点击 `NEW GAME` / `CONTINUE` 均弹出左侧 3 槽位选择面板（显示槽位等级、余烬、行囊数、最深层数与登顶次数）：
+    - `NEW GAME` 默认选中首个空槽位；选中已有存档需二次点击/确认才会覆盖清空。
+    - `CONTINUE` 按 `Meta.any_save_exists()` 动态亮起/置灰；仅允许进入已有存档槽位。
+    - PC 选档界面按两次 `DEL` 可删除当前选中槽位。
+  - `pc_hub_ui.gd`：典籍页脚存档路径改为显示当前槽位文件 `run.meta.current_path()`。
+  - `tests/migration_smoke.gd`：同步适配「`NEW GAME` → 选档 → 进主城」流程，并在测试中关闭 `persist` 避免写入用户真实存档。
+- 验证：
+  - `Godot_v4.8-stable_win64_console.exe --headless --path Godot --quit` 正常退出（0）。
+  - `tests/data_system_test.gd`：`PASS`。
+  - `tests/migration_smoke.gd`：`PASS`（22160 door checks）。
+  - 磁盘多槽位隔离测试：`PASS multislot_save_check`（槽位创建、读写隔离、覆盖彻底归零、删除清空与旧档兼容均通过，测试后已完整恢复原 `user://` 文件）。
+  - 待验证：桌面与手机端实机操作 3 槽位界面排版及交互手感。
+
+## 2026-12-19 · 接入简单版存档与 CONTINUE（完整角色数据 + 背包，不含楼层/房间）
+
+- 原因：标题菜单 `CONTINUE` 此前写死置灰（`disabled := (i == 1)`）且没有局内角色存档，导致每次只能点 `NEW GAME`。
+- 涉及文件：`Godot/meta.gd`、`Godot/run.gd`、`Godot/Main.gd`、`Godot/pc_hub_ui.gd`。
+- 行为变化：
+  - `meta.gd`：在 `user://coldsteel_meta.json` 中新增 `player` 字段（向后兼容旧存档），提供 `has_player_save()`、`has_save()`、`save_player_data()`、`clear_player_data()`。
+  - `run.gd`：`Run.Player` 新增 `to_save_dict()` / `from_save_dict()` / `reset_transient_state()`，保存完整角色数据（`hp`/`max_hp`、等级/经验、金币、`next_move`、各项战斗属性、龙/魔血脉与气息值）和背包道具列表 `inventory`（校验道具下标范围），不保存楼层与房间。
+    - `start(seed_value, start_theme := -1, restore_player := false)` 新增可选参数 `restore_player`（默认 `false` 保持既有调用与测试兼容）；恢复时若存档 `hp <= 0` 则回满至 `max_hp`。
+    - 在开局、拾取道具、升级、事件结算、血脉觉醒、切换楼层、暂停、结算死亡/通关与结束对局时自动落盘角色快照（无每帧开销）。
+  - `Main.gd`：PC 与手机端 `CONTINUE` 改为按 `run.meta.has_save()` 动态亮起/置灰；`NEW GAME` 调用 `reset_character_for_new_game()`（清空 `player` 快照但保留余烬/传承/战绩）并进主城；`CONTINUE` 调用 `restore_player_from_save()` 并在随后进地牢时沿用该角色与背包。关闭窗口/切后台（`NOTIFICATION_WM_CLOSE_REQUEST` / `NOTIFICATION_APPLICATION_PAUSED`）时补存一次快照。
+  - `pc_hub_ui.gd`：新增 `_has_live_player()`（`in_run or run.meta.has_player_save()`），使在局外主城面板中也能直接查看已保存的等级、血量、属性、血脉气息、金币与背包道具；顶栏在局外同时显示金币时自动收紧间距，避免 `斩杀` 越出 `TOP_RIGHT_RECT`。
+- 验证：
+  - `Godot_v4.8-stable_win64_console.exe --headless --path Godot --quit` 正常退出（0）。
+  - `tests/data_system_test.gd`：`PASS`。
+  - `tests/migration_smoke.gd`：`PASS`（22160 door checks）。
+  - 内存 JSON 往返测试脚本：`PASS player_save_continue_check`（覆盖空档判定、`apply_item` 自动存档、JSON 序列化/反序列化、`start(..., true/false)`、`hp <= 0` 钳位、`reset_character_for_new_game` 保留余烬）。
+  - 待验证：桌面实机运行一局拾取道具后退出重启，确认标题 `CONTINUE` 亮起及主城顶栏/背包显示效果。
+
+## 2026-12-19 · 设置新增画面比例选项（自动 / 16:9 / 16:10）
+
+- 原因：PC 主流显示器为 16:9，此前逻辑画布写死 `960 × 600`（16:10），导致 16:9 下存在黑边且 PC 标题原图（2560 × 1440）左右被裁掉 128px。
+- 涉及文件：`Godot/Main.gd`、`Godot/hub_city.gd`。
+- 行为变化：
+  - `Main.gd` 的 PC `OPTION` 菜单新增「画面比例 / ASPECT」项（位于显示模式下方），支持 **自动（跟随设备，默认） / 16:9 / 16:10**，并持久化到 `user://settings.cfg`；手机端选项索引同步顺延（`_apply_mobile_option`），底部操作提示改为相对「返回」行动态下移（修复新增一行后与 `返回` 文字在 `y=476` 重叠的问题）。
+  - 16:9 模式下将 `content_scale_size` 设为 `1067 × 600`（16:10 保持 `960 × 600`），窗口模式下同步调整窗口宽度并居中；`Main` 节点水平居中偏移（`+53.5px`），保证现有 2D UI、按钮热区与战斗坐标无需改动。
+  - PC 标题背景（`title_bg_empty_pc.png` / `title_char_orig_pc.png`）改用完整 `2560 × 1440` 区域按等比缩放渲染并左移 `128 * scale`：16:10 保持原裁剪效果，16:9 无黑边铺满全图且与 `BranchContacts` 严格对齐。
+  - `hub_city.gd`：`_follow_goal`、`_screen_goal`、`_focus_goal` 改为读取实际视口尺寸（`focus_screen` 自动按 `(vp_w - 960) * 0.5` 右移），新增 `update_camera_aspect()` 并绑定 `size_changed` 动态重算 `aspect` 与 `_cam_limit`。
+  - 无头模式（`headless`）下「自动」回退为 `16:10`，保证现有自动化测试行为不变。
+- 验证：
+  - `Godot_v4.8-stable_win64_console.exe --headless --path Godot --quit` 正常退出（0）。
+  - `tests/data_system_test.gd`：`PASS`（退出码 0）。
+  - 无头脚本实测 `_apply_pc_option(1, 1, true)` 在 `auto` → `16:9`（`1067×600`, `position.x = 53.5`）→ `16:10`（`960×600`, `position.x = 0.0`）→ `auto` 间切换正常（`PASS aspect_option_check`）。
+  - 待验证：真机 16:9 桌面窗口 / 全屏观感与主城左右极限边界实拍。
+
+## 2026-12-19 · PC 主城抗锯齿；建模路线定为「自建低模 + 法线烘焙」（设计稿 v2.8）
+
+- PC 抗锯齿（只对 Forward+ 生效，手机和 Web 不变，方案待定）：
+  - `hub_city.json` 新增 `render.pc`：`min_width` 1920、`msaa` 4、`taa`、`aniso`；`DataRegistry` 解析并校验（msaa 只能是 0/2/4/8，min_width 0～3840）。
+  - `hub_city.gd`：进主城时开 MSAA 4× 和 TAA；3D 内部宽度不足 1920 时用 `scaling_3d_scale` 超采样（最多 2 倍）；像素贴图改为线性 + 各向异性过滤。离开主城时恢复原值。正式游戏里 PC 主城本来就按窗口像素渲染（Main 切到 canvas_items），超采样只在窗口较窄或单独运行时起作用。
+  - 验证：`data_system_test` PASS；`hub_city_capture` 白天、黄昏、夜均 PASS，中屏 GPU 平均 2.64 / 3.61 / 3.86 ms（之前约 1.0～1.6 ms，RTX 4080 SUPER）。
+  - 已知问题：TAA 让换帧的像素精灵（奔跑的主角、火苗、火星）有轻微拖影。
+- 设计稿 `art/hub-city/design-v1.html` 更新到 v2.8，artifact 已同步：
+  - 「建模工作流」改为全部素材自建低模 + 烘焙固有色和法线，建筑和大面积材质用可平铺贴图 / 装饰条贴图共用；新增「低模怎么来：四种方案实测」（体素减面、QuadriFlow、AutoRetopo、自建低模），配图 `p9-retopo.jpg`、`p9-boat-proxy.jpg`、`p9-boat-ingame.jpg`。
+  - 光影一节加「抗锯齿（PC）」，路线加 P10，P9e 改为「素材入库：自建低模 + 法线烘焙」；待定事项加「环境贴图密度」和「手机抗锯齿」。
+- 工作流另写成个人 skill `hd2d-3d-prop`（在 `~/.claude/skills/`，不在仓库里）。
+
+## 2026-12-19 · 主城图生 3D 流程跑通：一键生成与「自建低模 + 烘焙高模纹理」（仅工具，未改游戏）
+
+- 原因：图生 3D 出的高模面数太多，自动减面又容易破面，需要另一条稳定出完整低模的路子。
+- `art/hub-city/model3d/` 新增：
+  - `make_prop.py`：一条命令跑完整条流程。依次是参考图、Pixal3D（模板只减到 6 万面）、清理（体素重建、减面、烘固有色和法线，默认 60 纹素/米）、检查图。
+  - `bake_onto.py`：把高模的固有色和法线烘到任意现成低模上，低模可以是程序搭的、手工拓扑的或其他工具生成的。
+  - `lamp_lowpoly.py`：示例，用 7 个盒子（84 三角）搭的提灯低模，尺寸按高模分段量出。烘焙后木纹、石墩和玻璃都在。
+  - `clean_glb.py` 新增 `CLEAN_SAVE_HI`（另存摆正、缩放后的高模）和 `CLEAN_RETOPO=quad`（QuadriFlow 四边面重拓扑，前面先清成严格流形）。
+  - `gen_ref.py` 新增道具 `barrels`（木桶堆）。
+- 实测：
+  - QuadriFlow 在 600～800 个四边面时，船壳被压塌，提灯的吊杆也断了，比「体素重建 + 减面」差，所以不作默认。
+  - 自建低模再烘焙的效果最稳。
+  - 木桶堆用 `make_prop.py` 从头到尾跑通：共 460 秒，结果 2500 三角，贴图 248 × 248。
+    - 主方向分析会把立着的桶摆成躺倒，所以新增 `--up base`（`CLEAN_UP=base`）：用凸包上面积最大的支撑面落地。
+    - `make_prop.py` 新增 `--skip-gen`，可复用已生成的高模，只重跑清理。
+  - 试用 AutoRetopo（github.com/visualbruno/AutoRetopo，装在不进仓库的 `model3d/_ext/`，独立虚拟环境）：
+    - 小船 3000 面、默认参数：用时 5.7 秒，结果封闭；但船舷被啃出缺口，船舱被填平，最大偏差是对角线的 7.8%。
+    - 提高体素精度后：船壳碎成丝状。
+    - 结论：不适合图生 3D 的双层薄壳。另外它的许可证是 PolyForm Noncommercial，不进正式流程。
+  - 小船改为「自建低模 + 烘焙」：新增 `model3d/boat_lowpoly.py`。
+    - 按高模逐站量出船壳截面（13 站 × 6 个高度），放样成外壳、内壳和船舷，再加两块横座板；船壳平滑着色。
+    - 结果 696 三角（原体素减面方案 3000），`bake_onto.py` 烘固有色和法线，贴图 1024²；木纹、铆钉、船桨和座板都在贴图里。
+    - 输出 `out/boat60k/proxy/boat_proxy.glb`，对比图 `model3d/retopo_boat.jpg`。
+  - 新增 `Godot/tests/hub_prop_preview.gd`：运行时载入任意 glb（不进 assets、不改 hub_city.json），摆进池塘水面，分别截「烘焙原贴图」和「缩到 20 纹素/米像素密度」两张图，用于评估道具在游戏机位下的效果。小船的截图见 `model3d/boat_ingame.jpg`。
+  - 新增 `Godot/tests/hub_aa_compare.gd`：同一机位截四张图排查摩尔纹（现状、TAA + MSAA 4×、各向异性过滤、1920×1200 渲染加全部抗锯齿），对比图 `art/hub-city/aa/aa_compare.jpg`。
+    - 结论：摩尔纹主要来自 960×600 低分辨率渲染且完全没开抗锯齿，窗格、铁栏杆、远处鹅卵石最明显；只改贴图过滤基本没用。
+
+## 2026-12-19 · 主城设计稿 v2.7：运河小镇方案（P9）与本地图生 3D 实测（仅设计，未改游戏）
+
+- 原因：把运河小镇概念图落成设计方案；评估本地 ComfyUI 的图生 3D 工作流能不能用来做主城道具。
+- 设计稿 `art/hub-city/design-v1.html` 升到 v2.7，新增「欧式木构运河小镇（P9）」一节：
+  - 半木结构的风格要点，以及建筑、门、祭坛、路灯、栏杆、前景、远景、植被的改法。
+  - 前景运河的位置与尺寸、驳岸、栈道、小船和水面。栈桥定为纯装饰，不通往任何地方。
+  - 新构件与道具清单、数据改动清单；路线新增 P9a～P9e。
+  - 建模工作流：建筑和规则道具用程序化套件，不规则单件用图生 3D 再清理，远景用立面卡，人物仍是 2D 序列帧。
+  - 本地图生 3D 的实测数据和结论。
+  - 「需要你确认的事」更新为 8 项：新增门后远景、名称是否欧化；前景改河岸一项已确定，移除。
+- 新增配图：`art/hub-city/p9-canal-compare.jpg`、`p9-canal-times.jpg`、`p9-model3d.jpg`。
+- 新增工作区 `art/hub-city/model3d/`：
+  - `gen_ref.py`：用 Qwen-Image 2.1 生成单件道具参考图。
+  - `pixal3d_api.json` 和 `img2model.py`：提交 Pixal3D 图生 3D 并下载结果。API 版工作流从 ComfyUI 前端导出，因为 `comfy_gen.py` 转换这个模板时参数会错位。
+  - `clean_glb.py`：Blender 清理。依次是摆正、扶直立柱、缩放、可选的体素重建、减面、重展 UV、按 20 纹素/米烘固有色、量化到 24 色。
+  - `inspect_glb.py`、`clay_views.py`、`compose_fig.py`：生成检查图和配图。
+- 实测：
+  - 木柱提灯：生成 169 秒，原始网格 307 万面，模板减到 3994 三角。清理后 1500 三角、816 × 816 固有色加法线贴图，形体完整，可以用。
+  - 小木船：模板减到 4000 面时船壳碎裂，不能用；改成模板保留 6 万面（308 秒），清理时先体素重建（0.03 米）再减到 3000 三角，形体完整。
+  - 清理默认按 20 纹素/米烘焙，木纹会糊。新增 `CLEAN_TEXEL`、`CLEAN_MAXTEX`、`CLEAN_NORMAL` 三个开关：可以按更高密度烘固有色，并从高模烘法线贴图。颜色数填 0 则不量化。
+
+## 2026-12-19 · 主城欧式木构运河小镇概念图（仅概念，未改游戏）
+
+- 原因：评估主城整体改成欧式木构风格、前景改成运河后的效果。前景改运河对应 P8 待定事项「前景改河岸」。
+- 范围：
+  - 建筑全部改为半木结构，藏经阁用铜绿屋顶。
+  - 回廊之门改为石拱门加半木门楼；祭坛的两个火盆上方加一座木柱小亭。
+  - 路灯改为木柱提灯；铁艺栏杆改为木栏杆和矮石墙。
+  - 前景石栏和草坡改为运河，带石砌驳岸、木栈道、木桩和小木船；中屏加一座木栈桥，从广场中轴通向镜头方向。
+- 素材：工作区 `art/hub-city/canal/`。
+  - `gen_canal.py`：Qwen-Image 2.1 参考图生图，以 P8 现状截图为底图。其中 `center2` 是中屏第二版提示词，补齐了四盏路灯、突出回廊之门。
+  - `gen/`：三屏白天、中屏黄昏、中屏夜各 2 个 seed；中屏第二版白天 3 个 seed。
+  - `compose_grid.py` 和两张对比图：`canal-compare.jpg` 是三屏白天的现状与概念对比，`canal-times.jpg` 是中屏三个时段的现状与概念对比。
+- 验证：
+  - 逐区域对照现状截图：广场范围、道具、路灯、长凳、告示板、池塘和人物的位置基本不变。
+  - 中屏第一版白天的两张都漏了前排两盏路灯，已用第二版提示词重新生成。
+  - 两侧屏原本能看到回廊之门的一角，概念图里被房子挡住；中屏的两根方石柱向内移到了台阶两侧。
+  - `look_stats.py` 测中屏白天 / 黄昏 / 夜：平均亮度 .36 / .24 / .19，饱和度 .37 / .53 / .53，暗部冷色 21% / 38% / 73%。概念图暗部偏暖、偏艳，达不到 P8 的色彩线，只用来定建筑和氛围；落地时仍按 P8 参数打光。
+
+## 2026-12-19 · 主城半木结构建筑概念图（仅概念，未改游戏）
+
+- 原因：评估把主城建筑改成欧洲半木结构（木骨架外露、白灰泥墙、石板瓦）的效果，这是参考 HD-2D 截图里的同类建筑风格。
+- 素材：工作区 `art/hub-city/timber/`。
+  - `gen_timber.py`：用 Qwen-Image 2.1 参考图生图，以 P8 白天左屏、右屏的现状截图为底图，只换建筑外观。
+  - `gen/`：左右屏各两个 seed 的生成结果。
+  - `compose.py` 和对比图 `timber-compare.jpg`：上排现状，下排概念图，用的是 seed 20261219。
+- 验证：
+  - 逐区域对照现状截图：地面、道具、树、路灯、栏杆、告示板、池塘和人物的位置都没变。
+  - 工坊门洞的红色炉光丢了，炉子和铁砧还在。
+  - `look_stats.py`：有色像素从 50% / 56% 升到 71% / 74%。最大色相段从 41% / 22% 变为 45% / 42%，因为概念图打光偏暖，不代表落地后的颜色。
+
+## 2026-12-19 · HD-2D 主城质感升级设计（P8 三时段，仅设计，未改游戏代码）
+
+- 原因：主城和参考 HD-2D 截图比，质感差距主要不在模型精度。一是固有色几乎都落在暖棕一个色相段：28 张非自发光贴图里 17 张平均色相在 18°～41°，平均明度超过 0.5 的只有 4 张，灰泥墙是暗紫灰 `#5c5767`。二是地面整片铺鹅卵石，满屏高频噪点。三是体积雾和光束铺满全屏。三个时段的现状统计：白天发灰（有色像素 33%，参考图 60%）；黄昏单色（81% 落在 0°～30°，暗部冷色 3%）；夜死黑、暖光弱（5% 分位亮度 0，亮部暖色 22%）。
+- 设计稿：工作区 `art/hub-city/design-v1.html` 更新到 v2.6，新增「质感升级（P8）」一节。内容包括：
+  - 现状与定调对比图、色相构成条图、差距统计表、八条规则。
+  - 材质色板：现状均色 → 目标均色，附法线强度和粗糙度。
+  - 白天、黄昏、夜三个时段的光影参数表，附石板受光 / 背光的成像估算（按 Godot ACES 色调映射算）。固有色调亮后，主光要相应调低，白天从 3.2 降到 1.8。
+  - 造型与地面规则：石板安静区、0.05 米倒角、打断长轮廓、去对称。
+  - 时段切换方案：每次从回廊归来推进一个时段。
+  - 后期与 LightmapGI 方案、验收指标表。
+  - 路线新增 P8a～P8e，待定事项新增 4 条。
+- 工具：新增工作区 `art/hub-city/look_stats.py`，统计平均亮度、5% / 95% 分位、饱和度、有色占比、色相段数、最大段占比、暗部冷色、亮部暖色，作为 P8 的验收脚本。
+- 素材：工作区 `art/hub-city/p8/`，包括：
+  - 三个时段 × 左中右三个机位的现状截图。
+  - Qwen-Image 2.1 图生图定调图：v1 三张定光色；v2 只采用白天一张，作地面铺装示意。
+  - 生成脚本。
+  - 设计稿配图 `art/hub-city/p8-*.jpg`。
+- 验证：
+  - `hub_city_capture.gd --preset=day/dusk/night` 均 PASS，Forward+ 中屏 GPU 平均分别为 1.04 / 1.58 / 1.55 ms。
+  - `look_stats.py` 统计：三张定调图全部落在验收范围内；现状中屏白天 2 项、黄昏 4 项、夜 2 项不达标。
+  - 设计稿在浏览器的桌面和 375 px 手机宽度下打开，无脚本错误、无横向溢出，色相条图悬停提示正常。
+
 ## 2026-12-19 · HD-2D 主城手机端（P7 手机部分）
 
 - 入口：手机标题「开始」改为进入 3D 主城（与 PC 一致），从回廊之门开局；原手机局外界面 `_draw_meta` 只在不进城时使用。

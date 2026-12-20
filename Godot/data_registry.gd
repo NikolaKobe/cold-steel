@@ -935,6 +935,13 @@ static func _load_hub_city() -> void:
 	var raw_post: Dictionary = root.get("post", {})
 	for key in ["focus_center", "focus_half", "ramp", "max_radius_px", "top_scale", "bottom_scale", "vignette"]:
 		post[key] = float(raw_post.get(key, 0.0))
+	var raw_render: Dictionary = (root.get("render", {}) as Dictionary).get("pc", {})
+	var render_pc := {"min_width": int(raw_render.get("min_width", 0)), "msaa": int(raw_render.get("msaa", 0)),
+		"taa": bool(raw_render.get("taa", false)), "aniso": bool(raw_render.get("aniso", false))}
+	if not render_pc.msaa in [0, 2, 4, 8]:
+		_errors.append("hub_city render.pc.msaa must be 0, 2, 4 or 8")
+	if render_pc.min_width < 0 or render_pc.min_width > 3840:
+		_errors.append("hub_city render.pc.min_width must be 0..3840")
 	var raw_mats: Dictionary = root.get("materials", {})
 	var emit := {}
 	var raw_emit: Dictionary = raw_mats.get("emit_energy", {})
@@ -977,6 +984,6 @@ static func _load_hub_city() -> void:
 	for key in ["deep", "shallow", "glint"]:
 		if not water.is_empty() and not Color.html_is_valid(str(water.get(key, ""))):
 			_errors.append("hub_city water.%s invalid color" % key)
-	_hub_city = {"camera": camera, "post": post, "lighting": lighting, "scatter": scatter, "fires": fires, "emit_follow": emit_follow, "water": water.duplicate(true), "emit_energy": emit, "alpha_cut": alpha_cut, "player_sprite": player_sprite, "boxes": boxes, "box_ids": box_ids, "ground": ground, "lights": lights, "points": points, "interact": interact,
+	_hub_city = {"camera": camera, "post": post, "render_pc": render_pc, "lighting": lighting, "scatter": scatter, "fires": fires, "emit_follow": emit_follow, "water": water.duplicate(true), "emit_energy": emit, "alpha_cut": alpha_cut, "player_sprite": player_sprite, "boxes": boxes, "box_ids": box_ids, "ground": ground, "lights": lights, "points": points, "interact": interact,
 		"spawn": Vector2(spawn[0], spawn[1]) if spawn.size() == 2 else Vector2.ZERO,
 		"walk_bounds": Rect2(bx[0], bz[0], bx[1] - bx[0], bz[1] - bz[0]) if bx.size() == 2 and bz.size() == 2 else Rect2()}

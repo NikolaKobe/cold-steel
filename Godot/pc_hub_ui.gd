@@ -422,8 +422,11 @@ func _sub_labels() -> PackedStringArray:
 	return PackedStringArray(["全"])
 
 
+func _has_live_player() -> bool:
+	return in_run or (run != null and run.meta.has_player_save())
+
 func _display_branch() -> int:
-	if in_run and run != null:
+	if _has_live_player() and run != null:
 		return clampi(int(run.player.branch), 0, 2)
 	return preview_branch
 
@@ -578,7 +581,7 @@ func _current_items() -> Array[Dictionary]:
 						"icon_cell": Vector2i(1, 4),
 					})
 				2:
-					if in_run:
+					if _has_live_player():
 						var counts := {}
 						for item_idx: int in run.player.inventory:
 							counts[item_idx] = int(counts.get(item_idx, 0)) + 1
@@ -652,7 +655,7 @@ func _current_items() -> Array[Dictionary]:
 						mname = "龙吟剑气"
 					elif i == 3 and br == 2:
 						mname = "血环斩"
-					var cur_lv: int = run.player.level if in_run else 1
+					var cur_lv: int = run.player.level if _has_live_player() else 1
 					var unlocked := cur_lv >= int(m.level)
 					out.append({
 						"kind": "move",
@@ -752,12 +755,12 @@ func _current_items() -> Array[Dictionary]:
 					})
 		4: # 目标
 			if sub_index == 0:
-				var dragon_v := float(run.player.breath_dragon) if in_run else 0.0
-				var demon_v := float(run.player.breath_demon) if in_run else 0.0
+				var dragon_v := float(run.player.breath_dragon) if _has_live_player() else 0.0
+				var demon_v := float(run.player.breath_demon) if _has_live_player() else 0.0
 				out.append({
 					"kind": "goal",
 					"title": "龙息觉醒 · 60 阈值",
-					"badge": "%.0f/60" % dragon_v if in_run else "判定",
+					"badge": "%.0f/60" % dragon_v if _has_live_player() else "判定",
 					"accent": C_DRAGON,
 					"tier": "龙脉",
 					"stats": [["当前龙息", "%.0f / 100" % dragon_v], ["觉醒阈值", "60"], ["主渠道", "奇遇抉择 / 闪避"]],
@@ -770,7 +773,7 @@ func _current_items() -> Array[Dictionary]:
 				out.append({
 					"kind": "goal",
 					"title": "魔息觉醒 · 60 阈值",
-					"badge": "%.0f/60" % demon_v if in_run else "判定",
+					"badge": "%.0f/60" % demon_v if _has_live_player() else "判定",
 					"accent": C_DEMON,
 					"tier": "魔脉",
 					"stats": [["当前魔息", "%.0f / 100" % demon_v], ["觉醒阈值", "60"], ["主渠道", "献祭 / 影袭杀"]],
@@ -812,7 +815,7 @@ func _current_items() -> Array[Dictionary]:
 						run.meta.ember,
 						"尚未领取" if str(st.get("last_win_day", "")) != Time.get_date_string_from_system() else "已领取",
 					],
-					"footer": ["存档: user://coldsteel_meta.json", "PC / Android 通用"],
+					"footer": ["存档: %s" % run.meta.current_path(), "PC / Android 通用"],
 					"quote": "「石壁无言，唯刻胜者之名。」",
 					"icon_cell": Vector2i(0, 7),
 				})
@@ -882,14 +885,14 @@ func _item_entry(item_idx: int, owned_count: int) -> Dictionary:
 		],
 		"perk_title": "%s · 秘宝词条" % str(item.name),
 		"desc": "可在地牢宝箱房二选一获得，或在商店房消耗金币购买；同类奇珍效果可叠加。",
-		"footer": ["编号: %s" % str(item.id), "持有: %d 件" % owned_count if in_run else "局内掉落"],
+		"footer": ["编号: %s" % str(item.id), "持有: %d 件" % owned_count if _has_live_player() else "局内掉落"],
 		"quote": "「微末古物，亦能改写战局。」",
 		"icon_cell": Data.item_art_cell(item_idx) if Data.has_item_art(item_idx) else Vector2i(5, 3),
 	}
 
 
 func _effective_max_hp() -> float:
-	if in_run and run != null:
+	if _has_live_player() and run != null:
 		return run.player.max_hp
 	return 3.0 + float(run.meta.level_of("G2")) if run != null else 3.0
 
@@ -991,9 +994,9 @@ func _draw_hero_stage() -> void:
 func _draw_top_left_stats() -> void:
 	_pixel_panel(TOP_LEFT_RECT, C_PANEL, C_EDGE)
 	var p = run.player
-	var lv: int = p.level if in_run else 1
+	var lv: int = p.level if _has_live_player() else 1
 	var max_hp := _effective_max_hp()
-	var hp: float = float(p.hp) if in_run else max_hp
+	var hp: float = float(p.hp) if _has_live_player() else max_hp
 
 	# 等级盾徽
 	var shield := Rect2(22, 15, 38, 42)
@@ -1026,12 +1029,13 @@ func _draw_top_left_stats() -> void:
 	draw_rect(Rect2(hp_bar.position, Vector2(hp_bar.size.x * hp_ratio, hp_bar.size.y)), C_HP)
 
 	# 六项核心属性（两列三行，带微缩像素图标与进度条）
-	var dmg := int(round((p.damage if in_run else 1.0) * 100.0))
-	var aspd := int(round(((p.attack_speed if in_run else 1.0) + float(run.meta.level_of("M1")) * 0.015) * 100.0))
-	var crit := int(round((p.crit if in_run else 0.1) * 100.0))
-	var spd := int(round((p.speed if in_run else 1.0) * 100.0))
-	var rch := int(round(((p.reach if in_run else 1.0) + float(run.meta.level_of("D2")) * 0.03) * 100.0))
-	var life := int(round((p.lifesteal if in_run else 0.0) * 100.0))
+	var live := _has_live_player()
+	var dmg := int(round((p.damage if live else 1.0) * 100.0))
+	var aspd := int(round(((p.attack_speed if live else 1.0) + float(run.meta.level_of("M1")) * 0.015) * 100.0))
+	var crit := int(round((p.crit if live else 0.1) * 100.0))
+	var spd := int(round((p.speed if live else 1.0) * 100.0))
+	var rch := int(round(((p.reach if live else 1.0) + float(run.meta.level_of("D2")) * 0.03) * 100.0))
+	var life := int(round((p.lifesteal if live else 0.0) * 100.0))
 
 	var stats := [
 		["攻击", "%d%%" % dmg, clampf(dmg / 200.0, 0.1, 1.0), 0],
@@ -1063,10 +1067,11 @@ func _draw_top_right_resources() -> void:
 	var x := TOP_RIGHT_RECT.position.x + 14.0
 	var cy := TOP_RIGHT_RECT.get_center().y
 	# 余烬
+	var compact_top := not in_run and _has_live_player()
 	_draw_diamond(Vector2(x, cy), 4.5, C_GOLD)
 	_text_left("余烬", Vector2(x + 10.0, cy + 5.0), 12, C_MUTED)
 	_text_left(str(run.meta.ember), Vector2(x + 42.0, cy + 5.0), 14, C_GOLD)
-	x += 108.0
+	x += 88.0 if compact_top else 108.0
 
 	if in_run:
 		_draw_atlas(Vector2i(2, 7), Vector2(x, cy), 18.0)
@@ -1076,13 +1081,18 @@ func _draw_top_right_resources() -> void:
 		_text_left("第 %d 层 · %s" % [run.dungeon.depth + 1, Data.theme_name(run.dungeon.theme)],
 			Vector2(x, cy + 5.0), 12, C_CYAN)
 	else:
+		if compact_top:
+			_draw_atlas(Vector2i(2, 7), Vector2(x, cy), 18.0)
+			_text_left("金币", Vector2(x + 12.0, cy + 5.0), 12, C_MUTED)
+			_text_left(str(run.player.coins), Vector2(x + 42.0, cy + 5.0), 14, C_TEXT)
+			x += 88.0
 		_draw_atlas(Vector2i(1, 7), Vector2(x, cy), 18.0)
 		_text_left("登顶", Vector2(x + 12.0, cy + 5.0), 12, C_MUTED)
-		_text_left(str(int(run.meta.stats.get("wins", 0))), Vector2(x + 44.0, cy + 5.0), 14, C_TEXT)
-		x += 102.0
+		_text_left(str(int(run.meta.stats.get("wins", 0))), Vector2(x + 42.0, cy + 5.0), 14, C_TEXT)
+		x += 86.0 if compact_top else 102.0
 		_draw_atlas(Vector2i(1, 2), Vector2(x, cy), 18.0)
 		_text_left("斩杀", Vector2(x + 12.0, cy + 5.0), 12, C_MUTED)
-		_text_left(str(int(run.meta.stats.get("kills", 0))), Vector2(x + 44.0, cy + 5.0), 14, C_TEXT)
+		_text_left(str(int(run.meta.stats.get("kills", 0))), Vector2(x + 42.0, cy + 5.0), 14, C_TEXT)
 
 
 func _draw_left_column() -> void:

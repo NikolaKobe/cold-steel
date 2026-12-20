@@ -94,6 +94,45 @@ func _ready() -> void:
 	_build_scatter()
 	_build_fires()
 	_build_prompt()
+	_apply_render_pc()
+
+
+## PC 抗锯齿（render.pc）：只在 Forward+ 下生效；记下原值，离开主城时恢复
+var _render_saved := {}
+func _apply_render_pc() -> void:
+	if not fplus or DisplayServer.get_name() == "headless":
+		return
+	var spec: Dictionary = layout.render_pc
+	var vp := get_viewport()
+	_render_saved = {"msaa": vp.msaa_3d, "taa": vp.use_taa, "scale": vp.scaling_3d_scale}
+	vp.msaa_3d = {0: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X, 8: Viewport.MSAA_8X}[int(spec.msaa)]
+	vp.use_taa = bool(spec.taa)
+	_update_render_scale()
+	if not vp.size_changed.is_connected(_update_render_scale):
+		vp.size_changed.connect(_update_render_scale)
+
+
+## 3D 内部宽度 = 视口宽度 × scaling_3d_scale，不足 min_width 时超采样（Forward+ 双线性缩放上限 2 倍）
+func _update_render_scale() -> void:
+	var vp := get_viewport()
+	var w := float(vp.size.x)  # canvas_items 模式（正式游戏里的 PC 主城）下 3D 按窗口像素渲染
+	if vp is Window and (vp as Window).content_scale_mode == Window.CONTENT_SCALE_MODE_VIEWPORT:
+		w = vp.get_visible_rect().size.x  # viewport 模式（单独运行、测试）下按 960×600 渲染再放大
+	var want := float(layout.render_pc.min_width)
+	vp.scaling_3d_scale = clampf(want / maxf(w, 1.0), 1.0, 2.0) if want > 0.0 else 1.0
+
+
+func _exit_tree() -> void:
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(update_camera_aspect):
+		vp.size_changed.disconnect(update_camera_aspect)
+	if _render_saved.is_empty():
+		return
+	if vp.size_changed.is_connected(_update_render_scale):
+		vp.size_changed.disconnect(_update_render_scale)
+	vp.msaa_3d = _render_saved.msaa
+	vp.use_taa = _render_saved.taa
+	vp.scaling_3d_scale = _render_saved.scale
 
 
 func _physics_process(dt: float) -> void:
@@ -154,8 +193,9 @@ func _apply_camera() -> void:
 ## 到城市边界时镜头停住（x 夹在 ±_cam_limit，注视点 z 夹在 camera.bounds_z），主角才离开中心
 func _follow_goal() -> Vector3:
 	var cam: Dictionary = layout.camera
-	var sy := float(layout.post.focus_center) * 600.0
-	var g := _screen_goal(player.position + Vector3(0, 0.9, 0), Vector2(480.0, sy), float(cam.distance))
+	var vrect := get_viewport().get_visible_rect().size
+	var sy := float(layout.post.focus_center) * vrect.y
+	var g := _screen_goal(player.position + Vector3(0, 0.9, 0), Vector2(vrect.x * 0.5, sy), float(cam.distance))
 	var bz: Vector2 = cam.bounds_z
 	return Vector3(clampf(g.x, -_cam_limit, _cam_limit), clampf(g.y, bz.x, bz.y), g.z)
 
@@ -163,17 +203,20 @@ func _follow_goal() -> Vector3:
 ## 推近目标：把交互点上的主角胸口放在屏幕 focus_screen 处
 func _focus_goal() -> Vector3:
 	var ir: Dictionary = layout.interact
-	return _screen_goal(player.position + Vector3(0, 0.9, 0), ir.focus_screen, float(ir.focus_distance))
+	var vrect := get_viewport().get_visible_rect().size
+	var target_screen: Vector2 = ir.focus_screen + Vector2((vrect.x - 960.0) * 0.5, 0.0)
+	return _screen_goal(player.position + Vector3(0, 0.9, 0), target_screen, float(ir.focus_distance))
 
 
 ## 求镜头状态（x, 注视 z, 距离 d），使世界点 at 精确落在屏幕 screen 处。俯角、视场不变，
 ## 镜头高度由 d 定（target_y + d·sin 俯角）：取过该像素的视线 r，沿 r 从 at 反推回镜头所在高度即得镜头位置
 func _screen_goal(at: Vector3, screen: Vector2, d: float) -> Vector3:
 	var cam: Dictionary = layout.camera
+	var vrect := get_viewport().get_visible_rect().size
 	var p := deg_to_rad(float(cam.pitch))
-	var f := 300.0 / tan(deg_to_rad(float(cam.fov)) * 0.5)
-	var xc := (screen.x - 480.0) / f
-	var yc := -(screen.y - 300.0) / f
+	var f := (vrect.y * 0.5) / tan(deg_to_rad(float(cam.fov)) * 0.5)
+	var xc := (screen.x - vrect.x * 0.5) / f
+	var yc := -(screen.y - vrect.y * 0.5) / f
 	var r := Vector3(0, -sin(p), -cos(p)) + Vector3(xc, 0, 0) + Vector3(0, cos(p), -sin(p)) * yc
 	var cy := float(cam.target_y) + d * sin(p)
 	var t := (at.y - cy) / r.y
@@ -444,6 +487,8 @@ func _pixel_material(key: String) -> StandardMaterial3D:
 	m.resource_name = key
 	m.albedo_texture = tex
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	if fplus and bool(layout.render_pc.aniso):
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC  # PC：远处斜看的贴图不出摩尔纹
 	var surf: Array = layout.lighting.surface.get(base, layout.lighting.surface.get("_default", [0.0, 1.0]))
 	m.roughness = float(surf[1])
 	m.metallic_specular = 0.3
@@ -869,10 +914,19 @@ func _build_camera() -> void:
 		_dof = attr
 	add_child(camera)
 	camera.make_current()
-	var aspect := 960.0 / 600.0
+	update_camera_aspect()
+	var vp := get_viewport()
+	if not vp.size_changed.is_connected(update_camera_aspect):
+		vp.size_changed.connect(update_camera_aspect)
+	set_camera_x(player.position.x)
+
+
+func update_camera_aspect() -> void:
+	var cam: Dictionary = layout.camera
+	var vrect := get_viewport().get_visible_rect().size
+	var aspect := vrect.x / maxf(vrect.y, 1.0)
 	var half_w := float(cam.distance) * tan(deg_to_rad(float(cam.fov)) * 0.5) * aspect
 	_cam_limit = maxf(0.0, float(cam.bounds_x) - half_w)
-	set_camera_x(player.position.x)
 
 
 ## 交互提示：屏幕空间小牌子，跟随最近交互点头顶。放在移轴后处理层（-1）之上，不被模糊
@@ -1241,6 +1295,8 @@ func _build_fires() -> void:
 
 func _process(dt: float) -> void:
 	_fx_time += dt
+	if not _render_saved.is_empty():
+		_update_render_scale()  # Main 会在进出局外时切换缩放模式，不一定触发 size_changed
 	for fl: Dictionary in _flicker:
 		var n := clampf(_fx_noise.get_noise_1d(_fx_time * float(fl.speed) + float(fl.seed)) * 1.8, -1.0, 1.0)
 		var k := 1.0 + float(fl.amp) * n
