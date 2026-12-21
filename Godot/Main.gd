@@ -95,6 +95,11 @@ var pc_slot_index := 0
 var pc_slot_summaries: Array[Dictionary] = []
 var pc_slot_confirm_overwrite := -1
 var pc_slot_confirm_delete := -1
+var crash_prompt_open := false
+var crash_prompt_index := 0 # 0=继续中断对局, 1=放弃并进入主城
+var crash_prompt_info := {}
+const CRASH_BTN_CONTINUE := Rect2(316, 338, 152, 42)
+const CRASH_BTN_ABANDON := Rect2(492, 338, 152, 42)
 var _delete_key_held := false
 # Shift / L 都是 dash 键：按住其中一个时再按另一个，dash 动作已处于按下状态，just_pressed 不会触发；记录两个实体键的上一帧状态来取按下沿
 var _dash_shift_down := false
@@ -111,7 +116,6 @@ var mob_flash_idx := -1
 var mob_flash_t := 0.0
 var _last_pc_hover_pos := Vector2(-1.0, -1.0)
 var _pc_canvas_scale_active := false
-var pending_restore_player := false
 var font: Font = preload("res://assets/fonts/coldsteel_font.ttf")
 var pc_menu_font: Font = preload("res://assets/fonts/Almendra-Bold.ttf")
 var pc_title_logo: Texture2D = preload("res://assets/title_logo_pc.png")
@@ -176,11 +180,17 @@ func _notification(what: int) -> void:
 			get_tree().quit()
 		else:
 			_back_requested = true
-	elif what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
-		# 只在真正进行中的对局里保存角色快照；OVER/WIN 已清空本局角色，不能再把阵亡角色写回去
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		# PC 主动关窗视为退出游戏：清掉崩溃恢复快照并按阵亡规则结算本局余烬，不允许下次续玩
 		if run != null and (run.mode in [Run.Mode.PLAY, Run.Mode.PAUSE, Run.Mode.BRANCH, Run.Mode.REWARD, Run.Mode.EVENT]
 				or (run.mode == Run.Mode.META and hub_in_run)):
-			run.save_player_snapshot()
+			run.quit_active_run()
+	elif what == NOTIFICATION_APPLICATION_PAUSED:
+		# 移动端切后台可能被系统直接回收进程，同步落盘一次崩溃恢复快照防止进度丢失
+		if run != null and (run.mode in [Run.Mode.PLAY, Run.Mode.PAUSE, Run.Mode.BRANCH, Run.Mode.REWARD, Run.Mode.EVENT]
+				or (run.mode == Run.Mode.META and hub_in_run)):
+			var pause_override := Run.Mode.PAUSE if (run.mode == Run.Mode.META and hub_in_run) else -1
+			run.save_crash_snapshot(pause_override, true)
 
 
 func _input(event: InputEvent) -> void:
@@ -344,7 +354,12 @@ func _physics_process(dt: float) -> void:
 			var pc_res := _handle_pc_title_input(mouse_pos, confirm, pause, meta_pressed)
 			confirm = bool(pc_res.get("start", false))
 			entered_meta = bool(pc_res.get("entered_meta", false))
-			if entered_meta:
+			if bool(pc_res.get("resumed_crash", false)):
+				_exit_city()
+				pc_hub.visible = false
+				hub_in_run = false
+				combat_feedback.clear()
+			elif entered_meta:
 				hub_in_run = false
 				_enter_city(int(pc_res.get("tab", 0)))
 			pause = false
@@ -356,8 +371,13 @@ func _physics_process(dt: float) -> void:
 				hit_title = mouse_pos
 			var mob_res := _handle_mobile_title_input(hit_title, confirm, pause, meta_pressed)
 			entered_meta = bool(mob_res.get("entered_meta", false))
+			if bool(mob_res.get("resumed_crash", false)):
+				_exit_city()
+				pc_hub.visible = false
+				hub_in_run = false
+				combat_feedback.clear()
 			# 手机「开始」也进 3D 主城（与 PC 一致），从回廊之门开局
-			if bool(mob_res.get("start", false)) or entered_meta:
+			elif bool(mob_res.get("start", false)) or entered_meta:
 				run.mode = Run.Mode.META
 				hub_in_run = false
 				var mob_tab := int(mob_res.get("tab", 1 if entered_meta and not bool(mob_res.get("start", false)) else 0))
@@ -367,6 +387,7 @@ func _physics_process(dt: float) -> void:
 			pause = false
 	if run.mode == Run.Mode.PLAY and touch == null and boot_guard <= 0.0 \
 			and Input.is_action_just_pressed(&"hub"):
+		run.save_crash_snapshot()
 		hub_in_run = true
 		run.mode = Run.Mode.META
 		pc_hub.open(true)
@@ -422,8 +443,6 @@ func _physics_process(dt: float) -> void:
 	var simulation_dt := combat_feedback.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
 		dash_pressed, dash_held, charge_held)
-	if run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN:
-		pending_restore_player = false
 	_sync_pc_title_scale_mode()
 	if touch != null:
 		touch.clear_frame()
@@ -706,11 +725,31 @@ func _close_slot_picker() -> void:
 	pc_slot_mode = ""
 	pc_slot_confirm_overwrite = -1
 	pc_slot_confirm_delete = -1
+	crash_prompt_open = false
+	crash_prompt_index = 0
+	crash_prompt_info = {}
 
 func _refresh_slot_summaries() -> void:
 	pc_slot_summaries.clear()
 	for i in Meta.MAX_SLOTS:
 		pc_slot_summaries.append(Meta.read_slot_summary(i))
+
+func _resolve_crash_prompt(resume_run: bool) -> Dictionary:
+	crash_prompt_open = false
+	crash_prompt_index = 0
+	crash_prompt_info = {}
+	if resume_run:
+		if run.restore_from_crash_save():
+			_close_slot_picker()
+			return {"start": false, "entered_meta": false, "resumed_crash": true}
+		pc_title_notice = "恢复快照已失效" if pc_language == "zh" else "RECOVERY DATA INVALID"
+		pc_title_notice_time = 1.8
+		_refresh_slot_summaries()
+		return {"start": false, "entered_meta": false}
+	run.abandon_crash_run()
+	_close_slot_picker()
+	run.mode = Run.Mode.META
+	return {"start": false, "entered_meta": true, "tab": 0}
 
 func _activate_slot_choice(idx: int) -> Dictionary:
 	var is_zh := pc_language == "zh"
@@ -720,14 +759,14 @@ func _activate_slot_choice(idx: int) -> Dictionary:
 	if idx < 0 or idx >= Meta.MAX_SLOTS:
 		return {"start": false, "entered_meta": false}
 	_refresh_slot_summaries()
-	var exists := bool(pc_slot_summaries[idx].get("exists", false))
+	var info: Dictionary = pc_slot_summaries[idx]
+	var exists := bool(info.get("exists", false))
 	pc_slot_confirm_delete = -1
 	if pc_slot_mode == "new":
 		if exists and pc_slot_confirm_overwrite != idx:
 			pc_slot_confirm_overwrite = idx
 			return {"start": false, "entered_meta": false}
 		run.start_new_game_in_slot(idx)
-		pending_restore_player = false
 		_close_slot_picker()
 		run.mode = Run.Mode.META
 		return {"start": false, "entered_meta": true, "tab": 0}
@@ -737,7 +776,11 @@ func _activate_slot_choice(idx: int) -> Dictionary:
 			pc_title_notice_time = 1.6
 			return {"start": false, "entered_meta": false}
 		run.load_slot(idx)
-		pending_restore_player = run.meta.has_player_save()
+		if run.has_recoverable_crash_run():
+			crash_prompt_open = true
+			crash_prompt_index = 0
+			crash_prompt_info = info.duplicate(true)
+			return {"start": false, "entered_meta": false}
 		_close_slot_picker()
 		run.mode = Run.Mode.META
 		return {"start": false, "entered_meta": true, "tab": 0}
@@ -758,11 +801,20 @@ func _delete_selected_slot(idx: int) -> void:
 	_refresh_slot_summaries()
 	if run.meta.slot == idx:
 		run.meta.reset_all()
-		run.player = Run.Player.new()
-		pending_restore_player = false
+		run.player = run._new_fresh_player()
 
 func _handle_mobile_title_input(hit_pos: Vector2, confirm: bool, pause: bool, meta_pressed: bool) -> Dictionary:
 	if boot_guard > 0.0:
+		return {"start": false, "entered_meta": false}
+	if crash_prompt_open:
+		if pause:
+			crash_prompt_open = false
+			return {"start": false, "entered_meta": false}
+		if hit_pos.x >= 0.0:
+			if CRASH_BTN_CONTINUE.has_point(hit_pos):
+				return _resolve_crash_prompt(true)
+			if CRASH_BTN_ABANDON.has_point(hit_pos):
+				return _resolve_crash_prompt(false)
 		return {"start": false, "entered_meta": false}
 	if pc_slot_mode != "":
 		if pause:
@@ -841,6 +893,29 @@ func _handle_pc_title_input(mouse_pos: Vector2, confirm: bool, pause: bool, meta
 	var enter := Input.is_action_just_pressed(&"ui_accept")
 	var clicked := confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	var key_confirm := (confirm and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or enter
+
+	if crash_prompt_open:
+		if pause:
+			crash_prompt_open = false
+			return {"start": false, "entered_meta": false}
+		if left:
+			crash_prompt_index = 0
+		elif right:
+			crash_prompt_index = 1
+		if mouse_pos != _last_pc_hover_pos:
+			_last_pc_hover_pos = mouse_pos
+			if CRASH_BTN_CONTINUE.has_point(mouse_pos):
+				crash_prompt_index = 0
+			elif CRASH_BTN_ABANDON.has_point(mouse_pos):
+				crash_prompt_index = 1
+		if clicked:
+			if CRASH_BTN_CONTINUE.has_point(mouse_pos):
+				return _resolve_crash_prompt(true)
+			if CRASH_BTN_ABANDON.has_point(mouse_pos):
+				return _resolve_crash_prompt(false)
+		elif key_confirm:
+			return _resolve_crash_prompt(crash_prompt_index == 0)
+		return {"start": false, "entered_meta": false}
 
 	if pc_slot_mode != "":
 		if pause:
@@ -1161,6 +1236,8 @@ func _draw_mobile_title() -> void:
 			_draw_mobile_slots(44.0 * (1.0 - in_p), sub_alpha)
 		else:
 			_draw_mobile_options(44.0 * (1.0 - in_p), sub_alpha)
+	if crash_prompt_open:
+		_draw_crash_prompt()
 
 func _mob_item_press_amount(kind: int, idx: int, rect: Rect2) -> float:
 	var flash := mob_flash_t if (mob_flash_kind == kind and mob_flash_idx == idx) else 0.0
@@ -1391,6 +1468,8 @@ func _draw_pc_title() -> void:
 			_draw_pc_slots(40.0 * (1.0 - in_p), sub_alpha)
 		else:
 			_draw_pc_options(40.0 * (1.0 - in_p), sub_alpha)
+	if crash_prompt_open:
+		_draw_crash_prompt()
 
 func _draw_pc_main_menu(shift_x: float, alpha: float) -> void:
 	var cx := PC_LOGO_RECT.get_center().x + shift_x
@@ -1458,21 +1537,38 @@ func _draw_pc_slots(shift_x: float, alpha: float) -> void:
 		var detail := ""
 		var detail_col := Color(0.68, 0.75, 0.84, alpha)
 		if exists:
-			var lv := int(info.get("level", 1))
 			var emb := int(info.get("ember", 0))
-			var bag := int(info.get("bag_count", 0))
 			var wins := int(info.get("wins", 0))
 			var best_f := int(info.get("best_floor", 0))
-			badge = ("Lv.%d · %d 烬" % [lv, emb]) if is_zh else ("Lv.%d · %d EMB" % [lv, emb])
-			if warn_del:
-				detail = "再次按 DEL 删除此存档" if is_zh else "PRESS DEL AGAIN TO DELETE"
-				detail_col = Color(0.95, 0.48, 0.48, alpha)
-			elif warn_ov:
-				detail = "再次点击/确认以覆盖清空" if is_zh else "CLICK AGAIN TO OVERWRITE"
-				detail_col = Color(0.96, 0.78, 0.42, alpha)
+			var total_k := int(info.get("kills", 0))
+			var has_crash := bool(info.get("has_crash_run", false))
+			if has_crash:
+				var c_floor := int(info.get("crash_floor", 1))
+				var c_lv := int(info.get("crash_level", 1))
+				var c_clr := int(info.get("crash_cleared", 0))
+				var c_tot := int(info.get("crash_total_rooms", 0))
+				badge = ("中断 · 第%d层" % c_floor) if is_zh else ("CRASH · FL %d" % c_floor)
+				if warn_del:
+					detail = "再次按 DEL 删除此存档" if is_zh else "PRESS DEL AGAIN TO DELETE"
+					detail_col = Color(0.95, 0.48, 0.48, alpha)
+				elif warn_ov:
+					detail = "再次点击/确认以覆盖清空" if is_zh else "CLICK AGAIN TO OVERWRITE"
+					detail_col = Color(0.96, 0.78, 0.42, alpha)
+				else:
+					detail = ("Lv.%d · 房间 %d/%d · %d 烬" % [c_lv, c_clr, c_tot, emb]) if is_zh \
+						else ("Lv.%d · RM %d/%d · %d EMB" % [c_lv, c_clr, c_tot, emb])
+					detail_col = Color(0.96, 0.80, 0.46, alpha)
 			else:
-				detail = ("行囊 %d · 最深 %d 层 · 登顶 %d" % [bag, best_f, wins]) if is_zh \
-					else ("BAG %d · FL %d · WINS %d" % [bag, best_f, wins])
+				badge = ("%d 烬" % emb) if is_zh else ("%d EMB" % emb)
+				if warn_del:
+					detail = "再次按 DEL 删除此存档" if is_zh else "PRESS DEL AGAIN TO DELETE"
+					detail_col = Color(0.95, 0.48, 0.48, alpha)
+				elif warn_ov:
+					detail = "再次点击/确认以覆盖清空" if is_zh else "CLICK AGAIN TO OVERWRITE"
+					detail_col = Color(0.96, 0.78, 0.42, alpha)
+				else:
+					detail = ("最深 %d 层 · 登顶 %d · 斩杀 %d" % [best_f, wins, total_k]) if is_zh \
+						else ("FL %d · WINS %d · KILLS %d" % [best_f, wins, total_k])
 		else:
 			badge = "空槽位" if is_zh else "EMPTY"
 			detail = ("点击开始全新存档" if is_new else "无存档数据") if is_zh \
@@ -1533,10 +1629,13 @@ func _draw_mobile_slots(shift_x: float, alpha: float) -> void:
 		hud.draw_rect(rect, ecol, false, 1.5)
 		var title := ("存档 %d" % (i + 1)) if is_zh else ("SLOT %d" % (i + 1))
 		var right_txt := ""
+		var has_crash := exists and bool(info.get("has_crash_run", false))
 		if warn_ov:
 			right_txt = "再点覆盖" if is_zh else "TAP AGAIN"
+		elif has_crash:
+			right_txt = ("中断 · 第%d层" % int(info.get("crash_floor", 1))) if is_zh else ("CRASH FL %d" % int(info.get("crash_floor", 1)))
 		elif exists:
-			right_txt = ("Lv.%d · %d 烬" % [int(info.get("level", 1)), int(info.get("ember", 0))])
+			right_txt = ("%d 烬" % int(info.get("ember", 0))) if is_zh else ("%d EMB" % int(info.get("ember", 0)))
 		else:
 			right_txt = "空槽位" if is_zh else "EMPTY"
 		_draw_outlined_text(title, Vector2(rect.position.x + 16.0, rect.position.y + 30.0), 21,
@@ -1545,9 +1644,12 @@ func _draw_mobile_slots(shift_x: float, alpha: float) -> void:
 		_draw_outlined_text(right_txt, Vector2(rect.end.x - rw - 16.0, rect.position.y + 30.0), 17,
 			Color(0.92, 0.78, 0.46, alpha) if exists else Color(0.55, 0.63, 0.72, alpha), alpha, use_font, track)
 		var sub := ""
-		if exists:
-			sub = ("行囊 %d · 最深 %d 层 · 登顶 %d" % [int(info.get("bag_count", 0)), int(info.get("best_floor", 0)), int(info.get("wins", 0))]) if is_zh \
-				else ("BAG %d · FL %d · WINS %d" % [int(info.get("bag_count", 0)), int(info.get("best_floor", 0)), int(info.get("wins", 0))])
+		if has_crash:
+			sub = ("Lv.%d · 房间 %d/%d · %d 烬" % [int(info.get("crash_level", 1)), int(info.get("crash_cleared", 0)), int(info.get("crash_total_rooms", 0)), int(info.get("ember", 0))]) if is_zh \
+				else ("Lv.%d · RM %d/%d · %d EMB" % [int(info.get("crash_level", 1)), int(info.get("crash_cleared", 0)), int(info.get("crash_total_rooms", 0)), int(info.get("ember", 0))])
+		elif exists:
+			sub = ("最深 %d 层 · 登顶 %d · 斩杀 %d" % [int(info.get("best_floor", 0)), int(info.get("wins", 0)), int(info.get("kills", 0))]) if is_zh \
+				else ("FL %d · WINS %d · KILLS %d" % [int(info.get("best_floor", 0)), int(info.get("wins", 0)), int(info.get("kills", 0))])
 		else:
 			sub = ("轻触创建全新存档" if is_new else "无存档数据") if is_zh else ("TAP TO CREATE" if is_new else "NO DATA")
 		_draw_outlined_text(sub, Vector2(rect.position.x + 16.0, rect.position.y + 54.0), 13,
@@ -1557,6 +1659,30 @@ func _draw_mobile_slots(shift_x: float, alpha: float) -> void:
 	var bw := _measure_font_width(back_lbl, 23, use_font, track)
 	_draw_outlined_text(back_lbl, Vector2(r_back.get_center().x - bw * 0.5, r_back.get_center().y + 8.0), 23,
 		Color(0.94, 0.98, 1.0, alpha), alpha, use_font, track)
+
+func _draw_crash_prompt() -> void:
+	var is_zh := pc_language == "zh"
+	_overlay()
+	_panel(Rect2(276, 196, 408, 212), GOLD)
+	_center("检测到中断对局" if is_zh else "INTERRUPTED RUN FOUND", Vector2(480, 240), 26, GOLD)
+	var c_floor := int(crash_prompt_info.get("crash_floor", 1))
+	var c_lv := int(crash_prompt_info.get("crash_level", 1))
+	var c_clr := int(crash_prompt_info.get("crash_cleared", 0))
+	var c_tot := int(crash_prompt_info.get("crash_total_rooms", 0))
+	var line1 := ("上次对局异常中断 · 第 %d 层 · Lv.%d" % [c_floor, c_lv]) if is_zh \
+		else ("Last run crashed · Floor %d · Lv.%d" % [c_floor, c_lv])
+	var line2 := ("已清理房间 %d / %d，是否继续恢复进度？" % [c_clr, c_tot]) if is_zh \
+		else ("Rooms cleared %d / %d. Resume where you left off?" % [c_clr, c_tot])
+	_center(line1, Vector2(480, 278), 16, TEXT)
+	_center(line2, Vector2(480, 306), 14, MUTED)
+	var sel_c := crash_prompt_index == 0
+	var sel_a := crash_prompt_index == 1
+	hud.draw_rect(CRASH_BTN_CONTINUE, Color(0.10, 0.17, 0.22, 0.95) if sel_c else Color(0.06, 0.08, 0.12, 0.92), true)
+	hud.draw_rect(CRASH_BTN_CONTINUE, CYAN if sel_c else EDGE, false, 2.0 if sel_c else 1.0)
+	_center("继续对局" if is_zh else "RESUME RUN", Vector2(CRASH_BTN_CONTINUE.get_center().x, CRASH_BTN_CONTINUE.position.y + 27), 16, CYAN if sel_c else TEXT)
+	hud.draw_rect(CRASH_BTN_ABANDON, Color(0.20, 0.11, 0.12, 0.95) if sel_a else Color(0.06, 0.08, 0.12, 0.92), true)
+	hud.draw_rect(CRASH_BTN_ABANDON, Color("#e4828b") if sel_a else EDGE, false, 2.0 if sel_a else 1.0)
+	_center("放弃并进主城" if is_zh else "ABANDON", Vector2(CRASH_BTN_ABANDON.get_center().x, CRASH_BTN_ABANDON.position.y + 27), 16, Color("#f0a0a6") if sel_a else TEXT)
 
 func _draw_pc_options(shift_x: float, alpha: float) -> void:
 	var cx := PC_LOGO_RECT.get_center().x + shift_x
@@ -1863,8 +1989,7 @@ func _on_city_point(id: String, tab: int) -> void:
 	if tab < 0:
 		_exit_city()
 		hub_in_run = false
-		run.start(randi(), -1, pending_restore_player)
-		pending_restore_player = true
+		run.start(randi())
 		return
 	city.focus_point(id)
 	pc_hub.open(false, tab)
@@ -1880,16 +2005,14 @@ func _on_hub_start_run() -> void:
 	_exit_city()
 	hub_in_run = false
 	pc_hub.visible = false
-	run.start(randi(), -1, pending_restore_player)
-	pending_restore_player = true
+	run.start(randi())
 	run.ui_confirm_latch = true
 
 func _on_hub_start_region(theme_idx: int) -> void:
 	_exit_city()
 	hub_in_run = false
 	pc_hub.visible = false
-	run.start(randi(), theme_idx, pending_restore_player)
-	pending_restore_player = true
+	run.start(randi(), theme_idx)
 	run.ui_confirm_latch = true
 
 func _on_hub_close() -> void:

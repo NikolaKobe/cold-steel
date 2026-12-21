@@ -1,5 +1,43 @@
 # 开发记录
 
+## 2026-12-21 · 崩溃恢复快照异步写盘与性能调优
+
+- 原因：实测原同步原子写盘（`tmp`+`flush`+`rename`）与冗余 `data.duplicate(true)` 在战斗中每秒心跳触发一次会产生 3.0～6.4 ms 的主线程单帧尖刺（占 60 FPS 单帧预算 18%～38%）。
+- 涉及文件：`Godot/meta.gd`、`Godot/run.gd`、`Godot/Main.gd`。
+- 行为变化：
+  - `meta.gd`：新增 `static` 单写盘后台队列（`WorkerThreadPool` + `Mutex` 串行消费、同路径最新覆盖合并），异步写盘只把 `JSON.stringify` 与原子落盘移至后台（Web 单线程导出自动回退同步写入）；`save_crash_run()` 直接接管新字典去掉多余 `duplicate(true)`；`clear_crash_run()` 与 `_clear_memory()` 改用 `crash_run = {}` 替换引用避免与后台线程序列化竞态。同步写盘（`settle`、`buy`、`clear_crash_run`、主动退出）、读档与删档均先取消同路径待写快照并 `flush_writes()`，防止旧快照覆盖新状态。
+  - `run.gd`：`CRASH_AUTOSAVE_INTERVAL` 由 `1.0s` 放宽至 `2.5s`；`save_crash_snapshot(mode_override := -1, sync := false)` 默认异步落盘。
+  - `Main.gd`：移动端 `NOTIFICATION_APPLICATION_PAUSED` 改为同步落盘（`sync = true`），防止切后台立刻被系统回收导致快照未写完。
+- 性能测量（Godot 4.8 headless，本机 Windows，单次触发主线程耗时）：
+  - `Light(FL1, 7房, ~8.4KB)`：`2.997 ms → 0.196 ms`（-93.5%，占单帧 1.2%）。
+  - `Heavy(FL6, 11房, ~21.0KB)`：`4.305 ms → 0.494 ms`（-88.5%，占单帧 3.0%）。
+  - `Extreme(11房, ~38.1KB)`：`6.408 ms → 0.718 ms`（-88.8%，占单帧 4.3%）。
+- 验证：`data_system_test.gd` `PASS`（含异步写盘与同步 `read_slot_summary`/`quit_active_run` 竞态校验）；`migration_smoke.gd` `PASS`（22160 项门检测通过）。
+
+## 2026-12-21 · 局外存档与防崩溃断点续玩分离
+
+- 原因：此前槽位存档中混入常驻 `player` 角色快照，且 `Main.gd` 在每次进入副本后把 `pending_restore_player` 置回 `true`，导致非正常退出/未结算后重开仍会继承上一局的等级、属性、道具与血脉，违背肉鸽“每次入局从 Lv.1 按局外属性全新生成”的规则；同时缺少完整的楼层/房间清理进度序列化，也无法区分“主动退出”与“异常崩溃”。
+- 涉及文件：`Godot/meta.gd`、`Godot/dungeon.gd`、`Godot/run.gd`、`Godot/Main.gd`、`Godot/pc_hub_ui.gd`、`Godot/tests/data_system_test.gd`。
+- 行为变化：
+  - `meta.gd`：移除常驻 `player_data`（加载旧存档时忽略旧 `"player"` 字段），改为独立 `crash_run` 崩溃恢复快照；`save_meta()` 改为临时文件 + `rename` 原子写盘，避免写盘瞬间崩溃损坏存档。`read_slot_summary()` 改为返回局外摘要与崩溃恢复元数据（`has_crash_run`、`crash_floor`、`crash_level`、`crash_cleared`、`crash_total_rooms`）。
+  - `dungeon.gd`：新增 `Obstacle`、`Egg`、`Room` 与 `Dungeon` 的完整 `to_save_dict()` / `from_save_dict()`，含 `theme_order`、`map_seed`、`depth`、`index`、`door_open`、`tiles`（base64）及各房间的 `visited`/`cleared`/`spawned`/`pickups`/`obstacles`/`decor`/`eggs`（含碎裂与碰撞开启状态）。
+  - `run.gd`：
+    - 日常开局彻底去掉跨局继承，`start()` 一律通过 `_new_fresh_player()` 从 Lv.1 起按当前局外节点（`G2` 坚盾）重新生成初始属性。
+    - 新增 `to_crash_save_dict()`、`save_crash_snapshot()`、`has_recoverable_crash_run()`、`restore_from_crash_save()`、`quit_active_run()`、`abandon_crash_run()`，完整序列化并恢复 `mode`、`rng.state`/`rng.seed`、玩家全部战斗/状态字段、敌人 AI/血量/阶段字段、弹幕与剑气（含对敌人与卵的已命中对象索引）、当前挥砍 `swing`（含已命中对象索引）以及 `kills`/`combo`/`time`/`ember_gained`/`offers`/`event_index` 等。
+    - 快照在开局、换房、清房、破卵、休整、开箱、拾取/购买、升级、奇遇开始/结算、血脉觉醒、下层、暂停、打开局内面板时立即落盘，并在战斗中每 1.0 秒节流自动心跳保存（后续优化为 2.5 秒异步写盘）。
+    - `Mode.REWARD` 确认奖励时改为先清空 `offers` 并切回 `PLAY` 再调用 `apply_item()`，避免在保存快照瞬间崩溃后重复领取。
+    - 死亡、通关、暂停「结束游戏」与主动退出（`quit_active_run()`）均清空 `crash_run` 并结算局外余烬与战绩；仅异常崩溃保留快照。
+  - `Main.gd`：
+    - 移除 `pending_restore_player`；主城所有入局入口一律调用 `run.start(...)` 从 Lv.1 开始。
+    - `NOTIFICATION_WM_CLOSE_REQUEST`（PC 主动关窗）视为退出游戏，对局中调用 `run.quit_active_run()` 清空续玩快照并结算余烬；移动端 `NOTIFICATION_APPLICATION_PAUSED` 更新一次崩溃恢复快照以防系统杀后台。
+    - `CONTINUE` 选中存在 `crash_run` 的槽位时弹出「检测到中断对局」二选一界面（继续对局 / 放弃并进主城）；选继续 100% 恢复崩溃前进度，选放弃结算已得余烬、清掉快照并正常进主城。
+    - PC 与手机选档槽位 UI 平时只展示局外信息（余烬、最深层、登顶次数、斩杀数）；存在 `crash_run` 时高亮显示中断层数、等级与房间清理进度。
+  - `pc_hub_ui.gd`：`_has_live_player()` 仅在局内（`in_run`）为真；修正局外基础属性面板误将 `M1`、`D2` 计入 Lv.1 初始攻速/距离的问题。
+- 验证：
+  - `E:\Godot\Godot_v4.8-stable_win64_console.exe --headless --path Godot --script res://tests/data_system_test.gd`：`PASS data_system_test: DataRegistry, items, enemies, moves, dungeon themes, Main scene, crash recovery`。
+  - `E:\Godot\Godot_v4.8-stable_win64_console.exe --headless --path Godot --script res://tests/migration_smoke.gd`：`PASS`（22160 项门检测通过）。
+- 待验证：PC 与手机实机人工测试「检测到中断对局」弹窗排版、真实强杀进程（Task Manager 结束进程）后重开恢复手感，以及 2.5 秒异步心跳在低端移动设备上的写入耗时。
+
 ## 2026-12-20 · 手机 / Web 回退光照同步
 
 - 原因：Mobile 和 Compatibility 渲染没有体积雾，走 `lighting.presets.*.compat` 回退参数，这些参数在本轮调光时一直没同步。手机上白天和夜晚各有一大片硬白光束（回退光束透明度 0.2 / 0.18，叠加新加宽的光束），白天整屏发灰，夜晚还是偏蓝。

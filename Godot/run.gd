@@ -113,14 +113,27 @@ class Player:
 		var bag: Array[int] = []
 		for item_idx in inventory:
 			bag.append(item_idx)
+		var d_trail: Array = []
+		for pt in dash_trail:
+			d_trail.append([pt.x, pt.y])
+		var b_trail: Array = []
+		for pt in blink_trail:
+			b_trail.append([pt.x, pt.y])
 		return {
+			"pos": [pos.x, pos.y],
+			"aim": aim,
 			"hp": hp,
 			"max_hp": max_hp,
+			"invulnerable": invulnerable,
+			"hurt": hurt,
+			"hit_flash": hit_flash,
 			"level": level,
 			"xp": xp,
 			"xp_need": xp_need,
 			"coins": coins,
 			"next_move": next_move,
+			"last_attack": last_attack,
+			"cooldown": cooldown,
 			"lifesteal": lifesteal,
 			"reach": reach,
 			"damage": damage,
@@ -128,26 +141,63 @@ class Player:
 			"crit": crit,
 			"attack_speed": attack_speed,
 			"wave_width": wave_width,
-			"charge_speed": charge_speed,
-			"rage_duration_bonus": rage_duration_bonus,
-			"buff_max": buff_max,
+			"charging": charging,
+			"charge_time": charge_time,
+			"charge_lunge": [charge_lunge.x, charge_lunge.y],
+			"inventory": bag,
+			"dash_time": dash_time,
+			"dash_cooldown": dash_cooldown,
+			"dash_dir": [dash_dir.x, dash_dir.y],
+			"sprinting": sprinting,
+			"move_dir": [move_dir.x, move_dir.y],
+			"dash_trail": d_trail,
 			"branch": branch,
 			"branch_level": branch_level,
+			"charge_speed": charge_speed,
+			"buff_time": buff_time,
+			"buff_cd": buff_cd,
+			"charge_was_held": charge_was_held,
+			"blink": blink,
+			"blink_dir": [blink_dir.x, blink_dir.y],
+			"blink_trail": b_trail,
+			"afterimage_time": afterimage_time,
+			"afterimage_pos": [afterimage_pos.x, afterimage_pos.y],
+			"input_lock": input_lock,
+			"blade_glow": blade_glow,
+			"eye_glow": eye_glow,
+			"slash_time": slash_time,
+			"slash_from": [slash_from.x, slash_from.y],
+			"slash_to": [slash_to.x, slash_to.y],
+			"dash_origin": [dash_origin.x, dash_origin.y],
+			"dash_cancel": dash_cancel,
+			"rage_duration_bonus": rage_duration_bonus,
 			"breath_dragon": breath_dragon,
 			"breath_demon": breath_demon,
-			"inventory": bag,
+			"dodge_check": dodge_check,
+			"rage_kills": rage_kills,
+			"buff_max": buff_max,
 		}
 
 	func from_save_dict(data: Dictionary, item_count: int) -> void:
 		if data.is_empty():
 			return
+		var p = data.get("pos", [Dungeon.START.x, Dungeon.START.y])
+		if typeof(p) == TYPE_ARRAY and p.size() == 2:
+			pos = Vector2(float(p[0]), float(p[1]))
+		aim = float(data.get("aim", aim))
 		max_hp = maxf(1.0, float(data.get("max_hp", max_hp)))
 		hp = clampf(float(data.get("hp", max_hp)), 0.0, max_hp)
+		invulnerable = maxf(0.0, float(data.get("invulnerable", invulnerable)))
+		hurt = maxf(0.0, float(data.get("hurt", hurt)))
+		hit_flash = maxf(0.0, float(data.get("hit_flash", hit_flash)))
+		death_time = 0.0
 		level = clampi(int(data.get("level", level)), 1, MAX_LEVEL)
 		xp = maxf(0.0, float(data.get("xp", xp)))
 		xp_need = maxf(1.0, float(data.get("xp_need", xp_need)))
 		coins = maxi(0, int(data.get("coins", coins)))
 		next_move = clampi(int(data.get("next_move", next_move)), 0, 3)
+		last_attack = float(data.get("last_attack", last_attack))
+		cooldown = maxf(0.0, float(data.get("cooldown", cooldown)))
 		lifesteal = maxf(0.0, float(data.get("lifesteal", lifesteal)))
 		reach = maxf(0.1, float(data.get("reach", reach)))
 		damage = maxf(0.1, float(data.get("damage", damage)))
@@ -155,13 +205,11 @@ class Player:
 		crit = clampf(float(data.get("crit", crit)), 0.0, 1.0)
 		attack_speed = maxf(0.1, float(data.get("attack_speed", attack_speed)))
 		wave_width = maxf(0.1, float(data.get("wave_width", wave_width)))
-		charge_speed = maxf(0.1, float(data.get("charge_speed", charge_speed)))
-		rage_duration_bonus = maxf(0.0, float(data.get("rage_duration_bonus", rage_duration_bonus)))
-		buff_max = maxf(1.0, float(data.get("buff_max", buff_max)))
-		branch = clampi(int(data.get("branch", branch)), 0, 2)
-		branch_level = clampi(int(data.get("branch_level", branch_level)), 1, MAX_LEVEL)
-		breath_dragon = clampf(float(data.get("breath_dragon", breath_dragon)), 0.0, 100.0)
-		breath_demon = clampf(float(data.get("breath_demon", breath_demon)), 0.0, 100.0)
+		charging = bool(data.get("charging", false))
+		charge_time = maxf(0.0, float(data.get("charge_time", 0.0)))
+		var cl = data.get("charge_lunge", [0.0, 0.0])
+		if typeof(cl) == TYPE_ARRAY and cl.size() == 2:
+			charge_lunge = Vector2(float(cl[0]), float(cl[1]))
 		inventory.clear()
 		var raw_bag = data.get("inventory", [])
 		if typeof(raw_bag) == TYPE_ARRAY:
@@ -169,6 +217,61 @@ class Player:
 				var idx := int(raw_item)
 				if idx >= 0 and idx < item_count:
 					inventory.append(idx)
+		dash_time = maxf(0.0, float(data.get("dash_time", 0.0)))
+		dash_cooldown = maxf(0.0, float(data.get("dash_cooldown", 0.0)))
+		var dd = data.get("dash_dir", [0.0, 1.0])
+		if typeof(dd) == TYPE_ARRAY and dd.size() == 2:
+			dash_dir = Vector2(float(dd[0]), float(dd[1]))
+		sprinting = bool(data.get("sprinting", false))
+		var md = data.get("move_dir", [0.0, 1.0])
+		if typeof(md) == TYPE_ARRAY and md.size() == 2:
+			move_dir = Vector2(float(md[0]), float(md[1]))
+		dash_trail.clear()
+		var dt_raw = data.get("dash_trail", [])
+		if typeof(dt_raw) == TYPE_ARRAY:
+			for pt in dt_raw:
+				if typeof(pt) == TYPE_ARRAY and pt.size() == 2:
+					dash_trail.append(Vector2(float(pt[0]), float(pt[1])))
+		branch = clampi(int(data.get("branch", branch)), 0, 2)
+		branch_level = clampi(int(data.get("branch_level", branch_level)), 1, MAX_LEVEL)
+		charge_speed = maxf(0.1, float(data.get("charge_speed", charge_speed)))
+		buff_time = maxf(0.0, float(data.get("buff_time", 0.0)))
+		buff_cd = maxf(0.0, float(data.get("buff_cd", 0.0)))
+		charge_was_held = bool(data.get("charge_was_held", false))
+		blink = maxf(0.0, float(data.get("blink", 0.0)))
+		var bd = data.get("blink_dir", [0.0, 1.0])
+		if typeof(bd) == TYPE_ARRAY and bd.size() == 2:
+			blink_dir = Vector2(float(bd[0]), float(bd[1]))
+		blink_trail.clear()
+		var bt_raw = data.get("blink_trail", [])
+		if typeof(bt_raw) == TYPE_ARRAY:
+			for pt in bt_raw:
+				if typeof(pt) == TYPE_ARRAY and pt.size() == 2:
+					blink_trail.append(Vector2(float(pt[0]), float(pt[1])))
+		afterimage_time = maxf(0.0, float(data.get("afterimage_time", 0.0)))
+		var ap = data.get("afterimage_pos", [0.0, 0.0])
+		if typeof(ap) == TYPE_ARRAY and ap.size() == 2:
+			afterimage_pos = Vector2(float(ap[0]), float(ap[1]))
+		input_lock = maxf(0.0, float(data.get("input_lock", 0.0)))
+		blade_glow = float(data.get("blade_glow", 0.0))
+		eye_glow = float(data.get("eye_glow", 0.0))
+		slash_time = maxf(0.0, float(data.get("slash_time", 0.0)))
+		var sf = data.get("slash_from", [0.0, 0.0])
+		if typeof(sf) == TYPE_ARRAY and sf.size() == 2:
+			slash_from = Vector2(float(sf[0]), float(sf[1]))
+		var st = data.get("slash_to", [0.0, 0.0])
+		if typeof(st) == TYPE_ARRAY and st.size() == 2:
+			slash_to = Vector2(float(st[0]), float(st[1]))
+		var dorig = data.get("dash_origin", [0.0, 0.0])
+		if typeof(dorig) == TYPE_ARRAY and dorig.size() == 2:
+			dash_origin = Vector2(float(dorig[0]), float(dorig[1]))
+		dash_cancel = bool(data.get("dash_cancel", false))
+		rage_duration_bonus = maxf(0.0, float(data.get("rage_duration_bonus", rage_duration_bonus)))
+		breath_dragon = clampf(float(data.get("breath_dragon", breath_dragon)), 0.0, 100.0)
+		breath_demon = clampf(float(data.get("breath_demon", breath_demon)), 0.0, 100.0)
+		dodge_check = maxf(0.0, float(data.get("dodge_check", 0.0)))
+		rage_kills = maxi(0, int(data.get("rage_kills", 0)))
+		buff_max = maxf(1.0, float(data.get("buff_max", buff_max)))
 
 	func reset_transient_state() -> void:
 		pos = Dungeon.START
@@ -245,6 +348,100 @@ class Enemy:
 	var avoid_time := 0.0
 	var avoid_dir := Vector2.ZERO
 
+	func to_save_dict() -> Dictionary:
+		return {
+			"type": int(type),
+			"id": id,
+			"ai": ai,
+			"hit_material": hit_material,
+			"display_name": display_name,
+			"pos": [pos.x, pos.y],
+			"impulse": [impulse.x, impulse.y],
+			"knockback": [knockback.x, knockback.y],
+			"radius": radius,
+			"hp": hp,
+			"max_hp": max_hp,
+			"speed": speed,
+			"damage": damage,
+			"contact": contact,
+			"death": death,
+			"phase": phase,
+			"phase_time": phase_time,
+			"charge_angle": charge_angle,
+			"age": age,
+			"offset": offset,
+			"telegraph": telegraph,
+			"summon": summon,
+			"shoot": shoot,
+			"teleport": teleport,
+			"split": split,
+			"facing": [facing.x, facing.y],
+			"gait": gait,
+			"stride": stride,
+			"walk_time": walk_time,
+			"hurt": hurt,
+			"attack_time": attack_time,
+			"pounce_time": pounce_time,
+			"slam_time": slam_time,
+			"pounce_stuck": pounce_stuck,
+			"spin": spin,
+			"last_flip": last_flip,
+			"avoid_time": avoid_time,
+			"avoid_dir": [avoid_dir.x, avoid_dir.y],
+		}
+
+	static func from_save_dict(data: Dictionary) -> Enemy:
+		var enemy := Enemy.new()
+		enemy.type = int(data.get("type", 0)) as EnemyType
+		enemy.id = str(data.get("id", ""))
+		enemy.ai = str(data.get("ai", ""))
+		enemy.hit_material = str(data.get("hit_material", "flesh"))
+		enemy.display_name = str(data.get("display_name", ""))
+		var p = data.get("pos", [0.0, 0.0])
+		if typeof(p) == TYPE_ARRAY and p.size() == 2:
+			enemy.pos = Vector2(float(p[0]), float(p[1]))
+		var imp = data.get("impulse", [0.0, 0.0])
+		if typeof(imp) == TYPE_ARRAY and imp.size() == 2:
+			enemy.impulse = Vector2(float(imp[0]), float(imp[1]))
+		var kb = data.get("knockback", [0.0, 0.0])
+		if typeof(kb) == TYPE_ARRAY and kb.size() == 2:
+			enemy.knockback = Vector2(float(kb[0]), float(kb[1]))
+		enemy.radius = float(data.get("radius", 12.0))
+		enemy.hp = float(data.get("hp", 0.0))
+		enemy.max_hp = float(data.get("max_hp", 0.0))
+		enemy.speed = float(data.get("speed", 0.0))
+		enemy.damage = float(data.get("damage", 1.0))
+		enemy.contact = float(data.get("contact", 0.0))
+		enemy.death = float(data.get("death", 0.45))
+		enemy.phase = int(data.get("phase", 0))
+		enemy.phase_time = float(data.get("phase_time", 1.0))
+		enemy.charge_angle = float(data.get("charge_angle", 0.0))
+		enemy.age = float(data.get("age", 0.0))
+		enemy.offset = float(data.get("offset", 0.0))
+		enemy.telegraph = float(data.get("telegraph", 0.0))
+		enemy.summon = float(data.get("summon", 5.5))
+		enemy.shoot = float(data.get("shoot", 2.2))
+		enemy.teleport = float(data.get("teleport", 4.0))
+		enemy.split = bool(data.get("split", false))
+		var f = data.get("facing", [0.0, 1.0])
+		if typeof(f) == TYPE_ARRAY and f.size() == 2:
+			enemy.facing = Vector2(float(f[0]), float(f[1]))
+		enemy.gait = float(data.get("gait", 0.0))
+		enemy.stride = float(data.get("stride", 0.0))
+		enemy.walk_time = float(data.get("walk_time", 0.0))
+		enemy.hurt = float(data.get("hurt", 0.0))
+		enemy.attack_time = float(data.get("attack_time", 0.0))
+		enemy.pounce_time = float(data.get("pounce_time", 2.6))
+		enemy.slam_time = float(data.get("slam_time", 0.0))
+		enemy.pounce_stuck = bool(data.get("pounce_stuck", false))
+		enemy.spin = float(data.get("spin", 0.0))
+		enemy.last_flip = float(data.get("last_flip", 1.0))
+		enemy.avoid_time = float(data.get("avoid_time", 0.0))
+		var av = data.get("avoid_dir", [0.0, 0.0])
+		if typeof(av) == TYPE_ARRAY and av.size() == 2:
+			enemy.avoid_dir = Vector2(float(av[0]), float(av[1]))
+		return enemy
+
 class Shot:
 	var pierce := false
 	var charged := false
@@ -260,6 +457,66 @@ class Shot:
 	var hits: Array[Enemy] = []
 	var egg_hits: Array = []
 
+	func to_save_dict(enemy_list: Array[Enemy], egg_list: Array[Dungeon.Egg]) -> Dictionary:
+		var hit_idx: Array[int] = []
+		for e in hits:
+			var idx := enemy_list.find(e)
+			if idx >= 0:
+				hit_idx.append(idx)
+		var egg_idx: Array[int] = []
+		for eg in egg_hits:
+			var idx := egg_list.find(eg)
+			if idx >= 0:
+				egg_idx.append(idx)
+		return {
+			"pierce": pierce,
+			"charged": charged,
+			"breath_done": breath_done,
+			"hit_stopped": hit_stopped,
+			"pos": [pos.x, pos.y],
+			"velocity": [velocity.x, velocity.y],
+			"life": life,
+			"max_life": max_life,
+			"damage": damage,
+			"color": [color.r, color.g, color.b, color.a],
+			"width": width,
+			"hits": hit_idx,
+			"egg_hits": egg_idx,
+		}
+
+	static func from_save_dict(data: Dictionary, enemy_list: Array[Enemy], egg_list: Array[Dungeon.Egg]) -> Shot:
+		var shot := Shot.new()
+		shot.pierce = bool(data.get("pierce", false))
+		shot.charged = bool(data.get("charged", false))
+		shot.breath_done = bool(data.get("breath_done", false))
+		shot.hit_stopped = bool(data.get("hit_stopped", false))
+		var p = data.get("pos", [0.0, 0.0])
+		if typeof(p) == TYPE_ARRAY and p.size() == 2:
+			shot.pos = Vector2(float(p[0]), float(p[1]))
+		var v = data.get("velocity", [0.0, 0.0])
+		if typeof(v) == TYPE_ARRAY and v.size() == 2:
+			shot.velocity = Vector2(float(v[0]), float(v[1]))
+		shot.life = float(data.get("life", 4.5))
+		shot.max_life = float(data.get("max_life", 4.5))
+		shot.damage = float(data.get("damage", 0.0))
+		var c = data.get("color", [1.0, 1.0, 1.0, 1.0])
+		if typeof(c) == TYPE_ARRAY and c.size() == 4:
+			shot.color = Color(float(c[0]), float(c[1]), float(c[2]), float(c[3]))
+		shot.width = float(data.get("width", 1.0))
+		var raw_hits = data.get("hits", [])
+		if typeof(raw_hits) == TYPE_ARRAY:
+			for raw_idx in raw_hits:
+				var idx := int(raw_idx)
+				if idx >= 0 and idx < enemy_list.size():
+					shot.hits.append(enemy_list[idx])
+		var raw_eggs = data.get("egg_hits", [])
+		if typeof(raw_eggs) == TYPE_ARRAY:
+			for raw_idx in raw_eggs:
+				var idx := int(raw_idx)
+				if idx >= 0 and idx < egg_list.size():
+					shot.egg_hits.append(egg_list[idx])
+		return shot
+
 class Swing:
 	var active := false
 	var move := 0
@@ -273,6 +530,56 @@ class Swing:
 	var boost := false
 	var hits: Array[Enemy] = []
 	var egg_hits: Array = []
+
+	func to_save_dict(enemy_list: Array[Enemy], egg_list: Array[Dungeon.Egg]) -> Dictionary:
+		var hit_idx: Array[int] = []
+		for e in hits:
+			var idx := enemy_list.find(e)
+			if idx >= 0:
+				hit_idx.append(idx)
+		var egg_idx: Array[int] = []
+		for eg in egg_hits:
+			var idx := egg_list.find(eg)
+			if idx >= 0:
+				egg_idx.append(idx)
+		return {
+			"active": active,
+			"move": move,
+			"angle": angle,
+			"elapsed": elapsed,
+			"speed": speed,
+			"direction": direction,
+			"fired": fired,
+			"charged": charged,
+			"boost": boost,
+			"hits": hit_idx,
+			"egg_hits": egg_idx,
+		}
+
+	func from_save_dict(data: Dictionary, enemy_list: Array[Enemy], egg_list: Array[Dungeon.Egg]) -> void:
+		active = bool(data.get("active", false))
+		move = int(data.get("move", 0))
+		angle = float(data.get("angle", 0.0))
+		elapsed = float(data.get("elapsed", 0.0))
+		speed = maxf(0.1, float(data.get("speed", 1.0)))
+		direction = int(data.get("direction", -1))
+		fired = bool(data.get("fired", false))
+		charged = bool(data.get("charged", false))
+		boost = bool(data.get("boost", false))
+		hits.clear()
+		egg_hits.clear()
+		var raw_hits = data.get("hits", [])
+		if typeof(raw_hits) == TYPE_ARRAY:
+			for raw_idx in raw_hits:
+				var idx := int(raw_idx)
+				if idx >= 0 and idx < enemy_list.size():
+					hits.append(enemy_list[idx])
+		var raw_eggs = data.get("egg_hits", [])
+		if typeof(raw_eggs) == TYPE_ARRAY:
+			for raw_idx in raw_eggs:
+				var idx := int(raw_idx)
+				if idx >= 0 and idx < egg_list.size():
+					egg_hits.append(egg_list[idx])
 
 var dungeon := Dungeon.new()
 var player := Player.new()
@@ -304,59 +611,168 @@ var ember_kept := 0
 var movement_input := Vector2.ZERO
 # 用「确认/攻击」键从主界面开局时，这一下按住不算出招（否则一进关就自动挥一刀还锁住移动）
 var ui_confirm_latch := false
+# 战斗中低频节流自动保存崩溃恢复快照（秒）；异步写盘避免单帧尖刺
+const CRASH_AUTOSAVE_INTERVAL := 2.5
+var _crash_save_timer := 0.0
 
-func save_player_snapshot() -> void:
-	meta.save_player_data(player.to_save_dict())
+func _new_fresh_player() -> Player:
+	var fresh := Player.new()
+	# 局外「坚盾」：每条命开局多一格血；其他局内属性一律从 Lv.1 初始值开始
+	fresh.max_hp = 3.0 + meta.level_of("G2")
+	fresh.hp = fresh.max_hp
+	return fresh
 
-func restore_player_from_save() -> bool:
-	player = Player.new()
-	player.max_hp = 3.0 + meta.level_of("G2")
-	player.hp = player.max_hp
-	# 阵亡/通关后的旧版存档可能残留 hp<=0 的角色快照；不要把它当成可继续的角色复活
-	if not meta.has_player_save() or float(meta.player_data.get("hp", 1.0)) <= 0.0:
-		meta.clear_player_data()
+func _is_crash_saveable_mode(m: int) -> bool:
+	return m in [Mode.PLAY, Mode.PAUSE, Mode.BRANCH, Mode.REWARD, Mode.EVENT]
+
+func to_crash_save_dict(mode_override := -1) -> Dictionary:
+	var save_mode: int = mode if mode_override < 0 else mode_override
+	var egg_list: Array[Dungeon.Egg] = dungeon.rooms[dungeon.index].eggs if not dungeon.rooms.is_empty() else []
+	var enemies_out: Array[Dictionary] = []
+	for enemy in enemies:
+		enemies_out.append(enemy.to_save_dict())
+	var bullets_out: Array[Dictionary] = []
+	for bullet in bullets:
+		bullets_out.append(bullet.to_save_dict(enemies, egg_list))
+	var waves_out: Array[Dictionary] = []
+	for wave in waves:
+		waves_out.append(wave.to_save_dict(enemies, egg_list))
+	var offers_out: Array[int] = []
+	for item_idx in offers:
+		offers_out.append(item_idx)
+	return {
+		"version": 1,
+		"mode": save_mode,
+		"rng_seed": str(rng.seed),
+		"rng_state": str(rng.state),
+		"dungeon": dungeon.to_save_dict(),
+		"player": player.to_save_dict(),
+		"enemies": enemies_out,
+		"bullets": bullets_out,
+		"waves": waves_out,
+		"swing": swing.to_save_dict(enemies, egg_list),
+		"offers": offers_out,
+		"selected": selected,
+		"branch_pick": branch_pick,
+		"kills": kills,
+		"combo": combo,
+		"combo_time": combo_time,
+		"time": time,
+		"hurt_slowdown": hurt_slowdown,
+		"knockback_scale": knockback_scale,
+		"banner": banner,
+		"banner_time": banner_time,
+		"room_revision": room_revision,
+		"event_index": event_index,
+		"event_pick": event_pick,
+		"ember_gained": ember_gained,
+		"ember_kept": ember_kept,
+	}
+
+func save_crash_snapshot(mode_override := -1, sync := false) -> void:
+	var target_mode: int = mode if mode_override < 0 else mode_override
+	if not _is_crash_saveable_mode(target_mode) or player.hp <= 0.0 or dungeon.rooms.is_empty():
+		return
+	_crash_save_timer = 0.0
+	meta.save_crash_run(to_crash_save_dict(target_mode), not sync)
+
+func has_recoverable_crash_run() -> bool:
+	return meta.has_crash_run()
+
+func restore_from_crash_save() -> bool:
+	if not meta.has_crash_run():
+		meta.clear_crash_run()
 		return false
-	player.from_save_dict(meta.player_data, Data.items().size())
-	player.max_hp = maxf(player.max_hp, 3.0 + meta.level_of("G2"))
+	var data: Dictionary = meta.crash_run
+	var d_raw = data.get("dungeon", {})
+	if typeof(d_raw) != TYPE_DICTIONARY or not dungeon.from_save_dict(d_raw):
+		meta.clear_crash_run()
+		return false
+	var p_raw = data.get("player", {})
+	if typeof(p_raw) != TYPE_DICTIONARY or float(p_raw.get("hp", 0.0)) <= 0.0:
+		meta.clear_crash_run()
+		return false
+	player = _new_fresh_player()
+	player.from_save_dict(p_raw, Data.items().size())
 	if player.hp <= 0.0:
-		player.hp = player.max_hp
-	player.reset_transient_state()
+		meta.clear_crash_run()
+		player = _new_fresh_player()
+		return false
+	rng.seed = int(str(data.get("rng_seed", "0")))
+	rng.state = int(str(data.get("rng_state", "0")))
+	enemies.clear()
+	var e_raw = data.get("enemies", [])
+	if typeof(e_raw) == TYPE_ARRAY:
+		for raw_e in e_raw:
+			if typeof(raw_e) == TYPE_DICTIONARY:
+				enemies.append(Enemy.from_save_dict(raw_e))
+	var egg_list: Array[Dungeon.Egg] = dungeon.rooms[dungeon.index].eggs
+	bullets.clear()
+	var b_raw = data.get("bullets", [])
+	if typeof(b_raw) == TYPE_ARRAY:
+		for raw_b in b_raw:
+			if typeof(raw_b) == TYPE_DICTIONARY:
+				bullets.append(Shot.from_save_dict(raw_b, enemies, egg_list))
+	waves.clear()
+	var w_raw = data.get("waves", [])
+	if typeof(w_raw) == TYPE_ARRAY:
+		for raw_w in w_raw:
+			if typeof(raw_w) == TYPE_DICTIONARY:
+				waves.append(Shot.from_save_dict(raw_w, enemies, egg_list))
+	swing = Swing.new()
+	var s_raw = data.get("swing", {})
+	if typeof(s_raw) == TYPE_DICTIONARY:
+		swing.from_save_dict(s_raw, enemies, egg_list)
+	offers.clear()
+	var offers_raw = data.get("offers", [])
+	if typeof(offers_raw) == TYPE_ARRAY:
+		for item_idx in offers_raw:
+			offers.append(int(item_idx))
+	selected = int(data.get("selected", 0))
+	branch_pick = int(data.get("branch_pick", 0))
+	kills = maxi(0, int(data.get("kills", 0)))
+	combo = maxi(0, int(data.get("combo", 0)))
+	combo_time = maxf(0.0, float(data.get("combo_time", 0.0)))
+	time = maxf(0.0, float(data.get("time", 0.0)))
+	hurt_slowdown = maxf(0.0, float(data.get("hurt_slowdown", 0.0)))
+	knockback_scale = maxf(0.0, float(data.get("knockback_scale", knockback_scale)))
+	banner = str(data.get("banner", ""))
+	banner_time = maxf(0.0, float(data.get("banner_time", 0.0)))
+	room_revision = int(data.get("room_revision", room_revision + 1)) + 1
+	event_index = int(data.get("event_index", -1))
+	event_pick = int(data.get("event_pick", 0))
+	ember_gained = maxi(0, int(data.get("ember_gained", 0)))
+	ember_kept = maxi(0, int(data.get("ember_kept", 0)))
+	ui_confirm_latch = false
+	movement_delta = Vector2.ZERO
+	movement_input = Vector2.ZERO
+	buy_target = Vector2(-1.0, -1.0)
+	_crash_save_timer = 0.0
+	var saved_mode := int(data.get("mode", Mode.PLAY))
+	mode = (saved_mode if _is_crash_saveable_mode(saved_mode) else Mode.PLAY) as Mode
 	return true
 
 func reset_character_for_new_game() -> void:
-	player = Player.new()
-	player.max_hp = 3.0 + meta.level_of("G2")
-	player.hp = player.max_hp
-	meta.clear_player_data()
+	player = _new_fresh_player()
+	meta.clear_crash_run()
 
 func start_new_game_in_slot(slot_idx: int) -> void:
 	meta.slot = clampi(slot_idx, 0, Meta.MAX_SLOTS - 1)
 	meta.reset_all()
-	player = Player.new()
-	player.max_hp = 3.0
-	player.hp = player.max_hp
-	save_player_snapshot()
+	player = _new_fresh_player()
+	meta.save_meta()
 
 func load_slot(slot_idx: int) -> bool:
 	meta.set_slot(slot_idx)
-	if meta.has_player_save():
-		return restore_player_from_save()
-	player = Player.new()
-	player.max_hp = 3.0 + meta.level_of("G2")
-	player.hp = player.max_hp
+	player = _new_fresh_player()
 	return meta.has_save()
 
-func start(seed_value: int, start_theme := -1, restore_player := false) -> void:
+func start(seed_value: int, start_theme := -1) -> void:
 	rng.seed = seed_value
 	dungeon.forced_start_theme = start_theme
 	ui_confirm_latch = false
-	if restore_player and meta.has_player_save():
-		restore_player_from_save()
-	else:
-		player = Player.new()
-		# 局外「坚盾」：每条命开局多一格血
-		player.max_hp = 3.0 + meta.level_of("G2")
-		player.hp = player.max_hp
+	# 肉鸽规则：每次新开局一律从 Lv.1 开始，只根据局外节点生成全新初始属性
+	player = _new_fresh_player()
 	swing = Swing.new()
 	offers.clear()
 	kills = 0
@@ -367,36 +783,61 @@ func start(seed_value: int, start_theme := -1, restore_player := false) -> void:
 	event_pick = 0
 	ember_gained = 0
 	ember_kept = 0
+	_crash_save_timer = 0.0
 	mode = Mode.PLAY
-	save_player_snapshot()
 	_start_floor(0)
 
+func quit_active_run() -> void:
+	# 主动退出（暂停菜单「结束游戏」或 PC 主动关窗）：清掉崩溃续玩快照，按阵亡规则结算余烬并回主界面
+	meta.clear_crash_run()
+	ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
+	player = _new_fresh_player()
+	enemies.clear()
+	bullets.clear()
+	waves.clear()
+	swing = Swing.new()
+	offers.clear()
+	_crash_save_timer = 0.0
+	mode = Mode.TITLE
+
+func abandon_crash_run() -> void:
+	# 重开游戏后选择放弃崩溃恢复快照：按阵亡规则结算当时已得余烬并清空快照
+	if not meta.has_crash_run():
+		meta.clear_crash_run()
+		player = _new_fresh_player()
+		return
+	var data: Dictionary = meta.crash_run
+	var d_raw = data.get("dungeon", {})
+	var depth_reached: int = int(d_raw.get("depth", 0)) + 1 if typeof(d_raw) == TYPE_DICTIONARY else 1
+	var saved_ember := maxi(0, int(data.get("ember_gained", 0)))
+	var saved_kills := maxi(0, int(data.get("kills", 0)))
+	meta.clear_crash_run()
+	ember_kept = meta.settle(saved_ember, false, depth_reached, saved_kills)
+	player = _new_fresh_player()
+
 func end_run() -> void:
-	# 暂停界面「结束游戏」：按阵亡规则结算余烬并落盘，然后回主界面；本局角色不保留
 	if mode != Mode.PAUSE:
 		return
-	meta.clear_player_data()
-	ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
-	mode = Mode.TITLE
+	quit_active_run()
 
 func _start_floor(depth: int) -> void:
 	# 血脉觉醒后不再生成血脉奇遇房
 	dungeon.generate(depth, rng, player.branch == 0)
 	_enter_room(0, Dungeon.START)
 	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_name(dungeon.theme)], 2.6)
+	save_crash_snapshot()
 
 func next_floor() -> void:
 	var settle_cfg := Data.meta_settle()
 	if dungeon.depth + 1 >= dungeon.floor_count():
 		ember_gained += int(settle_cfg.win_ember) + meta.take_daily_win_bonus()
-		meta.clear_player_data()
+		meta.clear_crash_run()
 		ember_kept = meta.settle(ember_gained, true, dungeon.depth + 1, kills)
 		mode = Mode.WIN
 		return
 	ember_gained += int(settle_cfg.floor_ember)
 	player.coins += 6
 	player.hp = minf(player.max_hp, player.hp + 1.0)
-	save_player_snapshot()
 	_start_floor(dungeon.depth + 1)
 
 func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
@@ -424,9 +865,10 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			if choice != 0:
 				selected = 0 if choice < 0 else 1
 			if confirm:
-				apply_item(offers[selected])
+				var chosen_item := offers[selected]
 				offers.clear()
 				mode = Mode.PLAY
+				apply_item(chosen_item)
 			return
 		Mode.EVENT:
 			if choice != 0:
@@ -447,7 +889,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		else:
 			ui_confirm_latch = false
 	if pause:
-		save_player_snapshot()
+		save_crash_snapshot(Mode.PAUSE)
 		mode = Mode.PAUSE
 		return
 	if dt <= 0.0:
@@ -472,8 +914,8 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	if player.hp <= 0.0:
 		player.death_time += dt
 		if player.death_time > 1.1:
-			# 死亡结束本局：只结算局外余烬与战绩，清掉本局角色（等级/道具/血脉），下次进副本从 Lv.1 重新开始
-			meta.clear_player_data()
+			# 死亡结束本局：只结算局外余烬与战绩，清掉崩溃恢复快照，下次进副本从 Lv.1 重新开始
+			meta.clear_crash_run()
 			ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
 			mode = Mode.OVER
 			return
@@ -585,6 +1027,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	if dest >= 0:
 		var entry_side := dungeon.rooms[dungeon.index].cell - dungeon.rooms[dest].cell
 		_enter_room(dest, dungeon.arrival_position(entry_side, player.pos, PLAYER_RADIUS))
+		save_crash_snapshot()
 		return
 	var room = dungeon.rooms[dungeon.index]
 	if not room.cleared and not enemies.any(func(enemy: Enemy) -> bool: return enemy.hp > 0.0):
@@ -601,6 +1044,11 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 				_set_banner("门已开启", 1.3)
 		else:
 			_set_banner("门已开启", 1.3)
+		save_crash_snapshot()
+	else:
+		_crash_save_timer += dt
+		if _crash_save_timer >= CRASH_AUTOSAVE_INTERVAL:
+			save_crash_snapshot()
 
 func charge_lunge_offset() -> Vector2:
 	# 蓄力前踏到此刻，判定圆心相对原格位推出去的距离（世界像素）；没在蓄力就是零
@@ -812,16 +1260,19 @@ func _update_pickups(buy: bool) -> void:
 				selected = 0
 				pickups.remove_at(i)
 				mode = Mode.REWARD
+				save_crash_snapshot()
 				return
 			Pickup.REST:
 				player.hp = minf(player.max_hp, player.hp + 1.0)
 				notice.emit(player.pos, "回复 1 点生命", Color.PALE_GREEN)
 				pickups.remove_at(i)
+				save_crash_snapshot()
 			_:
 				if (buy or tapped) and player.coins >= pickup.price:
 					player.coins -= pickup.price
 					apply_item(item)
 					pickups.remove_at(i)
+					save_crash_snapshot()
 					notice.emit(pickup.pos, "%s 已装备" % Data.item(item).name, Color.PALE_GREEN)
 					return
 
@@ -830,7 +1281,7 @@ func apply_item(item: int) -> void:
 	var data := Data.item(item)
 	for mod: Dictionary in data.modifiers:
 		_apply_modifier(mod)
-	save_player_snapshot()
+	save_crash_snapshot()
 	notice.emit(player.pos, "获得 " + data.name, Color.PALE_GREEN)
 
 func _apply_modifier(mod: Dictionary) -> void:
@@ -977,6 +1428,7 @@ func _damage_egg(egg: Dungeon.Egg, direction := Vector2.RIGHT) -> void:
 			# 大蜘蛛卵破了要一起清掉碰撞
 			dungeon.open_area(egg.area)
 			player.coins += 1
+		save_crash_snapshot()
 
 func _egg_blocks(position: Vector2, radius := PLAYER_RADIUS) -> bool:
 	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
@@ -1263,7 +1715,7 @@ func _gain_xp(amount: float) -> void:
 	if player.level >= MAX_LEVEL:
 		player.xp = player.xp_need
 	if leveled:
-		save_player_snapshot()
+		save_crash_snapshot()
 
 # 任意一侧血脉气息达到阈值即觉醒对应血脉（不再看等级）
 func _auto_branch() -> int:
@@ -1290,6 +1742,7 @@ func _start_event() -> void:
 	event_pick = 0
 	mode = Mode.EVENT
 	_set_banner("奇遇", 1.2)
+	save_crash_snapshot()
 
 func _resolve_event(pick: int) -> void:
 	if event_index < 0:
@@ -1314,7 +1767,7 @@ func _resolve_event(pick: int) -> void:
 	notice.emit(player.pos, str(opt.fx), Color(1.0, 0.86, 0.52))
 	if float(opt.xp) > 0.0:
 		_gain_xp(float(opt.xp))
-	save_player_snapshot()
+	save_crash_snapshot()
 
 func _take_branch(choice: int, auto := false) -> void:
 	player.branch = choice
@@ -1326,7 +1779,7 @@ func _take_branch(choice: int, auto := false) -> void:
 		player.wave_width += 0.03 * meta.level_of("D2")
 	_apply_branch_growth()
 	mode = Mode.PLAY
-	save_player_snapshot()
+	save_crash_snapshot()
 	var name_text := "龙族血脉" if choice == BRANCH_DRAGON else "魔族后裔"
 	if auto:
 		_set_banner("血脉觉醒 · " + name_text, 2.8)

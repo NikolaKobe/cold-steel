@@ -4,6 +4,7 @@ const Main = preload("res://Main.tscn")
 const Run = preload("res://run.gd")
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
+const Meta = preload("res://meta.gd")
 
 var failures := 0
 
@@ -481,24 +482,28 @@ func _test() -> void:
 	await process_frame
 	scene.free()
 
-	# 死亡/通关/结束游戏后，本局角色（等级/道具/血脉）必须清空；只保留余烬与局外成长
+	# 死亡/通关/暂停结束游戏/PC 主动关窗，必须清空崩溃恢复快照并结算局外余烬；下次开局永远从 Lv.1 + 局外属性开始
 	var death_run := Run.new()
 	death_run.meta.persist = false
 	death_run.meta.reset_all()
 	death_run.meta.ember = 10
+	death_run.meta.levels["G2"] = 1
 	death_run.start(77)
 	death_run.enemies.clear()
 	death_run.player.level = 9
 	death_run.player.branch = Run.BRANCH_DRAGON
 	death_run.player.inventory.append(0)
+	death_run.ember_gained = 10
 	death_run.player.hp = 0.0
 	death_run.player.death_time = 1.2
 	death_run.tick(0.016, Vector2.ZERO, death_run.player.pos + Vector2.RIGHT, false, false, false, false, false, 0)
 	_check(death_run.mode == Run.Mode.OVER, "Death should enter OVER mode")
-	_check(not death_run.meta.has_player_save(), "Death must clear the run character snapshot")
-	death_run.start(78, -1, true)
+	_check(not death_run.meta.has_crash_run(), "Death must clear the crash recovery snapshot")
+	_check(death_run.meta.ember == 15, "Death should settle 50%% of earned ember into meta")
+	death_run.start(78)
 	_check(death_run.player.level == 1 and death_run.player.branch == 0
-		and death_run.player.inventory.is_empty(), "Re-entering dungeon after death must start a fresh Lv.1 character")
+		and death_run.player.inventory.is_empty() and is_equal_approx(death_run.player.max_hp, 4.0),
+		"Re-entering dungeon after death must start a fresh Lv.1 character with meta bonuses only")
 
 	var abandon_run := Run.new()
 	abandon_run.meta.persist = false
@@ -508,11 +513,13 @@ func _test() -> void:
 	abandon_run.player.level = 8
 	abandon_run.player.branch = Run.BRANCH_DEMON
 	abandon_run.player.inventory.append(1)
+	abandon_run.ember_gained = 8
 	abandon_run.mode = Run.Mode.PAUSE
 	abandon_run.end_run()
-	_check(abandon_run.mode == Run.Mode.TITLE and not abandon_run.meta.has_player_save(),
-		"Abandoning a run must clear the run character snapshot")
-	abandon_run.start(80, -1, true)
+	_check(abandon_run.mode == Run.Mode.TITLE and not abandon_run.meta.has_crash_run(),
+		"Abandoning a run from pause must clear the crash recovery snapshot")
+	_check(abandon_run.meta.ember == 4, "Abandoning a run should settle 50%% ember into meta")
+	abandon_run.start(80)
 	_check(abandon_run.player.level == 1 and abandon_run.player.branch == 0 and abandon_run.player.inventory.is_empty(),
 		"Re-entering dungeon after abandoning must start a fresh character")
 
@@ -526,20 +533,175 @@ func _test() -> void:
 	win_run.player.inventory.append(2)
 	win_run.dungeon.depth = win_run.dungeon.floor_count() - 1
 	win_run.next_floor()
-	_check(win_run.mode == Run.Mode.WIN and not win_run.meta.has_player_save(),
-		"Winning a run must clear the run character snapshot")
-	win_run.start(82, -1, true)
+	_check(win_run.mode == Run.Mode.WIN and not win_run.meta.has_crash_run(),
+		"Winning a run must clear the crash recovery snapshot")
+	win_run.start(82)
 	_check(win_run.player.level == 1 and win_run.player.branch == 0 and win_run.player.inventory.is_empty(),
 		"Re-entering dungeon after winning must start a fresh character")
 
+	# PC 主动关窗（NOTIFICATION_WM_CLOSE_REQUEST）：视为退出游戏，清空崩溃恢复快照并结算余烬
+	var close_scene := Main.instantiate()
+	root.add_child(close_scene)
+	await process_frame
+	close_scene.run.meta.persist = false
+	close_scene.run.meta.reset_all()
+	close_scene.run.start(83)
+	close_scene.run.player.level = 6
+	close_scene.run.ember_gained = 6
+	close_scene._notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	_check(not close_scene.run.meta.has_crash_run() and close_scene.run.mode == Run.Mode.TITLE
+		and close_scene.run.meta.ember == 3,
+		"PC window close during active run must quit, clear crash snapshot, and settle ember")
+	close_scene.free()
+
+	# 旧存档中即使残留 "player" 字段或 hp<=0 的 crash_run，也不得复活或跨局继承
 	var legacy_run := Run.new()
 	legacy_run.meta.persist = false
 	legacy_run.meta.reset_all()
-	legacy_run.meta.player_data = {"hp": 0.0, "level": 14, "branch": 1, "inventory": [0, 1, 2]}
-	_check(not legacy_run.restore_player_from_save() and not legacy_run.meta.has_player_save()
+	legacy_run.meta.crash_run = {"dungeon": {"rooms": [{}]}, "player": {"hp": 0.0, "level": 14, "branch": 1, "inventory": [0, 1, 2]}}
+	_check(not legacy_run.restore_from_crash_save() and not legacy_run.meta.has_crash_run()
 		and legacy_run.player.level == 1 and legacy_run.player.branch == 0,
-		"Legacy dead player snapshot must not be revived on load")
+		"Dead crash recovery snapshot must not be revived on load")
+
+	# 完整崩溃恢复 JSON 往返测试：玩家/楼层/房间清理进度/卵/拾取物/敌人/弹幕/剑气/RNG 状态完全一致
+	var crash_src := Run.new()
+	crash_src.meta.persist = false
+	crash_src.meta.reset_all()
+	crash_src.start(12345, 1) # 蛛巢深渊，含卵
+	crash_src.player.level = 7
+	crash_src.player.xp = 9.5
+	crash_src.player.coins = 42
+	crash_src.player.hp = 2.0
+	crash_src.player.max_hp = 5.0
+	crash_src.player.damage = 1.65
+	crash_src.player.pos = Vector2(312.5, 244.25)
+	crash_src.player.aim = 0.75
+	crash_src.player.branch = Run.BRANCH_DRAGON
+	crash_src.player.inventory.assign([0, 2])
+	crash_src.kills = 11
+	crash_src.combo = 4
+	crash_src.combo_time = 2.2
+	crash_src.time = 63.5
+	crash_src.ember_gained = 14
+	var cur_room: Dungeon.Room = crash_src.dungeon.rooms[crash_src.dungeon.index]
+	cur_room.visited = true
+	cur_room.cleared = false
+	cur_room.spawned = true
+	cur_room.pickups.append({"item": 1, "pos": Vector2(400.0, 260.0), "price": 15})
+	if crash_src.dungeon.rooms.size() > 1:
+		crash_src.dungeon.rooms[1].visited = true
+		crash_src.dungeon.rooms[1].cleared = true
+	var test_egg := Dungeon.Egg.new()
+	test_egg.pos = Vector2(220.0, 210.0)
+	test_egg.area = Rect2i(3, 3, 2, 2)
+	test_egg.hp = 0
+	test_egg.broken = true
+	cur_room.eggs.append(test_egg)
+	crash_src.dungeon.open_area(test_egg.area)
+	crash_src.enemies.clear()
+	var e0 := crash_src.spawn_enemy(Run.EnemyType.CASTER, Vector2(510.0, 290.0))
+	e0.hp = e0.max_hp * 0.4
+	e0.telegraph = 0.25
+	var b0 := crash_src.spawn_bullet(Vector2(450.0, 270.0), 0.3, 160.0, 0.5, Color.CORAL)
+	b0.life = 2.1
+	var w0 := Run.Shot.new()
+	w0.pos = Vector2(360.0, 250.0)
+	w0.velocity = Vector2(300.0, 0.0)
+	w0.life = 0.8
+	w0.max_life = 1.2
+	w0.damage = 2.5
+	w0.charged = true
+	w0.hits.append(e0)
+	w0.egg_hits.append(test_egg)
+	crash_src.waves.append(w0)
+	crash_src.swing.active = true
+	crash_src.swing.move = 1
+	crash_src.swing.elapsed = 0.22
+	crash_src.swing.hits.append(e0)
+	crash_src.swing.egg_hits.append(test_egg)
+	crash_src.save_crash_snapshot()
+	var expected_rng_state := crash_src.rng.state
+	var expected_tiles := crash_src.dungeon.tiles.duplicate()
+
+	var encoded := JSON.stringify(crash_src.meta.crash_run)
+	var decoded = JSON.parse_string(encoded)
+	_check(typeof(decoded) == TYPE_DICTIONARY, "Crash snapshot must survive JSON round-trip")
+
+	var crash_dst := Run.new()
+	crash_dst.meta.persist = false
+	crash_dst.meta.reset_all()
+	crash_dst.meta.crash_run = decoded
+	_check(crash_dst.has_recoverable_crash_run(), "Valid crash snapshot must be detected as recoverable")
+	_check(crash_dst.restore_from_crash_save(), "Crash snapshot restore should succeed")
+	_check(crash_dst.rng.state == expected_rng_state, "RNG state must restore exactly")
+	_check(crash_dst.dungeon.depth == crash_src.dungeon.depth
+		and crash_dst.dungeon.index == crash_src.dungeon.index
+		and crash_dst.dungeon.theme == crash_src.dungeon.theme
+		and crash_dst.dungeon.tiles == expected_tiles
+		and crash_dst.dungeon.rooms.size() == crash_src.dungeon.rooms.size(),
+		"Dungeon layout, depth, room index and tiles must restore exactly")
+	_check(crash_dst.player.level == 7 and is_equal_approx(crash_dst.player.hp, 2.0)
+		and crash_dst.player.coins == 42 and crash_dst.player.branch == Run.BRANCH_DRAGON
+		and crash_dst.player.pos.distance_to(Vector2(312.5, 244.25)) < 0.01
+		and crash_dst.player.inventory == crash_src.player.inventory,
+		"Player position, stats, branch and inventory must restore exactly")
+	_check(crash_dst.kills == 11 and crash_dst.combo == 4 and crash_dst.ember_gained == 14
+		and is_equal_approx(crash_dst.time, 63.5),
+		"Run counters and gained ember must restore exactly")
+	var dst_room: Dungeon.Room = crash_dst.dungeon.rooms[crash_dst.dungeon.index]
+	_check(not dst_room.cleared and dst_room.spawned and dst_room.pickups.size() == cur_room.pickups.size()
+		and dst_room.eggs.size() == cur_room.eggs.size() and dst_room.eggs.back().broken,
+		"Room clear flags, pickups and broken egg state must restore exactly")
+	if crash_dst.dungeon.rooms.size() > 1:
+		_check(crash_dst.dungeon.rooms[1].visited and crash_dst.dungeon.rooms[1].cleared,
+			"Other room visited/cleared flags must restore exactly")
+	_check(crash_dst.enemies.size() == 1 and is_equal_approx(crash_dst.enemies[0].hp, e0.hp)
+		and is_equal_approx(crash_dst.enemies[0].telegraph, 0.25)
+		and crash_dst.bullets.size() == 1 and is_equal_approx(crash_dst.bullets[0].life, 2.1),
+		"Enemies and bullets in current room must restore exactly")
+	_check(crash_dst.waves.size() == 1 and crash_dst.waves[0].hits.size() == 1
+		and crash_dst.waves[0].hits[0] == crash_dst.enemies[0]
+		and crash_dst.waves[0].egg_hits.size() == 1
+		and crash_dst.waves[0].egg_hits[0] == dst_room.eggs.back(),
+		"Wave hit references to enemies and eggs must restore accurately")
+	_check(crash_dst.swing.active and crash_dst.swing.move == 1
+		and crash_dst.swing.hits.size() == 1 and crash_dst.swing.hits[0] == crash_dst.enemies[0],
+		"Active swing state and hit references must restore accurately")
+
+	# 放弃中断对局：清空快照并按 50% 结算快照内已得余烬
+	crash_dst.abandon_crash_run()
+	_check(not crash_dst.meta.has_crash_run() and crash_dst.meta.ember == 7 and crash_dst.player.level == 1,
+		"Abandoning a crash snapshot must clear it, settle 50%% ember, and reset player to Lv.1")
+
+	# 磁盘端到端测试：写入槽位 3 后检查 read_slot_summary 与旧 "player" 忽略逻辑，测完清理临时槽位
+	var tmp_meta := Meta.new(2)
+	var slot3_path := tmp_meta.current_path()
+	var backup_existed := FileAccess.file_exists(slot3_path)
+	var backup_text := FileAccess.get_file_as_string(slot3_path) if backup_existed else ""
+	var disk_run := Run.new()
+	disk_run.meta.set_slot(2)
+	disk_run.meta.persist = true
+	disk_run.meta.reset_all()
+	disk_run.meta.ember = 20
+	disk_run.start(999, 0)
+	disk_run.player.level = 5
+	disk_run.save_crash_snapshot()
+	var summary := Meta.read_slot_summary(2)
+	_check(bool(summary.get("exists", false)) and bool(summary.get("has_crash_run", false))
+		and int(summary.get("crash_level", 0)) == 5 and int(summary.get("ember", 0)) == 20,
+		"Slot summary should report valid crash recovery metadata")
+	disk_run.quit_active_run()
+	var summary_after := Meta.read_slot_summary(2)
+	_check(bool(summary_after.get("exists", false)) and not bool(summary_after.get("has_crash_run", false)),
+		"Slot summary must clear crash flag after quitting active run")
+	if backup_existed:
+		var bf := FileAccess.open(slot3_path, FileAccess.WRITE)
+		if bf != null:
+			bf.store_string(backup_text)
+			bf.close()
+	else:
+		Meta.delete_slot(2)
 
 	if failures == 0:
-		print("PASS data_system_test: DataRegistry, items, enemies, moves, dungeon themes, Main scene")
+		print("PASS data_system_test: DataRegistry, items, enemies, moves, dungeon themes, Main scene, crash recovery")
 	quit(0 if failures == 0 else 1)
