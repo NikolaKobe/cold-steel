@@ -24,6 +24,17 @@ class Obstacle:
 		area = footprint
 		variant = art_variant
 
+	func to_save_dict() -> Dictionary:
+		return {
+			"area": [area.position.x, area.position.y, area.size.x, area.size.y],
+			"variant": variant,
+		}
+
+	static func from_save_dict(data: Dictionary) -> Obstacle:
+		var a = data.get("area", [0, 0, 0, 0])
+		var rect := Rect2i(int(a[0]), int(a[1]), int(a[2]), int(a[3])) if typeof(a) == TYPE_ARRAY and a.size() == 4 else Rect2i()
+		return Obstacle.new(rect, int(data.get("variant", 0)))
+
 class Egg:
 	var pos := Vector2.ZERO
 	var area := Rect2i()
@@ -34,6 +45,36 @@ class Egg:
 	var broken := false
 	var flash := 0.0
 	var break_time := 0.0
+
+	func to_save_dict() -> Dictionary:
+		return {
+			"pos": [pos.x, pos.y],
+			"area": [area.position.x, area.position.y, area.size.x, area.size.y],
+			"side": side,
+			"radius": radius,
+			"spin": spin,
+			"hp": hp,
+			"broken": broken,
+			"flash": flash,
+			"break_time": break_time,
+		}
+
+	static func from_save_dict(data: Dictionary) -> Egg:
+		var egg := Egg.new()
+		var p = data.get("pos", [0.0, 0.0])
+		if typeof(p) == TYPE_ARRAY and p.size() == 2:
+			egg.pos = Vector2(float(p[0]), float(p[1]))
+		var a = data.get("area", [0, 0, 0, 0])
+		if typeof(a) == TYPE_ARRAY and a.size() == 4:
+			egg.area = Rect2i(int(a[0]), int(a[1]), int(a[2]), int(a[3]))
+		egg.side = float(data.get("side", 76.0))
+		egg.radius = float(data.get("radius", 22.0))
+		egg.spin = float(data.get("spin", 0.0))
+		egg.hp = int(data.get("hp", 4))
+		egg.broken = bool(data.get("broken", false))
+		egg.flash = float(data.get("flash", 0.0))
+		egg.break_time = float(data.get("break_time", 0.0))
+		return egg
 
 class Room:
 	var cell: Vector2i
@@ -53,6 +94,83 @@ class Room:
 		cell = location
 		kind = room_kind
 
+	func to_save_dict() -> Dictionary:
+		var links_out: Array[int] = []
+		for link in links:
+			links_out.append(link)
+		var pickups_out: Array[Dictionary] = []
+		for pickup in pickups:
+			var pos: Vector2 = pickup.pos
+			pickups_out.append({
+				"item": int(pickup.item),
+				"pos": [pos.x, pos.y],
+				"price": int(pickup.get("price", 0)),
+			})
+		var obstacles_out: Array[Dictionary] = []
+		for obs in obstacles:
+			obstacles_out.append(obs.to_save_dict())
+		var decor_out: Array = []
+		for d in decor:
+			decor_out.append([d.x, d.y])
+		var eggs_out: Array[Dictionary] = []
+		for egg in eggs:
+			eggs_out.append(egg.to_save_dict())
+		return {
+			"cell": [cell.x, cell.y],
+			"kind": kind,
+			"links": links_out,
+			"visited": visited,
+			"cleared": cleared,
+			"spawned": spawned,
+			"pickups": pickups_out,
+			"obstacles": obstacles_out,
+			"decor": decor_out,
+			"eggs": eggs_out,
+			"eggs_rolled": eggs_rolled,
+			"variant": variant,
+		}
+
+	static func from_save_dict(data: Dictionary) -> Room:
+		var c = data.get("cell", [0, 0])
+		var cell_v := Vector2i(int(c[0]), int(c[1])) if typeof(c) == TYPE_ARRAY and c.size() == 2 else Vector2i.ZERO
+		var room := Room.new(cell_v, int(data.get("kind", Kind.FIGHT)))
+		var links_raw = data.get("links", [])
+		if typeof(links_raw) == TYPE_ARRAY:
+			for link in links_raw:
+				room.links.append(int(link))
+		room.visited = bool(data.get("visited", false))
+		room.cleared = bool(data.get("cleared", false))
+		room.spawned = bool(data.get("spawned", false))
+		room.eggs_rolled = bool(data.get("eggs_rolled", false))
+		room.variant = int(data.get("variant", 0))
+		var pickups_raw = data.get("pickups", [])
+		if typeof(pickups_raw) == TYPE_ARRAY:
+			for raw_p in pickups_raw:
+				if typeof(raw_p) == TYPE_DICTIONARY:
+					var pv = raw_p.get("pos", [CENTER.x, CENTER.y])
+					var pos_v := Vector2(float(pv[0]), float(pv[1])) if typeof(pv) == TYPE_ARRAY and pv.size() == 2 else CENTER
+					room.pickups.append({
+						"item": int(raw_p.get("item", 0)),
+						"pos": pos_v,
+						"price": int(raw_p.get("price", 0)),
+					})
+		var obs_raw = data.get("obstacles", [])
+		if typeof(obs_raw) == TYPE_ARRAY:
+			for raw_o in obs_raw:
+				if typeof(raw_o) == TYPE_DICTIONARY:
+					room.obstacles.append(Obstacle.from_save_dict(raw_o))
+		var decor_raw = data.get("decor", [])
+		if typeof(decor_raw) == TYPE_ARRAY:
+			for raw_d in decor_raw:
+				if typeof(raw_d) == TYPE_ARRAY and raw_d.size() == 2:
+					room.decor.append(Vector2i(int(raw_d[0]), int(raw_d[1])))
+		var eggs_raw = data.get("eggs", [])
+		if typeof(eggs_raw) == TYPE_ARRAY:
+			for raw_e in eggs_raw:
+				if typeof(raw_e) == TYPE_DICTIONARY:
+					room.eggs.append(Egg.from_save_dict(raw_e))
+		return room
+
 var rooms: Array[Room] = []
 var tiles := PackedByteArray()
 var index := 0
@@ -64,6 +182,56 @@ const CANONICAL_THEMES: Array[int] = [1, 0, 2, 3, 4, 5, 6]
 var theme_order: Array[int] = [1, 0, 0, 0, 2, 3, 4, 5, 6]
 var forced_start_theme := -1
 var map_seed := 0
+
+func to_save_dict() -> Dictionary:
+	var rooms_out: Array[Dictionary] = []
+	for room in rooms:
+		rooms_out.append(room.to_save_dict())
+	var order_out: Array[int] = []
+	for t in theme_order:
+		order_out.append(t)
+	return {
+		"index": index,
+		"depth": depth,
+		"theme": theme,
+		"door_open": door_open,
+		"theme_order": order_out,
+		"forced_start_theme": forced_start_theme,
+		"map_seed": str(map_seed),
+		"tiles": Marshalls.raw_to_base64(tiles),
+		"rooms": rooms_out,
+	}
+
+func from_save_dict(data: Dictionary) -> bool:
+	var rooms_raw = data.get("rooms", [])
+	if typeof(rooms_raw) != TYPE_ARRAY or rooms_raw.is_empty():
+		return false
+	rooms.clear()
+	for raw_r in rooms_raw:
+		if typeof(raw_r) == TYPE_DICTIONARY:
+			rooms.append(Room.from_save_dict(raw_r))
+	if rooms.is_empty():
+		return false
+	index = clampi(int(data.get("index", 0)), 0, rooms.size() - 1)
+	depth = maxi(0, int(data.get("depth", 0)))
+	theme = int(data.get("theme", 0))
+	door_open = bool(data.get("door_open", rooms[index].cleared))
+	forced_start_theme = int(data.get("forced_start_theme", -1))
+	map_seed = int(str(data.get("map_seed", "0")))
+	theme_order.clear()
+	var order_raw = data.get("theme_order", [])
+	if typeof(order_raw) == TYPE_ARRAY and not order_raw.is_empty():
+		for t in order_raw:
+			theme_order.append(int(t))
+	else:
+		theme_order.assign([1, 0, 0, 0, 2, 3, 4, 5, 6])
+	var raw_tiles := str(data.get("tiles", ""))
+	if not raw_tiles.is_empty():
+		tiles = Marshalls.base64_to_raw(raw_tiles)
+	if tiles.size() != SIZE.x * SIZE.y:
+		# 兼容异常缺失瓦片：按当前房间重算碰撞（保持已存障碍/卵状态）
+		enter(index)
+	return true
 
 func floor_count() -> int:
 	return maxi(theme_order.size(), BLOODSTONE_FLOORS - 1 + Data.theme_count())

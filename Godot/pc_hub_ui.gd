@@ -421,7 +421,7 @@ func _sub_labels() -> PackedStringArray:
 
 
 func _has_live_player() -> bool:
-	return in_run or (run != null and run.meta.has_player_save())
+	return in_run
 
 func _display_branch() -> int:
 	if _has_live_player() and run != null:
@@ -1027,10 +1027,10 @@ func _draw_top_left_stats() -> void:
 	# 六项核心属性（两列三行，带微缩像素图标与进度条）
 	var live := _has_live_player()
 	var dmg := int(round((p.damage if live else 1.0) * 100.0))
-	var aspd := int(round(((p.attack_speed if live else 1.0) + float(run.meta.level_of("M1")) * 0.015) * 100.0))
+	var aspd := int(round((p.attack_speed if live else 1.0) * 100.0))
 	var crit := int(round((p.crit if live else 0.1) * 100.0))
 	var spd := int(round((p.speed if live else 1.0) * 100.0))
-	var rch := int(round(((p.reach if live else 1.0) + float(run.meta.level_of("D2")) * 0.03) * 100.0))
+	var rch := int(round((p.reach if live else 1.0) * 100.0))
 	var life := int(round((p.lifesteal if live else 0.0) * 100.0))
 
 	var stats := [
