@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "id": "demon_heavy_chop",
+      "name": "重斩",
+      "damage": 22.0,
+      "cooldown": 0.78,
+      "arc": 150.0,
+      "arc_offset": -10.0,
+      "reach": 68.0,
+      "push": 130.0,
+      "duration": 0.7333,
+      "contact_start": 0.5909,
+      "contact_end": 0.7727,
+      "lunge": 72.0,
+      "level": 1,
+      "wave_release": 0.3
+    },
+    {
+      "id": "demon_heavy_sweep",
+      "name": "横扫",
+      "damage": 26.0,
+      "cooldown": 0.54,
+      "arc": 200.0,
+      "arc_offset": 20.0,
+      "reach": 70.0,
+      "push": 145.0,
+      "duration": 0.5,
+      "contact_start": 0.3333,
+      "contact_end": 0.6667,
+      "lunge": 78.0,
+      "level": 1,
+      "wave_release": 0.3
+    },
+    {
+      "id": "demon_heavy_thrust",
+      "name": "突刺",
+      "damage": 32.0,
+      "cooldown": 0.75,
+      "arc": 85.0,
+      "arc_offset": 0.0,
+      "reach": 96.0,
+      "push": 160.0,
+      "duration": 0.7,
+      "contact_start": 0.5238,
+      "contact_end": 0.8095,
+      "lunge": 115.0,
+      "level": 1,
+      "wave_release": 0.3
+    },
+    {
+      "id": "demon_heavy_slam",
+      "name": "坠月",
+      "damage": 48.0,
+      "cooldown": 1.9,
+      "arc": 220.0,
+      "arc_offset": 0.0,
+      "reach": 86.0,
+      "push": 210.0,
+      "duration": 1.8667,
+      "contact_start": 0.5179,
+      "contact_end": 0.6071,
+      "lunge": 44.0,
+      "level": 1,
+      "wave_release": 0.3
+    }
+  ]
+}

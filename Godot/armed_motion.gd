@@ -21,6 +21,8 @@ const TURN_SPEED_SCALE := 1.3
 # Quaternius UAL2 Sword_Regular 标准三连（右手持刀，已烘焙进主角同一骨架）：
 # 月斩→Regular_A（斜撩，14 帧）、横抹→Regular_B（横抹，17 帧）、剑气→Regular_C（大劈+低伏收势，61 帧）
 const ATTACKS: Array[StringName] = [&"Regular_A", &"Regular_B", &"Regular_C"]
+# 魔族专用重击四连（同骨架烘焙）：重斩→横扫→突刺→坠月（跃起下砸）
+const HEAVY_ATTACKS: Array[StringName] = [&"Heavy_A", &"Heavy_B", &"Heavy_C", &"Heavy_D"]
 const CHARGED_ATTACKS: Array[StringName] = [&"Charged_Left", &"Charged_Right"]
 const CHARGE_STAND := &"Charge_Stand"
 const CHARGE_STEPS: Array[StringName] = [&"Charge_Forward", &"Charge_Right", &"Charge_Back", &"Charge_Left"]
@@ -171,7 +173,12 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		var move := swing.move
 		var side := 0 if swing.direction < 0 else 1
 		var wave_move: int = Run.Data.move_index("wave")
-		clip = CHARGED_ATTACKS[side] if move == wave_move and swing.charged else ATTACKS[move]
+		if move == wave_move and swing.charged:
+			clip = CHARGED_ATTACKS[side]
+		elif run.player.branch == Run.BRANCH_DEMON:
+			clip = HEAVY_ATTACKS[clampi(move, 0, HEAVY_ATTACKS.size() - 1)]
+		else:
+			clip = ATTACKS[move]
 		if clip != _clip:
 			_swing_from = _heading
 		playback = run.swing_progress()
@@ -247,8 +254,8 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 			_sample = sample
 			_animation.seek(sample / SAMPLE_RATE, true)
 	elif attacking and run != null and not (run.swing.move == Run.Data.move_index("wave") and run.swing.charged):
-		# 三段动画按 30fps 逐帧踩点：进度 × moves.json 的时长，最后一帧停在收势姿态
-		playback_time = minf(playback * float(Run.Data.move(run.swing.move).duration), _clip_length)
+		# 三段/四连动画按 30fps 逐帧踩点：进度 × 当前招式时长，最后一帧停在收势姿态
+		playback_time = minf(playback * float(run.move_data(run.swing.move).duration), _clip_length)
 		_animation.seek(playback_time, true)
 	else:
 		_animation.seek(playback_time, true)

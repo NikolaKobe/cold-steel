@@ -301,6 +301,30 @@
   - 白天、黄昏对比截图：黄昏暖色亮边效果最好；白天太阳强，0.8 时头发边缘接近过曝，新增 `lighting.presets.*.rim_strength` 按时段覆盖，白天设为 `0.4`，黄昏和夜晚沿用 `0.8`。复跑 `data_system_test` 与 `hub_rim_capture --preset=day` 均 `PASS`，生成 `rim_compare_day.gif` / `rim_compare_dusk.gif`。
   - 待验证：Web（Compatibility）渲染下的表现。
 
+## 2026-12-21 · 魔族普攻改为重击四连 + 手机端购买改按「购买」键 + 构建 v1.75
+
+- 魔族重击四连：
+  - 新增 `Godot/data/demon_moves.json`：独立于基础三连的 4 段数据（重斩→横扫→突刺→坠月），`Godot/data_registry.gd` 新增 `demon_moves()` / `demon_move()` / `demon_move_index()` 读取并校验恰好 4 条；基础 `moves.json` 与凡刃/龙族三连不变。
+  - 将已验收的 `Heavy_A`（23 帧/0.733s）、`Heavy_B`（16 帧/0.5s）、`Heavy_C`（22 帧/0.7s）、`Heavy_D`（57 帧/1.867s，含 C→D 0.23s 衔接过渡与落地刀不插地修正）合入 `Godot/assets/swordsman-armed-idle.glb`（原文件备份 `/tmp/swordsman-armed-idle_v174.glb`），现共 30 个动画。
+  - `Godot/run.gd`：魔族普攻按 0..3 循环四连，伤害/冷却/命中窗口/范围/突进分别取自 `demon_moves.json`；魔族普攻全程不放剑气，第四段坠月命中窗口为 f29–f33；蓄力满仍只触发血怒。
+  - `Godot/armed_motion.gd`：魔族攻击按 `HEAVY_ATTACKS` 播放 Heavy_A/B/C/D，并按当前招式时长逐帧踩点；凡刃/龙族维持 `Regular_A/B/C`。
+  - `Godot/Main.gd`、`Godot/pc_hub_ui.gd`：战斗 HUD 与主城招式页在魔族时显示四连招式与说明。
+  - `Godot/katana_rig.gd`：经典显示兜底补齐第四段刀光参数并对索引做钳制，避免切回经典显示时第四招越界。
+- 手机端购买：
+  - `Godot/run.gd::_update_pickups`：商品不再因轻触成交；必须靠近到 `SHOP_BUY_RADIUS`（46px）内并触发购买输入；金币不足只提示「金币不足」，不扣款；门/宝箱/休整点仍保留轻触交互。
+  - `Godot/Main.gd`：靠近可购买商品时同步触屏按钮状态；按下已变形的攻击键只触发购买，不出刀、不触发确认；买完仍按住时等待松手后才能再次出刀。
+  - `Godot/touch_controls.gd`：攻击盘在靠近商品时变形为「购买」按钮，显示价格或「金币不足」；离开范围恢复为「斩」。
+  - `Godot/Main.gd::_draw_shop_hint`、`README.md`、`README.en.md`：更新手机端购买提示文案与操作说明。
+- 回归测试：
+  - `Godot/tests/data_system_test.gd`：新增魔族四连数据/时长/循环/无剑气断言，以及手机轻触不成交、靠近按购买成交、远离与金币不足不成交断言；PASS。
+  - `Godot/tests/demon_heavy_shop_test.gd`：xvfb OpenGL 下验证魔族四连实际播放 Heavy_A→B→C→D→A、剪辑时长与数据一致、无剑气，以及手机购买按钮变形/按下购买/不出刀/按住锁/金币不足/远离；PASS。
+  - `Godot/tests/migration_smoke.gd`：PASS（22160 door checks）；`Godot/tests/armed_combat_scene.gd`：xvfb OpenGL 两条 PASS。
+- 构建 v1.75（Android versionCode 76 / versionName 1.75；Windows 1.75.0.0）：
+  - `apk/冷刃回廊.apk`：79,640,162B，md5 `38a3e68b1cb916c458e76d390638c463`，aapt2 确认 versionCode 76 / versionName 1.75，已含 `assets/data/demon_moves.json` 与新主角 GLB 导入产物；已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：156,249,544B，md5 `ea88f85cfa66e743d9acbe057484c69b`，文件/产品版本均为 1.75.0.0，已含 `demon_moves.json`。
+  - v1.74 备份：`/tmp/冷刃回廊_v174.apk`、`/tmp/冷刃回廊_v174.exe`；未在安卓真机与 Windows 实机试玩。
+
+
 ## 2026-12-20 · 修复阵亡后重进副本继承上一局角色状态 + 构建 v1.74（未提交）
 
 - 问题：3 槽位存档上线后，角色快照（等级/经验/道具/血脉/属性）会随槽位持久化；`Main.gd` 开局后把 `pending_restore_player` 保持为 `true`，之后每次从主城进副本都会 `restore_player_from_save()`；阵亡/通关/结束游戏时也只 `save_player_snapshot()` 而未清空，导致死后重进副本继承上一局角色。

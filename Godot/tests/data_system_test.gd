@@ -247,6 +247,71 @@ func _test() -> void:
 	run.damage_enemy(skill_target, 5.0, Vector2.ZERO, false, false)
 	_check(is_equal_approx(run.player.breath_demon, 1.0), "Non-basic kill must not grant demon breath")
 
+	# 魔族重击四连独立数据表：4 段循环、第三段不再放剑气、第四段为长收招跃起下砸
+	_check(Data.demon_moves().size() == 4, "Expected 4 demon moves in demon_moves.json")
+	_check(Data.demon_move_index("demon_heavy_slam") == 3, "demon_heavy_slam index mismatch")
+	for dm in Data.demon_moves():
+		_check(int(dm.level) == 1, "Demon move %s must be unlocked from Lv.1" % dm.id)
+	_check(absf(float(Data.demon_move(0).duration) - 22.0 / 30.0) < 0.001, "Demon Heavy_A duration must match 23 frames @30fps")
+	_check(absf(float(Data.demon_move(3).duration) - 56.0 / 30.0) < 0.001, "Demon Heavy_D duration must match 57 frames @30fps")
+	var demon_run := Run.new()
+	demon_run.meta.persist = false
+	demon_run.meta.levels = {}
+	demon_run.start(13)
+	demon_run.enemies.clear()
+	demon_run.player.level = 12
+	demon_run.player.branch = Run.BRANCH_DEMON
+	for i in 4:
+		demon_run.waves.clear()
+		demon_run.start_swing(i)
+		_check(demon_run.swing.move == i and demon_run.player.next_move == (i + 1) % 4,
+			"Demon combo must cycle 0..3 at move %d" % i)
+		var dmove: Dictionary = Data.demon_move(i)
+		demon_run.swing.elapsed = dmove.duration * (float(dmove.contact_start) + 0.02)
+		demon_run.update_swing(0.0)
+		_check(demon_run.waves.is_empty(), "Demon heavy combo must not emit a wave at move %d" % i)
+	var normal_run2 := Run.new()
+	normal_run2.meta.persist = false
+	normal_run2.meta.levels = {}
+	normal_run2.start(14)
+	normal_run2.player.branch = 0
+	normal_run2.start_swing(2)
+	_check(normal_run2.player.next_move == 0 and normal_run2.combo_move_count() == 3,
+		"Non-demon combo must stay on the base 3-move cycle")
+
+	# 手机购买：轻触商品不再成交；必须靠近并触发购买输入；金币不足不扣款
+	var shop_run := Run.new()
+	shop_run.meta.persist = false
+	shop_run.meta.levels = {}
+	shop_run.start(15)
+	shop_run.enemies.clear()
+	shop_run.dungeon.rooms[shop_run.dungeon.index].pickups.clear()
+	shop_run.mode = Run.Mode.PLAY
+	shop_run.player.coins = 12
+	var shop_pos := shop_run.player.pos + Vector2(20.0, 0.0)
+	shop_run._add_pickup(0, shop_pos, 5)
+	_check(not shop_run.nearby_shop_pickup().is_empty(), "Nearby shop pickup must be detected for the buy button")
+	shop_run.buy_target = shop_pos
+	shop_run._update_pickups(false)
+	_check(shop_run.player.coins == 12 and shop_run.player.inventory.is_empty()
+		and not shop_run.dungeon.rooms[shop_run.dungeon.index].pickups.is_empty(),
+		"Tap target must not buy a shop item on mobile anymore")
+	shop_run._update_pickups(true)
+	_check(shop_run.player.coins == 7 and shop_run.player.inventory.has(0)
+		and shop_run.dungeon.rooms[shop_run.dungeon.index].pickups.is_empty(),
+		"Pressing buy near a shop item must purchase it")
+	shop_run._add_pickup(1, shop_run.player.pos + Vector2(120.0, 0.0), 5)
+	_check(shop_run.nearby_shop_pickup().is_empty(), "Far shop pickup must not show the buy button")
+	shop_run._update_pickups(true)
+	_check(shop_run.player.coins == 7 and shop_run.player.inventory.size() == 1,
+		"Pressing buy far away must not purchase")
+	shop_run.dungeon.rooms[shop_run.dungeon.index].pickups.clear()
+	shop_run._add_pickup(1, shop_run.player.pos + Vector2(10.0, 0.0), 99)
+	shop_run._update_pickups(true)
+	_check(shop_run.player.coins == 7 and shop_run.player.inventory.size() == 1
+		and not shop_run.dungeon.rooms[shop_run.dungeon.index].pickups.is_empty(),
+		"Insufficient coins must not buy the item")
+
 	# 血脉觉醒后的层不再生成奇遇房
 	run.dungeon.generate(0, run.rng, false)
 	var no_event := true

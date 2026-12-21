@@ -90,6 +90,7 @@ var _hub_return_pos := Vector3.ZERO
 var _hub_return_facing := "front"
 var pause_confirm_action := "" # ""=常规暂停, "city"=确认返回主城, "title"=确认结束游戏
 var touch: Control = null
+var _touch_buy_hold := false   ## 手机买完东西后仍按住攻击键时，等松手再允许出刀
 var meta_msg := ""
 var boot_guard := 0.3
 ## 安卓系统返回键（project.godot 关了 quit_on_go_back）：标题页退出游戏，其余当作暂停 / 返回
@@ -254,11 +255,19 @@ func _physics_process(dt: float) -> void:
 	if touch != null:
 		touch.ui_mode = run.mode != Run.Mode.PLAY and not city_free
 		touch.city_mode = city_free
+		_sync_touch_buy_button()
 		if touch.move_vec != Vector2.ZERO:
 			movement = touch.move_vec
+		if not touch.attack_held:
+			_touch_buy_hold = false
 		if touch.attack_pressed:
-			confirm = true
-		if touch.attack_held:
+			# 靠近商品时攻击键已变形为「购买」按钮：按下只购买，不出刀、不触发其他确认
+			if touch.buy_mode:
+				buy = true
+				_touch_buy_hold = true
+			elif not _touch_buy_hold:
+				confirm = true
+		if touch.attack_held and not touch.buy_mode and not _touch_buy_hold:
 			attack = true
 		if touch.pause_pressed:
 			pause = true
@@ -486,12 +495,26 @@ func _physics_process(dt: float) -> void:
 		dash_pressed, dash_held, charge_held)
 	_sync_pc_title_scale_mode()
 	if touch != null:
+		_sync_touch_buy_button()
 		touch.clear_frame()
 	var room_changed := previous_room_revision != run.room_revision
 	if room_changed:
 		combat_feedback.clear()
 	if simulation_dt > 0.0 or room_changed or run.mode != Run.Mode.PLAY:
 		battlefield.update_walk_animation(previous_room_revision)
+
+
+func _sync_touch_buy_button() -> void:
+	if touch == null:
+		return
+	var shop: Dictionary = run.nearby_shop_pickup()
+	touch.buy_mode = not shop.is_empty()
+	if touch.buy_mode:
+		touch.buy_price = int(shop.get("price", 0))
+		touch.buy_affordable = run.player.coins >= touch.buy_price
+	else:
+		touch.buy_price = 0
+		touch.buy_affordable = true
 
 
 func _keyboard_attack_pressed() -> bool:
@@ -679,22 +702,19 @@ func _draw_minimap() -> void:
 			hud.draw_rect(rect.grow(2), TEXT, false, 1)
 
 func _draw_moves() -> void:
-	var moves := Data.moves()
+	var demon: bool = run.player.branch == Run.BRANCH_DEMON
+	var moves := Data.demon_moves() if demon else Data.moves()
 	for i in moves.size():
 		var move: Dictionary = moves[i]
 		var rect := Rect2(219 + i * 133, 550, 124, 33)
 		var unlocked: bool = run.player.level >= move.level
 		var active := unlocked and run.swing.active and run.swing.move == i
-		# 第三式「剑气·大劈」按血脉换名字；前两式（月斩 / 横抹）全血脉通用
+		# 魔族四连用 demon_moves.json 的招式名；龙族保留第三式「龙吟剑气」改名
 		var name: String = move.name
-		var sealed := false
-		if i == Data.move_index("wave"):
-			if run.player.branch == Run.BRANCH_DEMON:
-				name = "血怒大劈"
-			elif run.player.branch == Run.BRANCH_DRAGON:
-				name = "龙吟剑气"
+		if not demon and i == Data.move_index("wave") and run.player.branch == Run.BRANCH_DRAGON:
+			name = "龙吟剑气"
 		_panel(rect, CYAN if active else EDGE)
-		_label(name, rect.position + Vector2(11, 22), 16, TEXT if unlocked and not sealed else MUTED.darkened(0.32))
+		_label(name, rect.position + Vector2(11, 22), 16, TEXT if unlocked else MUTED.darkened(0.32))
 		_label("Lv.%d" % move.level, rect.position + Vector2(79, 22), 12, CYAN if active else MUTED)
 
 func _draw_shop_hint() -> void:
@@ -715,7 +735,12 @@ func _draw_shop_hint() -> void:
 	var data: Dictionary = Data.item(best.item)
 	var affordable: bool = run.player.coins >= best.price
 	var text := "%s　%s　%d 金币" % [data.name, data.effect, best.price]
-	if affordable:
+	if touch != null:
+		if best_distance < Run.SHOP_BUY_RADIUS:
+			text += "　按右下「购买」键" if affordable else "　金币不足"
+		else:
+			text += "　靠近后购买"
+	elif affordable:
 		text += "　轻触购买"
 	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 38.0
 	_panel(Rect2(480.0 - width * 0.5, 464, width, 34), GOLD if affordable else EDGE)

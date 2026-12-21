@@ -13,6 +13,9 @@ static var _items_by_id: Dictionary = {}
 static var _moves: Array[Dictionary] = []
 static var _moves_by_id: Dictionary = {}
 
+static var _demon_moves: Array[Dictionary] = []
+static var _demon_moves_by_id: Dictionary = {}
+
 static var _enemies: Array[Dictionary] = []
 static var _enemies_by_id: Dictionary = {}
 static var _enemy_scaling: Dictionary = {}
@@ -98,6 +101,22 @@ static func move_by_id(id: String) -> Dictionary:
 static func move_index(id: String) -> int:
 	_ensure_loaded()
 	return int(_moves_by_id.get(id, -1))
+
+
+## 魔族重击四连独立于基础三连：索引 0..3 对应 Heavy_A/B/C/D（突刺仍是第三段但不再放剑气）。
+static func demon_moves() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _demon_moves
+
+
+static func demon_move(index: int) -> Dictionary:
+	_ensure_loaded()
+	return _demon_moves[index]
+
+
+static func demon_move_index(id: String) -> int:
+	_ensure_loaded()
+	return int(_demon_moves_by_id.get(id, -1))
 
 
 static func enemies() -> Array[Dictionary]:
@@ -258,6 +277,7 @@ static func _ensure_loaded() -> void:
 	_errors = PackedStringArray()
 	_load_materials()
 	_load_moves()
+	_load_demon_moves()
 	_load_items()
 	_load_enemies()
 	_load_dungeon()
@@ -284,33 +304,53 @@ static func _read_json(filename: String) -> Dictionary:
 static func _load_moves() -> void:
 	_moves.clear()
 	_moves_by_id.clear()
-	var root := _read_json("moves.json")
-	var raw_list: Array = root.get("moves", [])
+	var raw_list: Array = _read_json("moves.json").get("moves", [])
 	for i in raw_list.size():
 		var raw: Dictionary = raw_list[i]
 		var id := str(raw.get("id", ""))
 		if id.is_empty() or _moves_by_id.has(id):
 			_errors.append("Invalid or duplicate move id at index %d" % i)
 			continue
-		var entry := {
-			"index": _moves.size(),
-			"id": id,
-			"name": str(raw.get("name", id)),
-			"damage": float(raw.get("damage", 0.0)),
-			"cooldown": float(raw.get("cooldown", 0.5)),
-			"arc": float(raw.get("arc", 90.0)),
-			"arc_offset": float(raw.get("arc_offset", 0.0)),
-			"reach": float(raw.get("reach", 40.0)),
-			"push": float(raw.get("push", 0.0)),
-			"duration": float(raw.get("duration", 0.3)),
-			"contact_start": float(raw.get("contact_start", 0.1)),
-			"contact_end": float(raw.get("contact_end", 0.9)),
-			"lunge": float(raw.get("lunge", 0.0)),
-			"wave_release": float(raw.get("wave_release", 0.30)),
-			"level": int(raw.get("level", 1)),
-		}
+		var entry := _make_move_entry(raw, _moves.size(), id)
 		_moves_by_id[id] = _moves.size()
 		_moves.append(entry)
+
+
+static func _load_demon_moves() -> void:
+	_demon_moves.clear()
+	_demon_moves_by_id.clear()
+	var raw_list: Array = _read_json("demon_moves.json").get("moves", [])
+	if raw_list.size() != 4:
+		_errors.append("demon_moves.json must define exactly 4 moves (got %d)" % raw_list.size())
+	for i in raw_list.size():
+		var raw: Dictionary = raw_list[i]
+		var id := str(raw.get("id", ""))
+		if id.is_empty() or _demon_moves_by_id.has(id) or _moves_by_id.has(id):
+			_errors.append("Invalid or duplicate demon move id at index %d" % i)
+			continue
+		var entry := _make_move_entry(raw, _demon_moves.size(), id)
+		_demon_moves_by_id[id] = _demon_moves.size()
+		_demon_moves.append(entry)
+
+
+static func _make_move_entry(raw: Dictionary, index: int, id: String) -> Dictionary:
+	return {
+		"index": index,
+		"id": id,
+		"name": str(raw.get("name", id)),
+		"damage": float(raw.get("damage", 0.0)),
+		"cooldown": float(raw.get("cooldown", 0.5)),
+		"arc": float(raw.get("arc", 90.0)),
+		"arc_offset": float(raw.get("arc_offset", 0.0)),
+		"reach": float(raw.get("reach", 40.0)),
+		"push": float(raw.get("push", 0.0)),
+		"duration": float(raw.get("duration", 0.3)),
+		"contact_start": float(raw.get("contact_start", 0.1)),
+		"contact_end": float(raw.get("contact_end", 0.9)),
+		"lunge": float(raw.get("lunge", 0.0)),
+		"wave_release": float(raw.get("wave_release", 0.30)),
+		"level": int(raw.get("level", 1)),
+	}
 
 
 static func _load_items() -> void:
