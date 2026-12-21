@@ -24,32 +24,36 @@
     "max_radius_px": 5.0,
     "top_scale": 1.0,
     "bottom_scale": 1.4,
-    "vignette": 0.35
+    "vignette": 0.7,
+    "vignette_start": 0.05,
+    "chroma_px": 2.5,
+    "grain": 0.04
   },
   "lighting": {
-    "_doc": "P2.5 光影（桌面 Forward+；Web 回退 Compatibility 时体积雾、SSAO、SSIL、相机景深不生效，改用 post 的移轴模糊）。preset 选时段，可用命令行 -- --preset=<名> 覆盖。key 为主光（pitch 俯角、yaw 朝向：0 = 光往画面里打，正值向右偏；angular 为光源角直径，越大阴影越软；volumetric 为在雾里形成光束的强度）。fog 为体积雾（density 浓度、anisotropy 前向散射，越大逆光光束越亮）。lamp_scale / emit_scale 缩放路灯与自发光；shaft_alpha 为光束面片亮度，lamp_shadows 为路灯是否投影（有日光时关掉，免得两套影子方向打架）。beams 为局部光束：每组 shade 是地面上一片遮光范围（shape=canopy 为椭圆树冠影、rect 为整条矩形带），shaft_height 为光束面片顶端高度（从天上落下）；原文：每组 shade 是地面上一片「树冠阴影」（椭圆、边缘不规则），holes 是阴影里的光斑落点；代码沿主光方向把它们反推到 height 高的遮光板上（只投影、不显示），主光从洞里穿过体积雾形成光柱，同一条光线上再叠一道柔边光束面片。光束、光斑与所有阴影都由主光方向算出，方向始终一致。fog_box 为雾体积范围 [x0,y0,z0,x1,y1,z1]。surface 为每种贴图的法线强度与粗糙度（法线由贴图亮度实时生成）。dof 距离相对于镜头对焦距离 camera.distance。particles：box 为 [x0,y0,z0,x1,y1,z1]，rise 为上升速度，presets 留空表示所有时段都有。",
+    "_doc": "P2.5 光影（桌面 Forward+；Web 回退 Compatibility 时体积雾、SSAO、SSIL、相机景深不生效，改用 post 的移轴模糊）。preset 选时段，可用命令行 -- --preset=<名> 覆盖。key 为主光（pitch 俯角、yaw 朝向：0 = 光往画面里打，正值向右偏；angular 为光源角直径，越大阴影越软；volumetric 为在雾里形成光束的强度）。fog 为体积雾（density 浓度、anisotropy 前向散射，越大逆光光束越亮）。lamp_scale / emit_scale 缩放路灯与自发光；shaft_alpha 为光束面片亮度，lamp_shadows 为路灯是否投影（白天路灯不亮；黄昏、夜晚开着，路灯照到的柱子、长椅、人物都有影子，否则灯光会穿过物体）。emit_off 为熄灭的自发光贴图名（材质改受光、贴图乘 emit_off_tint 压暗），id 含这些名字的补光一起关掉。beams 为局部光束：每组 shade 是地面上一片遮光范围（shape=canopy 为椭圆树冠影、rect 为整条矩形带），shaft_height 为光束面片顶端高度（从天上落下）；原文：每组 shade 是地面上一片「树冠阴影」（椭圆、边缘不规则），holes 是阴影里的光斑落点；代码沿主光方向把它们反推到 height 高的遮光板上（只投影、不显示），主光从洞里穿过体积雾形成光柱，同一条光线上再叠一道柔边光束面片。光束、光斑与所有阴影都由主光方向算出，方向始终一致。fog_box 为雾体积范围 [x0,y0,z0,x1,y1,z1]。surface 为每种贴图的法线强度与粗糙度（法线由贴图亮度实时生成）。dof 距离相对于镜头对焦距离 camera.distance。particles：box 为 [x0,y0,z0,x1,y1,z1]，rise 为上升速度，presets 留空表示所有时段都有。",
     "preset": "dusk",
     "presets": {
       "night": {
+        "rim_strength": 0.3,
         "background": "#070a16",
         "ambient": [
-          "#34406a",
+          "#353a50",
           0.45
         ],
         "tonemap": "aces",
         "exposure": 1.05,
         "key": {
-          "color": "#a8bff5",
-          "energy": 1.1,
+          "color": "#c2cbe0",
+          "energy": 1.4,
           "pitch": 35.0,
-          "yaw": 60.0,
+          "yaw": 120.0,
           "angular": 1.2,
-          "volumetric": 2.0
+          "volumetric": 1.5
         },
         "fog": {
           "density": 0.02,
-          "albedo": "#8796c8",
-          "emission": "#0b1124",
+          "albedo": "#9a9eb2",
+          "emission": "#0d0f18",
           "emission_energy": 0.6,
           "anisotropy": 0.55
         },
@@ -61,49 +65,55 @@
         "grade": [
           1.0,
           1.1,
-          1.18
+          1.0
         ],
-        "lamp_scale": 1.25,
+        "lamp_scale": 2.0,
+        "lamp_range_scale": 1.4,
         "lamp_fog": 2.0,
         "emit_scale": 1.0,
-        "shaft_alpha": 0.1,
+        "shaft_alpha": 0.05,
         "volumetric_beams": true,
+        "beam_occluder": false,
+        "beam_groups": [1, 2],
+        "shaft_width_scale": 2.2,
+        "shaft_streak": 0.15,
         "lamp_shadows": true,
         "compat": {
-          "background": "#1c1a30",
-          "fog_color": "#3a4a78",
+          "background": "#1a1a22",
+          "fog_color": "#4a4e60",
           "fog_energy": 0.48,
           "sun_scatter": 0.1,
           "fog_density": 0.0025,
           "fog_height": 2.0,
           "fog_height_density": 0.05,
-          "shaft_alpha": 0.18,
+          "shaft_alpha": 0.06,
           "grade": [
-            0.9,
+            1.1,
             1.12,
-            1.15
+            1.0
           ]
         }
       },
       "dusk": {
+        "rim_strength": 0.35,
         "background": "#2e2640",
         "ambient": [
           "#6c6c9c",
-          0.9
+          1.1
         ],
         "tonemap": "aces",
         "exposure": 1.0,
         "key": {
           "color": "#ffc490",
-          "energy": 2.1,
+          "energy": 1.4,
           "pitch": 45.0,
-          "yaw": 70.0,
+          "yaw": 125.0,
           "angular": 2.0,
-          "volumetric": 5.0,
+          "volumetric": 2.0,
           "shadow_blur": 1.5
         },
         "fog": {
-          "density": 0.02,
+          "density": 0.01,
           "albedo": "#e8c8b8",
           "emission": "#140f22",
           "emission_energy": 0.15,
@@ -119,46 +129,47 @@
           1.06,
           1.05
         ],
-        "lamp_scale": 0.8,
+        "lamp_scale": 1.4,
         "lamp_fog": 1.2,
         "emit_scale": 0.85,
         "shaft_alpha": 0.08,
-        "volumetric_beams": true,
-        "lamp_shadows": false,
+        "volumetric_beams": false,
+        "lamp_shadows": true,
         "compat": {
           "background": "#4a3640",
           "fog_color": "#d8905a",
           "fog_energy": 0.64,
           "sun_scatter": 0.3,
-          "fog_density": 0.0025,
+          "fog_density": 0.00125,
           "fog_height": 2.0,
           "fog_height_density": 0.05,
           "shaft_alpha": 0.12,
           "grade": [
-            0.82,
+            0.9,
             1.15,
             1.25
           ]
         }
       },
       "day": {
+        "rim_strength": 0.15,
         "background": "#9fb6d6",
         "ambient": [
           "#9fb2d8",
           0.75
         ],
         "tonemap": "aces",
-        "exposure": 1.0,
+        "exposure": 0.85,
         "key": {
           "color": "#fff0d4",
-          "energy": 3.2,
+          "energy": 2.6,
           "pitch": 42.0,
           "yaw": 50.0,
           "angular": 1.4,
-          "volumetric": 1.6
+          "volumetric": 0.8
         },
         "fog": {
-          "density": 0.012,
+          "density": 0.006,
           "albedo": "#f2f4ff",
           "emission": "#000000",
           "emission_energy": 0.0,
@@ -177,22 +188,28 @@
         "lamp_scale": 0.0,
         "lamp_fog": 0.0,
         "emit_scale": 0.35,
-        "shaft_alpha": 0.12,
+        "emit_off": ["window", "lantern"],
+        "emit_off_tint": "#5a6070",
+        "shaft_alpha": 0.06,
         "volumetric_beams": true,
+        "beam_occluder": false,
+        "beam_groups": [1, 2],
+        "shaft_width_scale": 2.2,
+        "shaft_streak": 0.15,
         "lamp_shadows": false,
         "compat": {
           "background": "#8aa6c0",
           "fog_color": "#e8ecef",
-          "fog_energy": 0.72,
+          "fog_energy": 0.4,
           "sun_scatter": 0.2,
-          "fog_density": 0.002,
+          "fog_density": 0.001,
           "fog_height": 2.0,
           "fog_height_density": 0.04,
-          "shaft_alpha": 0.2,
+          "shaft_alpha": 0.05,
           "grade": [
-            0.84,
+            1.05,
             1.12,
-            1.15
+            1.22
           ]
         }
       }
@@ -575,8 +592,9 @@
     2.6
   ],
   "player_sprite": {
-    "_doc": "2D 像素序列帧主角（HD-2D）：每格 frame 纹素，脚底在最底行、水平居中；pixel_size 米/纹素，与环境贴图 20 纹素/米一致。表的行 = 动作（anims.*.row），列 = columns[朝向] × stride + 帧号。由 art/hub-city/sprite_pipeline（Qwen-Image 2.1 锚点 → MiniMax H3 首尾帧原地动作 → BiRefNet → 锁色板像素化）生成。walk_speed/run_speed 为米/秒，按住 Shift 奔跑。",
+    "_doc": "2D 像素序列帧主角（HD-2D）：每格 frame 纹素，脚底在最底行、水平居中；pixel_size 米/纹素（0.03125 即 32 纹素/米，低于环境贴图的 80 纹素/米，保持像素颗粒感）。表的行 = 动作（anims.*.row），列 = columns[朝向] × stride + 帧号。由 art/hub-city/sprite_pipeline（Qwen-Image 2.1 锚点 → MiniMax H3 首尾帧原地动作 → BiRefNet → 锁色板像素化）生成。walk_speed/run_speed 为米/秒，按住 Shift 奔跑。",
     "texture": "res://assets/hub_city/hero_sheet.png",
+    "normal_texture": "res://assets/hub_city/hero_sheet_n.png",
     "frame": [
       48,
       64
@@ -612,6 +630,7 @@
     },
     "fidgets": {
       "texture": "res://assets/hub_city/hero_fidget_sheet.png",
+      "normal_texture": "res://assets/hub_city/hero_fidget_sheet_n.png",
       "frame": [
         48,
         64
@@ -646,6 +665,13 @@
       "_doc": "主角投影：当前帧剪影压成半透明黑色铺在地面，沿主光方向投出（地面偏移 = 高度 × 水平分量 / 竖直分量），长度上限 max_len 倍身高；alpha 按时段主光强度缩放（主光 2.0 以上为满值，夜里月光减半）；剪影按人物正对太阳处理，侧光下才不会压成一条线。脚下 blob 暗斑保留做接触阴影。",
       "alpha": 0.8,
       "max_len": 1.6
+    },
+    "rim": {
+      "_doc": "主角轮廓光（shaders/hub_sprite_rim.gdshader）：按剪影外法线点亮朝灯一侧的边，灯在人物背后时最亮（strength 倍），侧光/顺光按 side 比例；width 为亮边纹素数，strength 为 0 关闭（回退普通受光精灵）。时段可用 lighting.presets.*.rim_strength 覆盖（白天太阳强，压到 0.4 防过曝）。normal_amount：伪法线（normal_texture / fidgets.normal_texture，由 art/hub-city/pseudo_normal.py --sheet 从精灵表自动生成，换表后需重跑）参与受光的程度，0 = 平面受光。",
+      "width": 1,
+      "strength": 0.8,
+      "side": 0.25,
+      "normal_amount": 1.0
     }
   },
   "walk_bounds": {
