@@ -173,6 +173,7 @@ var side_run_view := SubViewport.new()
 var side_run_active := false
 var armed_motion_enabled := true
 var armed_motion: ArmedMotion
+var skeleton_squad: SkeletonSquad
 
 func _ready() -> void:
 	texture_filter = TEXTURE_FILTER_NEAREST
@@ -244,6 +245,7 @@ func refresh(dt: float) -> void:
 				messages.remove_at(i)
 	_update_charge_slash(dt)
 	_refresh_armed_motion(dt)
+	_refresh_skeletons(dt)
 	_refresh_side_run()
 	queue_redraw()
 
@@ -264,6 +266,15 @@ func _refresh_armed_motion(dt: float) -> void:
 		armed_motion.update_pose(active, player_motion_heading, player_travel, walking, player.sprinting,
 			dt, run.blade_skin(), run, player_travel_heading, attack_grip)
 	player_travel = 0.0
+
+func _refresh_skeletons(dt: float) -> void:
+	if skeleton_squad == null:
+		if DisplayServer.get_name() == "headless" \
+			or not run.enemies.any(func(enemy: Run.Enemy) -> bool: return enemy.ai == "soldier"):
+			return
+		skeleton_squad = SkeletonSquad.new()
+		add_child(skeleton_squad)
+	skeleton_squad.refresh(run, dt if run.mode == Run.Mode.PLAY else 0.0)
 
 func _refresh_side_run() -> void:
 	var active := (armed_motion == null or not armed_motion.ready_to_draw) and walking and run.mode == Run.Mode.PLAY and run.player.hp > 0.0 \
@@ -1070,7 +1081,37 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 	# 烘焙时已带 1px 墨线描边，这里不再额外叠偏移半透明层（BOSS 放大后会被看成残影）
 	draw_texture_rect_region(tex, dest, source, tint)
 
+func _draw_soldier(enemy: Run.Enemy) -> bool:
+	var pos := enemy.pos
+	var r := enemy.radius
+	var foot := pos + Vector2(0, r * 0.6)
+	var alive := enemy.hp > 0.0
+	if alive and enemy.phase in [1, 2]:
+		# 前摇：扇形渐亮并从脚下推到最远处；出手瞬间整片闪一下
+		var melee: Dictionary = Data.enemy(enemy.type).melee
+		var progress: float = 1.0 if enemy.phase == 2 else 1.0 - enemy.phase_time / melee.windup
+		var fan := PackedVector2Array([pos])
+		for i in 13:
+			fan.append(pos + Vector2.from_angle(enemy.charge_angle + melee.arc * (i / 12.0 - 0.5)) * melee.reach * progress)
+		draw_colored_polygon(fan, Color(0.85, 0.41, 0.44, 0.34 if enemy.phase == 2 else 0.08 + 0.14 * progress))
+		draw_arc(pos, melee.reach, enemy.charge_angle - melee.arc * 0.5, enemy.charge_angle + melee.arc * 0.5,
+			16, Color(0.85, 0.41, 0.44, 0.55), 1.5, true)
+	var fade := 1.0 if alive else clampf(enemy.death / 0.3, 0.0, 1.0)
+	draw_ellipse_shadow(pos, r, 0.55 * fade)
+	var flash := clampf(enemy.hurt / 0.22, 0.0, 1.0) * 0.7
+	if skeleton_squad == null or not skeleton_squad.draw_enemy(self, enemy, foot,
+		Color(1.0 + flash, 1.0 + flash, 1.0 + flash, fade)):
+		return false
+	if alive and enemy.hp < enemy.max_hp:
+		var bar := Rect2(pos + Vector2(-r, -74), Vector2(r * 2, 3))
+		draw_rect(bar, Color("#100e17"))
+		bar.size.x *= enemy.hp / enemy.max_hp
+		draw_rect(bar, Data.enemy_color(enemy.type))
+	return true
+
 func _draw_enemy(enemy: Run.Enemy) -> void:
+	if enemy.ai == "soldier" and _draw_soldier(enemy):
+		return
 	if run.dungeon.theme == 1:
 		_draw_spider(enemy)
 		return

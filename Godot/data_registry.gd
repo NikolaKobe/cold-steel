@@ -396,9 +396,26 @@ static func _load_enemies() -> void:
 			"push_factor": float(raw.get("push_factor", 1.0)),
 			"sides": int(raw.get("sides", 5)),
 			"ai": str(raw.get("ai", "chaser")),
+			"death_time": float(raw.get("death_time", 0.45)),
+			"weapons": raw.get("weapons", []),
 		}
 		if not _materials_by_id.has(entry["hit_material"]):
 			_errors.append("Enemy '%s' references unknown hit_material '%s'" % [id, entry["hit_material"]])
+		if raw.has("melee"):
+			var melee: Dictionary = raw["melee"]
+			entry["melee"] = {
+				"reach": float(melee.get("reach", 0.0)),
+				"arc": deg_to_rad(float(melee.get("arc_degrees", 90.0))),
+				"windup": float(melee.get("windup", 0.0)),
+				"strike": float(melee.get("strike", 0.0)),
+				"recover": float(melee.get("recover", 0.0)),
+				"cooldown": float(melee.get("cooldown", 0.0)),
+			}
+			for key: String in ["reach", "windup", "strike", "recover"]:
+				if entry["melee"][key] <= 0.0:
+					_errors.append("Enemy '%s' melee.%s must be positive" % [id, key])
+		elif entry["ai"] == "soldier":
+			_errors.append("Enemy '%s' uses ai 'soldier' but has no melee block" % id)
 		if raw.has("split_spawn"):
 			entry["split_spawn"] = raw["split_spawn"]
 		_enemies_by_id[id] = _enemies.size()

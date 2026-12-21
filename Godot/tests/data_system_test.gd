@@ -19,13 +19,46 @@ func _check(condition: bool, description: String) -> void:
 		push_error(description)
 
 
+## 持械小怪：靠近 → 前摇锁向 → 扇形命中一次 → 收势；躲到扇形外不掉血，贴身不吃接触伤害
+func _test_soldier() -> void:
+	for dodge: bool in [false, true]:
+		var run := Run.new()
+		run.meta.persist = false
+		run.start(13)
+		run.enemies.clear()
+		run.player.pos = Dungeon.CENTER
+		run.player.hp = 3.0
+		run.player.max_hp = 3.0
+		run.player.invulnerable = 0.0
+		var enemy := run.spawn_enemy(Run.EnemyType.SKELETON, Dungeon.CENTER + Vector2(110, 0))
+		enemy.phase_time = 0.0
+		enemy.contact = 0.0
+		var phases: Array[int] = []
+		var hits := 0
+		var hp: float = run.player.hp
+		for i in 600:
+			run.player.invulnerable = 0.0
+			run.update_enemies(1.0 / 120.0)
+			if phases.is_empty() or phases[-1] != enemy.phase:
+				phases.append(enemy.phase)
+			if dodge and enemy.phase == 1:
+				run.player.pos = enemy.pos - Vector2.from_angle(enemy.charge_angle) * 24.0
+			if run.player.hp < hp:
+				hits += 1
+				_check(enemy.phase == 2, "Soldier dealt damage outside the strike phase")
+				hp = run.player.hp
+			if phases.size() == 5:
+				break
+		_check(phases == [0, 1, 2, 3, 0], "Soldier phase order is %s" % str(phases))
+		_check(hits == (0 if dodge else 1), "Soldier hits with dodge=%s: %d" % [dodge, hits])
+
 func _test() -> void:
 	Data.reload()
 	var errors := Data.validate()
 	_check(errors.is_empty(), "DataRegistry validation failed: %s" % ", ".join(errors))
 
 	_check(Data.items().size() == 9, "Expected 9 items in items.json")
-	_check(Data.enemies().size() == 8, "Expected 8 enemies in enemies.json")
+	_check(Data.enemies().size() == 9, "Expected 9 enemies in enemies.json")
 	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
 	_check(Data.materials().size() == 7, "Expected 7 materials in materials.json")
@@ -49,6 +82,8 @@ func _test() -> void:
 	_check(Data.has_item_art(Data.item_index("frost_jade")), "frost_jade should have art_cell")
 	_check(Data.item_art_cell(Data.item_index("frost_jade")) == Vector2i(0, 4), "frost_jade art_cell mismatch")
 	_check(Data.enemy_index("boss") == Run.EnemyType.BOSS, "boss index mismatch")
+	_check(Data.enemy_index("skeleton") == Run.EnemyType.SKELETON, "skeleton index mismatch")
+	_test_soldier()
 	_check(Data.move_index("wave") == 2, "wave move index mismatch")
 	_check(Data.theme_boss_name(0) == "屠夫" and Data.theme_boss_name(1) == "卵囊母蛛", "boss_name mismatch")
 

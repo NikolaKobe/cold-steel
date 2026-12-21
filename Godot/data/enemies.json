@@ -130,6 +130,31 @@
       "push_factor": 1.0,
       "sides": 5,
       "ai": "chaser"
+    },
+    {
+      "id": "skeleton",
+      "name": "骷髅剑盾兵",
+      "radius": 13.0,
+      "hp": 34.0,
+      "speed": 46.0,
+      "damage": 0.75,
+      "xp": 5,
+      "color": "#d8cba4",
+      "armored": true,
+      "hit_material": "bone",
+      "push_factor": 0.7,
+      "sides": 6,
+      "ai": "soldier",
+      "death_time": 1.2,
+      "weapons": ["sword", "shield"],
+      "melee": {
+        "reach": 54.0,
+        "arc_degrees": 110.0,
+        "windup": 0.55,
+        "strike": 0.14,
+        "recover": 0.5,
+        "cooldown": 0.7
+      }
     }
   ],
   "spawn_pool": [

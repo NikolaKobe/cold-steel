@@ -44,7 +44,7 @@ const CHARGED_SWING_DURATION := 0.52
 const HIT_FLASH_DURATION := 0.36
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
-enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI }
+enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON }
 enum Pickup { GATE = -3, CHEST = -2, REST = -1 }
 
 class Player:
@@ -1844,6 +1844,7 @@ func spawn_enemy(type: EnemyType, position: Vector2) -> Enemy:
 	enemy.max_hp = def.hp * (1.0 + scaling.hp_per_depth * dungeon.depth)
 	enemy.hp = enemy.max_hp
 	enemy.speed = def.speed * (1.0 + scaling.speed_per_depth * dungeon.depth)
+	enemy.death = def.death_time
 	enemy.damage = minf(scaling.damage_cap, def.damage * (1.0 + scaling.damage_per_depth * dungeon.depth))
 	enemy.contact = rng.randf_range(0.0, 0.4)
 	enemy.age = rng.randf_range(0.4, 1.6)
@@ -1922,6 +1923,7 @@ func update_enemies(dt: float) -> void:
 				_queue_summons(pending, int(bvar.summon_index) as EnemyType, enemy.pos, float(bvar.summon_spread))
 				notice.emit(enemy.pos, str(bvar.summon_notice), Color.KHAKI)
 		var spider_boss := boss and variant == 1
+		var soldier := enemy.ai == "soldier"
 		if enemy.type == EnemyType.CHARGER or (boss and variant == 0):
 			velocity = _charge(enemy, angle, boss, rage, dt)
 		elif spider_boss:
@@ -1946,6 +1948,8 @@ func update_enemies(dt: float) -> void:
 					velocity = Vector2.from_angle(angle) * enemy.speed * (1.15 if rage else 0.95)
 		elif boss:
 			velocity = _ranged_boss(enemy, angle, distance, variant, rage, dt)
+		elif soldier:
+			velocity = _soldier(enemy, delta, dt)
 		elif enemy.type == EnemyType.CASTER:
 			velocity = _keep_range(enemy, angle, distance, 155.0, 235.0, 0.5)
 			enemy.age -= dt
@@ -1968,7 +1972,7 @@ func update_enemies(dt: float) -> void:
 		var steering := 1.0 - minf(enemy.knockback.length() / MAX_KNOCKBACK_SPEED, 0.88)
 		var motion := velocity * steering + enemy.impulse + enemy.knockback
 		# 小怪之间互相让位：追同一个目标时按视觉体宽保持间距，避免模型叠在一起
-		if not boss:
+		if not boss and not (soldier and enemy.phase != 0):
 			motion += _separation_push(enemy) * enemy.speed * 1.5
 		# 八向移动：蜘蛛与其余敌人一样按 45° 步进取整方向（斜向速度不变）
 		var raw_motion := motion
@@ -2014,7 +2018,7 @@ func update_enemies(dt: float) -> void:
 		enemy.gait += dt * (5.0 + 3.0 * enemy.stride)
 		# 八向蜘蛛序列帧时间轴（12fps × 8 帧）：只在走动时推进
 		enemy.walk_time += dt * enemy.stride
-		if not (boss and enemy.phase != 0):
+		if not ((boss or soldier) and enemy.phase != 0):
 			# 朝向带迟滞：未取整的移动方向要偏离当前朝向 30° 以上才换八向行，
 			# 避免目标正好压在 45° 分界线上时逐帧在相邻两行之间来回跳（鬼畜）
 			# BOSS 在蓄力/俯冲/收势期间朝向由 _charge 锁定，不被击退改写
@@ -2022,13 +2026,16 @@ func update_enemies(dt: float) -> void:
 			var face_src := raw_motion
 			if boss and variant == 1:
 				face_src = velocity
+			elif soldier:
+				# 持械小怪始终面向玩家：击退和停步等冷却时都不会背过身去
+				face_src = delta
 			if face_src.length() > 1.0:
 				var desired := face_src / face_src.length()
 				if enemy.facing.length() < 0.1 or enemy.facing.normalized().dot(desired) < 0.866:
 					enemy.facing = _snap_octant(desired).normalized()
 		enemy.impulse *= exp(-6.0 * dt)
 		enemy.knockback *= exp(-KNOCKBACK_DECAY * dt)
-		if enemy.contact <= 0.0 and enemy.pos.distance_to(player.pos) < enemy.radius + PLAYER_RADIUS + 1.0:
+		if not soldier and enemy.contact <= 0.0 and enemy.pos.distance_to(player.pos) < enemy.radius + PLAYER_RADIUS + 1.0:
 			hurt_player(enemy.damage)
 			enemy.contact = 0.85
 	for spawn in pending:
@@ -2036,6 +2043,40 @@ func update_enemies(dt: float) -> void:
 	for i in range(enemies.size() - 1, -1, -1):
 		if enemies[i].hp <= 0.0 and enemies[i].death <= 0.0:
 			enemies.remove_at(i)
+
+## 持械小怪：走近停步 → 前摇锁定方向 → 出手（扇形判定，一次挥砍最多命中一次）→ 收势。
+## 参数来自 enemies.json 的 melee；不吃通用接触伤害，玩家贴身时只需要躲挥砍。
+func _soldier(enemy: Enemy, delta: Vector2, dt: float) -> Vector2:
+	var melee: Dictionary = Data.enemy(enemy.type).melee
+	enemy.phase_time -= dt
+	match enemy.phase:
+		0:
+			var near: bool = delta.length() <= melee.reach * 0.85
+			if near and enemy.phase_time <= 0.0 and player.hp > 0.0:
+				enemy.phase = 1
+				enemy.phase_time = melee.windup
+				enemy.charge_angle = delta.angle()
+				enemy.facing = _snap_octant(delta).normalized()
+			elif not near:
+				return delta.normalized() * enemy.speed
+		1:
+			if enemy.phase_time <= 0.0:
+				enemy.phase = 2
+				enemy.phase_time = melee.strike
+				enemy.contact = 0.0
+		2:
+			if enemy.contact <= 0.0 and delta.length() <= melee.reach \
+				and absf(angle_difference(enemy.charge_angle, delta.angle())) <= melee.arc * 0.5:
+				hurt_player(enemy.damage)
+				enemy.contact = melee.strike + 1.0
+			if enemy.phase_time <= 0.0:
+				enemy.phase = 3
+				enemy.phase_time = melee.recover
+		3:
+			if enemy.phase_time <= 0.0:
+				enemy.phase = 0
+				enemy.phase_time = melee.cooldown
+	return Vector2.ZERO
 
 func _hurt_radius(enemy: Enemy) -> float:
 	# 蜘蛛贴图比碰撞圈大得多，判定跟着视觉走，别让刀尖明明砍到腿却打空
