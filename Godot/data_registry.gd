@@ -643,6 +643,19 @@ static func _hub_lighting(raw: Dictionary) -> Dictionary:
 		var pitch := float(key.get("pitch", 0.0))
 		if pitch <= 0.0 or pitch >= 90.0 or float(key.get("energy", -1.0)) < 0.0:
 			_errors.append("hub_city lighting preset %s key pitch/energy out of range" % name)
+		if p.has("lamp_range_scale") and (float(p.lamp_range_scale) < 0.5 or float(p.lamp_range_scale) > 3.0):
+			_errors.append("hub_city lighting preset %s lamp_range_scale must be 0.5..3" % name)
+		if not p.get("emit_off", []) is Array:
+			_errors.append("hub_city lighting preset %s emit_off must be a list of emissive texture names" % name)
+		if p.has("emit_off_tint") and not Color.html_is_valid(str(p.emit_off_tint)):
+			_errors.append("hub_city lighting preset %s emit_off_tint must be a color" % name)
+		if float(p.get("shaft_width_scale", 1.0)) <= 0.0 or float(p.get("shaft_streak", 1.0)) < 0.0 or float(p.get("shaft_streak", 1.0)) > 1.0:
+			_errors.append("hub_city lighting preset %s needs shaft_width_scale > 0 and shaft_streak 0..1" % name)
+		for gi in p.get("beam_groups", []):
+			if int(gi) < 0 or int(gi) >= (raw.get("beams", {}).get("groups", []) as Array).size():
+				_errors.append("hub_city lighting preset %s beam_groups index %s out of range" % [name, gi])
+		if p.has("rim_strength") and float(p.rim_strength) < 0.0:
+			_errors.append("hub_city lighting preset %s rim_strength must be >= 0" % name)
 		if not str(p.get("tonemap", "agx")) in HUB_TONEMAPS:
 			_errors.append("hub_city lighting preset %s unknown tonemap %s" % [name, p.get("tonemap")])
 		var fog: Dictionary = p.get("fog", {})
@@ -759,6 +772,19 @@ static func hub_texture_path(mat: String) -> String:
 static func _hub_check_mat(mat: String, where: String) -> void:
 	if not mat.is_empty() and not ResourceLoader.exists(hub_texture_path(mat)):
 		_errors.append("hub_city %s texture missing: %s" % [where, hub_texture_path(mat)])
+
+
+## 伪法线表可省略；给了就必须存在且与颜色表同尺寸（逐格同布局）
+static func _hub_check_normal_sheet(color_path: String, normal_path: String, where: String) -> void:
+	if normal_path.is_empty():
+		return
+	if not ResourceLoader.exists(normal_path):
+		_errors.append("hub_city %s missing: %s" % [where, normal_path])
+		return
+	var c := load(color_path) as Texture2D if ResourceLoader.exists(color_path) else null
+	var n := load(normal_path) as Texture2D
+	if c != null and n != null and c.get_size() != n.get_size():
+		_errors.append("hub_city %s size %s differs from color sheet %s" % [where, n.get_size(), c.get_size()])
 
 
 static func _load_hub_city() -> void:
@@ -891,7 +917,15 @@ static func _load_hub_city() -> void:
 		"frame": Vector2i(int(frame[0]), int(frame[1])) if frame.size() == 2 else Vector2i(32, 40),
 		"stride": stride, "anims": anims,
 		"walk_speed": float(ps.get("walk_speed", 3.2)), "run_speed": float(ps.get("run_speed", 6.0)),
-		"shadow_alpha": float(ps.get("shadow", {}).get("alpha", 0.0)), "shadow_max_len": float(ps.get("shadow", {}).get("max_len", 1.5))}
+		"shadow_alpha": float(ps.get("shadow", {}).get("alpha", 0.0)), "shadow_max_len": float(ps.get("shadow", {}).get("max_len", 1.5)),
+		"rim_width": int(ps.get("rim", {}).get("width", 1)), "rim_strength": float(ps.get("rim", {}).get("strength", 0.0)),
+		"rim_side": float(ps.get("rim", {}).get("side", 0.35)),
+		"normal_texture": str(ps.get("normal_texture", "")), "normal_amount": float(ps.get("rim", {}).get("normal_amount", 0.0))}
+	if player_sprite.normal_amount < 0.0 or player_sprite.normal_amount > 1.0:
+		_errors.append("hub_city player_sprite.rim.normal_amount needs 0..1")
+	_hub_check_normal_sheet(tex_path, player_sprite.normal_texture, "player_sprite.normal_texture")
+	if player_sprite.rim_width < 1 or player_sprite.rim_width > 4 or player_sprite.rim_strength < 0.0 or player_sprite.rim_side < 0.0 or player_sprite.rim_side > 1.0:
+		_errors.append("hub_city player_sprite.rim needs width 1..4, strength >= 0, side 0..1")
 	if ps.has("fidgets"):
 		var raw_f: Dictionary = ps.fidgets
 		var f_tex_path := str(raw_f.get("texture", ""))
@@ -920,7 +954,9 @@ static func _load_hub_city() -> void:
 				f_need.y = maxi(f_need.y, (int(f_anims[fn].row_base) + f_dirs) * int(f_frame[1]))
 			if f_tex.get_width() < f_need.x or f_tex.get_height() < f_need.y:
 				_errors.append("hub_city fidget sheet %dx%d smaller than layout needs %dx%d" % [f_tex.get_width(), f_tex.get_height(), f_need.x, f_need.y])
-		player_sprite["fidgets"] = {"texture": f_tex_path, "stride": f_stride, "dir_count": f_dirs,
+		var f_normal := str(raw_f.get("normal_texture", ""))
+		_hub_check_normal_sheet(f_tex_path, f_normal, "player_sprite.fidgets.normal_texture")
+		player_sprite["fidgets"] = {"texture": f_tex_path, "normal_texture": f_normal, "stride": f_stride, "dir_count": f_dirs,
 			"frame": Vector2i(int(f_frame[0]), int(f_frame[1])) if f_frame.size() == 2 else player_sprite.frame,
 			"delay_range": Vector2(f_delay[0], f_delay[1]) if f_delay.size() == 2 else Vector2(4.5, 8.5),
 			"anims": f_anims}
@@ -935,8 +971,13 @@ static func _load_hub_city() -> void:
 			_errors.append("hub_city player_sprite sheet %dx%d smaller than layout needs %dx%d" % [tex.get_width(), tex.get_height(), need.x, need.y])
 	var post := {}
 	var raw_post: Dictionary = root.get("post", {})
-	for key in ["focus_center", "focus_half", "ramp", "max_radius_px", "top_scale", "bottom_scale", "vignette"]:
+	for key in ["focus_center", "focus_half", "ramp", "max_radius_px", "top_scale", "bottom_scale", "vignette", "chroma_px", "grain"]:
 		post[key] = float(raw_post.get(key, 0.0))
+	post["vignette_start"] = float(raw_post.get("vignette_start", 0.23))
+	if post.vignette < 0.0 or post.vignette > 1.0 or post.vignette_start < 0.0 or post.vignette_start >= 1.0:
+		_errors.append("hub_city post vignette must be 0..1 and vignette_start 0..<1")
+	if post.chroma_px < 0.0 or post.chroma_px > 4.0 or post.grain < 0.0 or post.grain > 0.2:
+		_errors.append("hub_city post chroma_px must be 0..4 and grain 0..0.2")
 	var raw_render: Dictionary = (root.get("render", {}) as Dictionary).get("pc", {})
 	var render_pc := {"min_width": int(raw_render.get("min_width", 0)), "msaa": int(raw_render.get("msaa", 0)),
 		"taa": bool(raw_render.get("taa", false)), "aniso": bool(raw_render.get("aniso", false))}

@@ -1,5 +1,160 @@
 # 开发记录
 
+## 2026-12-20 · 手机 / Web 回退光照同步
+
+- 原因：Mobile 和 Compatibility 渲染没有体积雾，走 `lighting.presets.*.compat` 回退参数，这些参数在本轮调光时一直没同步。手机上白天和夜晚各有一大片硬白光束（回退光束透明度 0.2 / 0.18，叠加新加宽的光束），白天整屏发灰，夜晚还是偏蓝。
+- 涉及文件：`Godot/data/hub_city.json`（`lighting.presets.{day,dusk,night}.compat`）。
+- 行为变化：
+  - 白天：`shaft_alpha 0.2 → 0.05`，`fog_energy 0.72 → 0.4`，`fog_density 0.002 → 0.001`，`grade [0.84, 1.12, 1.15] → [1.05, 1.12, 1.22]`。
+  - 黄昏：`fog_density 0.0025 → 0.00125`，`grade` 亮度 `0.82 → 0.9`。
+  - 夜晚：`background #1c1a30 → #1a1a22`，`fog_color #3a4a78 → #4a4e60`，`shaft_alpha 0.18 → 0.06`，`grade [0.9, 1.12, 1.15] → [1.1, 1.12, 1.0]`。
+  - 轮廓光、法线、窗户熄灭、路灯投影、暗角 / 颗粒这些不走 `compat`，手机上本来就同步。
+- 验证：`data_system_test` `PASS`；`hub_city_capture --rendering-method mobile` 三个时段均 `PASS`，GPU 平均 0.25–0.32 ms（本机）。左机位亮度均值（PC / 手机改前 / 手机改后）：白天 104.3 / 109.7 / 105.4，黄昏 48.2 / 40.6 / 43.0，夜晚 47.3 / 51.9 / 47.0。对比图 `art/hub-city/mobile_{day,dusk,night}.png`。Web 导出未实测（同一套 `compat` 参数）。
+
+## 2026-12-20 · 黄昏、夜晚轮廓光减弱
+
+- 原因：月光加到 1.4、路灯加到 2.0 且照射范围放大后，沿用默认 0.8 的轮廓光在夜晚变成头发、背、围巾的一圈白描边，黄昏头发也有明显金边。
+- 涉及文件：`Godot/data/hub_city.json`（`lighting.presets.{dusk,night}.rim_strength`）。
+- 行为变化：黄昏 `rim_strength 0.35`、夜晚 `0.3`（原先都用默认的 `player_sprite.rim.strength 0.8`）。白天保持 0.15。
+- 验证：`data_system_test` `PASS`；`hub_rim_capture` 黄昏、夜晚 `PASS frames=100`。3 倍特写对比（关 / 0.8 / 新值）：`art/hub-city/rim_{dusk,night}_fix.png`，新值下只在头发、肩背边缘留淡亮边。
+
+## 2026-12-20 · 白天关掉窗、灯笼的补光；黄昏路灯投影
+
+- 原因：逐时段检查光源和自发光件是否一致。白天窗户、灯笼熄灭了，但对应的补光（`library_window_a/b`、`board_lantern`，按 `emit_scale 0.35` 缩放）还在给墙面打暖光。黄昏路灯亮着却不投影，灯光会穿过柱子、长椅和人物。夜晚没有发现问题；招牌 `sign_library` 是普通贴图，不是自发光。
+- 涉及文件：`Godot/hub_city.gd`（`_build_lights`）、`Godot/data/hub_city.json`（`lighting.presets.dusk.lamp_shadows`、`lighting._doc`）。
+- 行为变化：光源 id 含 `emit_off` 中某个名字时（`library_window_a` → `window`，`board_lantern` → `lantern`）不创建该光源。黄昏 `lamp_shadows false → true`。
+- 验证：`data_system_test` `PASS`；`hub_city_capture` 白天、黄昏 `PASS`，GPU 平均：白天 2.77 ms，黄昏 3.02 → 3.87 ms（多了 8 盏路灯的阴影）。对比图 `art/hub-city/day_filloff.png`、`dusk_lampshadow.png`。
+
+## 2026-12-20 · 白天窗户、灯笼熄灭并受阳光和阴影影响
+
+- 原因：窗户、灯笼是 `_emit` 自发光材质，且一律不受光（unshaded）。白天仍显示点灯的暖黄贴图，也不会被屋檐、树影遮暗，和阳光、阴影的方向对不上。
+- 涉及文件：`Godot/hub_city.gd`（自发光材质构建）、`Godot/data_registry.gd`、`Godot/data/hub_city.json`（`lighting.presets.day`）。
+- 行为变化：新增时段参数 `emit_off`（熄灭的自发光贴图名列表）和 `emit_off_tint`（熄灭后贴图的压暗色）。列表里的件改为受光材质、关闭自发光；炉火、火盆等其余自发光件照旧。白天设 `emit_off ["window", "lantern"]`、`emit_off_tint #5a6070`。黄昏、夜晚不变。
+- 验证：`data_system_test` `PASS`（exit 0）；`hub_city_capture` 白天、夜晚均 `PASS`（GPU 平均 2.57 / 3.69 ms）。目视：白天窗户变成深色玻璃，灯笼不亮，屋檐和树影能落在窗上；炉火仍发光。对比图 `art/hub-city/day4_{left,right}.png`。
+
+## 2026-12-20 · 白天降曝光、减弱轮廓光
+
+- 原因：去掉遮光板后白天整体过亮、刺眼；太阳从左后方打来，主角处于逆光，0.4 的轮廓光变成一圈白描边。
+- 涉及文件：`Godot/data/hub_city.json`（`lighting.presets.day`）。
+- 行为变化：`exposure 1.0 → 0.85`，太阳 `energy 3.2 → 2.6`，`rim_strength 0.4 → 0.15`。
+- 验证：`data_system_test` `PASS`（exit 0）；`hub_city_capture --preset=day` `PASS`；`hub_rim_capture --preset=day` `PASS frames=100`。亮度均值 / p99 / 高于 235 占比：左 123.6 / 235 / 0.9% → 106.0 / 218 / 0.3%，右 113.3 / 237 / 1.1% → 95.7 / 223 / 0.6%。主角特写：轮廓光只在头发、肩膀留一道淡亮边。对比图 `art/hub-city/day3_{left,right}.png`、`day3_rim.png`。
+
+## 2026-12-20 · 主城镜头感：更柔更强的暗角、边缘色散、胶片颗粒；黄昏环境光 1.1
+
+- 原因：黄昏雾减半后偏暗；画面缺少镜头感。
+- 涉及文件：`Godot/shaders/hub_tilt_shift.gdshader`、`Godot/data_registry.gd`、`Godot/data/hub_city.json`（`post`、`lighting.presets.dusk.ambient`）。
+- 行为变化：
+  - 后处理新增 `vignette_start`（暗角从哪开始，0 = 中心，1 = 四角，默认 0.23）、`chroma_px`（四角处红蓝通道错开的像素数，中心为 0；只在不做移轴模糊的像素上算，PC 上全屏生效）、`grain`（胶片颗粒，按 `lum*(1-lum)` 主要落在中间调，每帧变化）。暗角公式改为 `smoothstep(vignette_start, 1, d²)`。`DataRegistry` 校验取值范围。
+  - `post`：`vignette 0.35 → 0.7`，`vignette_start 0.05`，`chroma_px 2.5`，`grain 0.04`。对三个时段都生效。
+  - 黄昏环境光 `0.9 → 1.1`。
+- 验证：`data_system_test` `PASS`（exit 0）；`hub_city_capture` 黄昏、白天、夜晚均 `PASS`（GPU 平均 3.56 / 2.51 / 3.47 ms）。黄昏左侧中心 / 四角亮度：66.2 / 28.7 → 69.3 / 22.5；右侧 62.6 / 31.9 → 65.6 / 24.3（中间提亮、四角压暗）。放大四角可见窗框红蓝色边和颗粒。对比图 `art/hub-city/dusk_lens_{left,right}.png`、`lens_day_night.png`。
+
+## 2026-12-20 · 黄昏雾减半
+
+- 原因：黄昏雾太浓，远处建筑发灰。太阳方向（`yaw 125`，影子朝右下，西落）保持不变。
+- 涉及文件：`Godot/data/hub_city.json`（`lighting.presets.dusk`）。
+- 行为变化：雾 `density 0.02 → 0.01`，雾中散射 `volumetric 4.0 → 2.0`。
+- 验证：`data_system_test` `PASS`（exit 0）；`hub_city_capture --preset=dusk` `PASS`，GPU 平均 3.23 → 2.66 ms。亮度均值 / 标准差：左 76.0 / 35.2 → 54.2 / 40.0，右 77.8 / 39.5 → 56.7 / 43.5（雾光少了，整体变暗、对比变强）；无过曝。对比图 `art/hub-city/dusk_thin_{left,right}.png`。
+
+## 2026-12-20 · 白天影子改回右上方，雾减半
+
+- 原因：白天雾气太重；影子朝右上方（原太阳方向）更好看。
+- 涉及文件：`Godot/data/hub_city.json`（`lighting.presets.day`）。
+- 行为变化：太阳 `yaw 125 → 50`（遮光板仍不放），雾 `density 0.012 → 0.006`，雾中散射 `volumetric 1.6 → 0.8`。
+- 验证：`data_system_test` `PASS`（exit 0）；`hub_city_capture --preset=day` `PASS`，GPU 平均 2.89 ms。亮度均值 / 标准差（对比度）：左 120.0 / 48.4 → 135.2 / 54.9，右 117.2 / 50.7 → 124.2 / 58.6；过曝 ≤ 0.4%。对比图 `art/hub-city/soft_day2_{left,right}.png`。
+
+## 2026-12-20 · 白天去掉遮光板，主光改侧前方，柔光束
+
+- 原因：白天同样开着 `volumetric_beams` 遮光板，后排建筑整片在阴影里，墙面没有被太阳照亮的面。
+- 涉及文件：`Godot/data/hub_city.json`（`lighting.presets.day`）。
+- 行为变化：太阳 `yaw 50 → 125`；`beam_occluder false`、`beam_groups [1, 2]`（5 道）、`shaft_width_scale 2.2`、`shaft_streak 0.15`、`shaft_alpha 0.12 → 0.06`。颜色不变。
+- 验证：`data_system_test` `PASS`（exit 0）；`hub_city_capture --preset=day` `PASS`，`shafts=5`，GPU 平均 3.18 ms。亮度均值：左 114.5 → 123.5，中 113.0 → 125.8，右 106.6 → 120.6；过曝 ≤ 0.3%。对比图 `art/hub-city/soft_day_{left,right}.png`。
+
+## 2026-12-20 · 夜晚去蓝、加回柔和光束
+
+- 原因：夜晚整体偏蓝（月光、环境光、雾都是蓝色，饱和度又是 1.18，雾中散射还加到了 3.0）；去掉光束后少了氛围，参考图要的是宽、柔、淡的雾光，而不是之前那种窄、带条纹的硬光柱。
+- 涉及文件：`Godot/hub_city.gd`（`_build_beams` / `_build_shaft_quads`）、`Godot/data_registry.gd`、`Godot/data/hub_city.json`（`lighting.presets.night`）。
+- 行为变化：
+  - 新增时段参数：`beam_occluder`（false = 不放遮光板，只留光束面片，不挡建筑自身光影）、`beam_groups`（只取部分组的落点）、`shaft_width_scale`（光束宽度倍数）、`shaft_streak`（0 = 平滑柔光，1 = 原条纹；平滑时边缘衰减更柔）。`DataRegistry` 校验取值范围和组索引。不设时保持原行为，黄昏、白天不变。
+  - 夜晚：`volumetric_beams true` + `beam_occluder false` + `beam_groups [1, 2]`（5 道）+ `shaft_width_scale 2.2` + `shaft_streak 0.15` + `shaft_alpha 0.1 → 0.05`。
+  - 夜晚颜色：月光 `#a8bff5 → #c2cbe0`，环境光 `#34406a → #353a50`，雾 `albedo #8796c8 → #9a9eb2`、`emission #0b1124 → #0d0f18`，雾中散射 `3.0 → 1.5`，调色饱和度 `1.18 → 1.0`。
+- 验证：`data_system_test` `PASS`（exit 0）；`hub_city_capture --preset=night` `PASS`，`shafts=5`，GPU 平均 3.25 ms。全屏蓝减红均值：左 29.4 → -10.7，中 37.2 → -6.5（由明显偏蓝变为中性略暖）。亮度均值 / 接近全黑占比：左 50.8 / 27%，中 55.0 / 21%，右 48.6 / 33%。对比图 `art/hub-city/soft_night_{left,center}.png`。
+
+## 2026-12-20 · 夜晚、黄昏主光改为侧前方，黄昏去掉遮光板
+
+- 原因：主光从镜头一侧往画面里打，建筑影子大多落在建筑背后，镜头看不到；黄昏同样开着 `volumetric_beams` 遮光板，建筑自身的投影和亮面被它的阴影盖掉。
+- 涉及文件：`Godot/data/hub_city.json`（`lighting.presets.night` / `dusk`）。
+- 行为变化：
+  - 夜晚：月光 `yaw 60 → 120`（光往右、朝镜头方向走，影子落在建筑和灯柱的右前方），`energy 1.0 → 1.4`，`volumetric 0.5 → 3.0`。
+  - 黄昏：`volumetric_beams false`（去掉遮光板和光束面片），太阳 `yaw 70 → 125`，`volumetric 5.0 → 4.0`。
+  - 白天不变（同样开着遮光板，后排建筑整片在阴影中，待定）。
+  - Web（Compatibility）没有体积雾，两个时段在 Web 上都不会有光束。
+- 验证：`data_system_test` `PASS`（exit 0）；`hub_city_capture` 夜晚、黄昏均 `PASS`，`shafts=0`。全屏亮度（均值 / 接近全黑占比）：夜晚左 38.7 / 41% → 46.1 / 25%，中 43.2 / 36% → 51.9 / 18%，右 41.0 / 40% → 49.4 / 25%；黄昏中 75.1 / 5% → 86.0 / 7%。过曝 ≤ 0.1%。GPU 夜晚 3.69 → 3.10 ms，黄昏 3.45 → 3.59 ms。目视：门柱、灯柱、长椅、树的影子落在镜头一侧的地面上。体积雾只表现为朝镜头方向的整体雾光，没有形成清晰的光束。对比图 `art/hub-city/side_{night,dusk}_{left,center}.png`、`day_occluder.png`。
+
+## 2026-12-20 · 夜晚月光改为直接照射场景
+
+- 原因：夜晚空中光束很硬，但地面没有对应光斑，房子没有月光投影，也没有朝月 / 背月的明暗。排查发现夜晚开着 `volumetric_beams`：11 米高的遮光板（只投影）盖住后排建筑整片区域和步行区大块区域，月光只从几个洞漏下。房子自身的投影和亮面全被这块板的阴影吞掉；同时月光已压到 0.6，漏下的光斑也很弱。
+- 涉及文件：`Godot/data/hub_city.json`（`lighting.presets.night`）。
+- 行为变化：夜晚 `volumetric_beams false`，去掉遮光板和 12 道光束面片，月光直接照射全场景；`key.energy 0.6 → 1.0`；`key.volumetric 2.0 → 0.5`，雾里只剩淡淡的月光散射。路灯设置不变（`lamp_scale 2.0`、`lamp_range_scale 1.4`）。黄昏、白天不变。
+- 验证：`data_system_test` `PASS`（exit 0）；`hub_city_capture --preset=night` `PASS`，`shafts=0`。中屏 GPU 平均 4.09 → 3.69 ms。全屏亮度（均值 / 接近全黑占比）：左 45.2 / 33% → 38.7 / 41%，中 46.9 / 29% → 43.2 / 36%，右 35.1 / 49% → 41.0 / 40%。之前雾里的光束把整屏抬亮，所以左、中两个机位均值略降。目视确认：屋顶、树冠、门柱有月光亮面，灯柱、门柱、树在地面投出斜影。前后对比 `art/hub-city/moon_{left,center,right}.png`。
+
+## 2026-12-20 · 加大主角伪法线、夜晚放大路灯光圈
+
+- 原因：伪法线在游戏里效果偏弱；夜晚削弱月光后，步行区域偏暗。
+- 涉及文件：`Godot/assets/hub_city/hero_sheet_n.png`、`hero_fidget_sheet_n.png`（重新生成）、`../art/hub-city/pseudo_normal.py`（新增 `strength` 参数）、`Godot/hub_city.gd`、`Godot/data_registry.gd`、`Godot/data/hub_city.json`。
+- 行为变化：
+  - 法线表改用倒角 5 纹素、倾斜强度 4.5 重新生成（原为 3 / 2.5）。
+  - 新增 `lighting.presets.*.lamp_range_scale`，只作用于 `lamp_*` 路灯的照射半径，`DataRegistry` 校验 0.5～3。夜晚设 `1.4`（6.5 → 9.1 米），`lamp_scale` 维持 `2.0`。
+- 验证与测量：
+  - `data_system_test` `PASS`（exit 0），`hub_city_capture --preset=night` `PASS`。
+  - 夜晚全屏亮度（0～255 均值 / 接近全黑像素占比）：调整前左 40.2 / 39%、中 40.3 / 37%、右 30.0 / 55%；`lamp_scale` 提到 2.8 几乎无改善（右 32.8 / 53%，已回退）；`lamp_range_scale 1.4` 后左 45.2 / 33%、中 46.9 / 29%、右 35.1 / 49%。过曝像素 ≤ 0.1%。
+  - 夜晚中屏 GPU 平均 2.94 → 4.09 ms（光照半径变大，带阴影的路灯覆盖更多像素）。
+  - 伪法线开关的亮度差（夜晚人物区域）：99 分位 19.4 → 27.0。
+  - 夜晚总览图 `art/hub-city/night_overview.png`，对比动图 `art/hub-city/normal2_night.gif`。
+
+## 2026-12-20 · 夜晚、黄昏增强路灯、削弱主光
+
+- 原因：让灯笼成为主角的主要光源，突出伪法线和轮廓光的方向感。
+- 涉及文件：`Godot/data/hub_city.json`（`lighting.presets`）。
+- 行为变化：夜晚 `lamp_scale 1.25 → 2.0`、月光 `key.energy 1.1 → 0.6`；黄昏 `lamp_scale 0.8 → 1.4`、主光 `key.energy 2.1 → 1.4`。白天不变（`lamp_scale 0`，路灯不亮）。主角投影透明度按主光强度缩放，夜晚、黄昏的影子会淡一些。
+- 验证：`data_system_test` `PASS`（exit 0）。`hub_rim_capture --toggle=normal_amount` 夜晚、黄昏均 `PASS frames=100`，输出 `art/hub-city/lamp_normal_{night,dusk}.gif`。伪法线开关的亮度差与调整前基本相同（夜晚平均 1.10 / 99 分位 19.4，黄昏 1.52 / 22.7）。
+
+## 2026-12-20 · 主城主角接入自动伪法线表
+
+- 原因：在轮廓光之外，给序列帧主角加上随灯光方向变化的明暗，且不手画法线、不改骨骼方案。
+- 涉及文件：`Godot/assets/hub_city/hero_sheet_n.png`、`hero_fidget_sheet_n.png`（新，含 `.import`：无损、关闭法线压缩与 mipmap）、`Godot/shaders/hub_sprite_rim.gdshader`、`Godot/hub_city.gd`、`Godot/data_registry.gd`、`Godot/data/hub_city.json`、`Godot/tests/hub_rim_capture.gd`、`../art/hub-city/pseudo_normal.py`、`../art/hub-city/rim_gif.py`。
+- 行为变化：
+  - `pseudo_normal.py --sheet` 逐格生成法线表（布局与颜色表一致）：常规表 224 帧，长待机表 640 帧。
+  - shader 新增 `normal_sheet` / `normal_amount`：只取 rg 重建 z，与导入压缩方式无关；公告板视空间即精灵平面，可直接当法线用。
+  - `hub_city.json`：`player_sprite.normal_texture`、`fidgets.normal_texture`、`rim.normal_amount = 1.0`。`DataRegistry` 校验法线表存在且与颜色表同尺寸。换表时 `_sync_sheet()` 一并切换法线表，没有对应法线表时退回平面受光。
+  - `hub_rim_capture.gd` 新增 `--toggle=<shader 参数>`，`rim_gif.py` 新增标签参数。
+- 验证：
+  - `--import` 成功；`data_system_test`：`PASS`（exit 0）。
+  - `hub_rim_capture --toggle=normal_amount`：白天、黄昏、夜晚均 `PASS frames=100`，输出 `art/hub-city/normal_compare_{day,dusk,night}.gif`。
+  - 人物区域亮度差（开减关，0～255）：平均约 1.3～1.6，99 分位约 20～22。效果偏弱，主要体现在轮廓边缘 3 纹素内。
+
+## 2026-12-20 · 主角伪法线样张工具
+
+- 原因：评估在不手画、不改骨骼方案的前提下，能否给序列帧主角自动生成法线图。
+- 涉及文件：`../art/hub-city/pseudo_normal.py`（新），输出 `../art/hub-city/pseudo_normal/`。游戏代码与数据未改。
+- 行为：取 `hero_sheet.png` 中 4 帧（正面待机、右行走、左后奔跑、右前待机）。高度由剪影倒角（3 纹素圆角）与亮度（权重 0.35）混合，梯度转为法线（y 向上）。生成「原图 / 法线 / 平面受光 / 伪法线受光」对比，灯绕人物转一圈，输出 GIF。
+- 验证：脚本 exit 0，输出 `pseudo_normal_preview.gif`（576×782，36 帧，约 0.9MB）与静帧。目视确认受光一侧的头发、肩膀、裤腿边缘有明暗变化，背光一侧变暗。
+
+## 2026-12-20 · 主城主角加剪影轮廓光
+
+- 原因：主角是正对镜头的 `Sprite3D`，受光只能整体变亮变暗，侧光、背光时没有亮边，人物和场景不贴合。
+- 涉及文件：`Godot/shaders/hub_sprite_rim.gdshader`（新）、`Godot/hub_city.gd`、`Godot/data_registry.gd`、`Godot/data/hub_city.json`、`Godot/tests/hub_rim_capture.gd`（新）、`../art/hub-city/rim_gif.py`（新）。
+- 行为变化：
+  - 主角 `Sprite3D` 改用 `material_override = hub_sprite_rim`：公告板与原来一致；片元向外找透明邻居得到剪影外法线，`light()` 中每盏灯点亮朝灯一侧的边，灯在人物背后时最亮。亮边走 `SPECULAR_LIGHT`，不乘固有色，所以深色衣服的边缘也能亮起来。不需要法线贴图。
+  - `hub_city.json` 新增 `player_sprite.rim`（`width 1` / `strength 0.8` / `side 0.25`），`strength 0` 时回退原受光材质；`DataRegistry` 校验取值范围。
+  - 换表（常规 ↔ 长待机）和换帧时，投影与轮廓光材质统一通过 `_sync_sheet()` 与 `_apply_frame()` 同步。
+  - 修正 `player_sprite._doc` 中过时的「20 纹素/米」说明（实际 `pixel_size 0.03125` = 32 纹素/米）。
+- 验证：
+  - `tests/data_system_test.gd`：`PASS`（exit 0）。
+  - `tests/hub_rim_capture.gd -- <dir> --preset=night`：`PASS frames=100`。Sprite3D 原材质与 `rim_strength 0` 的基线截图目视亮度一致。生成对比动图 `art/hub-city/rim_compare.gif`。
+  - 白天、黄昏对比截图：黄昏暖色亮边效果最好；白天太阳强，0.8 时头发边缘接近过曝，新增 `lighting.presets.*.rim_strength` 按时段覆盖，白天设为 `0.4`，黄昏和夜晚沿用 `0.8`。复跑 `data_system_test` 与 `hub_rim_capture --preset=day` 均 `PASS`，生成 `rim_compare_day.gif` / `rim_compare_dusk.gif`。
+  - 待验证：Web（Compatibility）渲染下的表现。
+
 ## 2026-12-20 · 补齐主城主角 8 向长待机小动作并修复斜向待机围巾翘起
 
 - 原因：

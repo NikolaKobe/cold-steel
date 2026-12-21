@@ -13,6 +13,7 @@ const TILT_SHIFT: Shader = preload("res://shaders/hub_tilt_shift.gdshader")
 const WATER: Shader = preload("res://shaders/hub_water.gdshader")
 const FLORA: Shader = preload("res://shaders/hub_flora.gdshader")
 const SHADOW: Shader = preload("res://shaders/hub_shadow.gdshader")
+const SPRITE_RIM: Shader = preload("res://shaders/hub_sprite_rim.gdshader")
 
 const PLAYER_RADIUS := 0.35
 const PLAYER_HEIGHT := 1.7
@@ -55,6 +56,9 @@ var _prompt: Label
 var _prompt_box: PanelContainer
 var _dof: CameraAttributesPractical
 var _shadow_mat: ShaderMaterial
+var _rim_mat: ShaderMaterial  # 主角轮廓光材质（rim.strength 为 0 时不建，回退 Sprite3D 自带受光材质）
+var _base_normal: Texture2D  # 伪法线表（与 _base_tex / _fidget_tex 同布局，可为空）
+var _fidget_normal: Texture2D
 var textured_materials := 0
 var _halo_mats := {}
 ## 当前时段名与它的参数（lighting.presets 里的一项）
@@ -498,11 +502,17 @@ func _pixel_material(key: String) -> StandardMaterial3D:
 		m.normal_scale = float(surf[0])
 		normal_maps += 1
 	if key.ends_with("_emit"):
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.emission_enabled = true
+		# emit_off 里的件（如白天的窗、灯笼）熄灭：改为受光材质（被阳光照亮、被屋檐和树影遮住），
+		# 贴图按 emit_off_tint 压暗成没点灯的玻璃 / 灯罩。炉火等其余自发光件照旧不受光
+		var off := (lit.get("emit_off", []) as Array).has(base)
+		if not off:
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		if off:
+			m.albedo_color = Color(str(lit.get("emit_off_tint", "#808080")))
+		m.emission_enabled = not off
 		m.emission_texture = tex
 		m.emission = Color.WHITE
-		m.emission_energy_multiplier = float(layout.emit_energy.get(base, 1.5)) * float(lit.emit_scale)
+		m.emission_energy_multiplier = 0.0 if off else float(layout.emit_energy.get(base, 1.5)) * float(lit.emit_scale)
 		if layout.emit_follow.has(base):
 			_emit_follow.append({"mat": m, "base": m.emission_energy_multiplier, "light": layout.emit_follow[base]})
 	if base in layout.alpha_cut:
@@ -563,12 +573,17 @@ func _build_lights() -> void:
 		var scale := float(lit.lamp_scale) if is_lamp else float(lit.emit_scale)
 		if scale <= 0.0:
 			continue  # 白天路灯不亮
+		var dark := false
+		for b in lit.get("emit_off", []):
+			dark = dark or str(l.id).contains(str(b))
+		if dark:
+			continue  # 光源 id 含熄灭件的名字（library_window_a → window，board_lantern → lantern）：窗、灯笼熄灭时它们的补光也关掉
 		var o := OmniLight3D.new()
 		o.name = "Light_" + str(l.id)
 		o.position = l.pos
 		o.light_color = l.color
 		o.light_energy = float(l.energy) * scale
-		o.omni_range = l.range
+		o.omni_range = float(l.range) * (float(lit.get("lamp_range_scale", 1.0)) if is_lamp else 1.0)  # 夜里放大路灯光圈
 		o.omni_attenuation = 1.6  # 衰减偏陡：路灯下成光池，灯与灯之间留暗部
 		o.light_volumetric_fog_energy = float(lit.lamp_fog)
 		# 路灯投影：主角和柱子在灯下投出放射状的影子（Forward+ 才开）
@@ -689,6 +704,7 @@ func _build_player() -> void:
 
 ## 2D 像素主角：Sprite3D 全向公告板（始终正对镜头平面，纹素在屏幕上不被压扁），脚底为原点。
 ## 受场景点光照亮（shaded），alpha 裁切写深度，可被柱子、栏杆正确遮挡；不投实时阴影，改用脚下圆形暗斑。
+## 开启 player_sprite.rim 时换用 hub_sprite_rim 材质（公告板 + 剪影轮廓光），侧光、背光时朝灯一侧的边会亮起。
 func _build_player_sprite() -> void:
 	var spec: Dictionary = layout.player_sprite
 	var frame: Vector2i = spec.frame
@@ -709,6 +725,20 @@ func _build_player_sprite() -> void:
 	sprite.centered = false
 	sprite.offset = Vector2(-frame.x * 0.5, 0.0)  # 水平居中、最底行贴地
 	sprite.region_enabled = true
+	var rim_strength := float(lit.get("rim_strength", spec.rim_strength))  # 时段可覆盖
+	if rim_strength > 0.0:
+		_rim_mat = ShaderMaterial.new()
+		_rim_mat.shader = SPRITE_RIM
+		_rim_mat.set_shader_parameter("sheet", sprite.texture)
+		_rim_mat.set_shader_parameter("rim_width", int(spec.rim_width))
+		_rim_mat.set_shader_parameter("rim_strength", rim_strength)
+		_rim_mat.set_shader_parameter("rim_side", float(spec.rim_side))
+		if not str(spec.normal_texture).is_empty():
+			_base_normal = load(spec.normal_texture)
+		if spec.has("fidgets") and not str(spec.fidgets.normal_texture).is_empty():
+			_fidget_normal = load(spec.fidgets.normal_texture)
+		_sync_sheet(_base_tex, _base_normal)
+		sprite.material_override = _rim_mat
 	player.add_child(sprite)
 	_set_facing("front")
 	var blob := MeshInstance3D.new()
@@ -798,8 +828,7 @@ func _cancel_fidget() -> void:
 	_anim_t = 0.0
 	if sprite != null and _base_tex != null:
 		sprite.texture = _base_tex
-		if _shadow_mat != null:
-			_shadow_mat.set_shader_parameter("sheet", _base_tex)
+		_sync_sheet(_base_tex, _base_normal)
 	_reset_idle_wait()
 
 
@@ -824,9 +853,18 @@ func _start_random_fidget() -> void:
 	anim_frame = 0
 	_anim_t = 0.0
 	sprite.texture = _fidget_tex
-	if _shadow_mat != null:
-		_shadow_mat.set_shader_parameter("sheet", _fidget_tex)
+	_sync_sheet(_fidget_tex, _fidget_normal)
 	_apply_frame()
+
+
+## 换表（常规 ↔ 长待机）时同步投影和轮廓光材质的采样贴图；没有对应法线表时该表退回平面受光
+func _sync_sheet(tex: Texture2D, normal: Texture2D) -> void:
+	if _shadow_mat != null:
+		_shadow_mat.set_shader_parameter("sheet", tex)
+	if _rim_mat != null:
+		_rim_mat.set_shader_parameter("sheet", tex)
+		_rim_mat.set_shader_parameter("normal_sheet", normal)
+		_rim_mat.set_shader_parameter("normal_amount", float(layout.player_sprite.normal_amount) if normal != null else 0.0)
 
 
 ## 切换/推进动画：换动作时从第 0 帧开始；待机超过 delay_range 秒后随机播放一套长待机小动作（移动立即打断）
@@ -890,9 +928,12 @@ func _apply_frame() -> void:
 		col = int(spec.columns[facing]) * int(spec.stride) + anim_frame % int(a.frames)
 		row = int(a.row)
 	sprite.region_rect = Rect2(col * frame.x, row * frame.y, frame.x, frame.y)
+	var ts := Vector2(sprite.texture.get_size())
+	var region := Vector4(col * frame.x / ts.x, row * frame.y / ts.y, frame.x / ts.x, frame.y / ts.y)
 	if _shadow_mat != null:
-		var ts := Vector2(sprite.texture.get_size())
-		_shadow_mat.set_shader_parameter("region", Vector4(col * frame.x / ts.x, row * frame.y / ts.y, frame.x / ts.x, frame.y / ts.y))
+		_shadow_mat.set_shader_parameter("region", region)
+	if _rim_mat != null:
+		_rim_mat.set_shader_parameter("region", region)
 
 
 ## 方向映射：配置含斜向键时使用 8 方向（45° 一档），否则回退 4 方向
@@ -1082,7 +1123,13 @@ func _build_beams() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var landings: Array[Vector3] = []
-	for group: Dictionary in beams.groups:
+	# 时段可只取部分组（beam_groups），可不放遮光板只留柔光束面片（beam_occluder false，不挡建筑自身的光影）
+	var use_occluder := bool(lit.get("beam_occluder", true))
+	var pick: Array = lit.get("beam_groups", [])
+	for gi in beams.groups.size():
+		if not pick.is_empty() and not pick.has(gi) and not pick.has(float(gi)):
+			continue
+		var group: Dictionary = beams.groups[gi]
 		var shade: Array = group.shade
 		var lo := Vector2(shade[0], shade[1])
 		var hi := Vector2(shade[2], shade[3])
@@ -1093,6 +1140,8 @@ func _build_beams() -> void:
 			holes.append(Vector2(h[0], h[1]))
 			landings.append(Vector3(h[0], 0.0, h[1]))
 		beam_holes += holes.size()
+		if not use_occluder:
+			continue
 		var hole_r := float(beams.width) * 0.5
 		var nx := int(ceil((hi.x - lo.x) / cell))
 		var nz := int(ceil((hi.y - lo.y) / cell))
@@ -1119,11 +1168,12 @@ func _build_beams() -> void:
 					var b := lo + Vector2(ix, iz + 1) * cell + shift
 					_quad(st, a, b, height)
 					run_start = -1
-	var occ := MeshInstance3D.new()
-	occ.name = "BeamOccluder"
-	occ.mesh = st.commit()
-	occ.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-	add_child(occ)
+	if use_occluder:
+		var occ := MeshInstance3D.new()
+		occ.name = "BeamOccluder"
+		occ.mesh = st.commit()
+		occ.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		add_child(occ)
 	_build_shaft_quads(landings, dir, float(beams.get("shaft_height", height)))
 
 
@@ -1146,11 +1196,12 @@ func _build_shaft_quads(landings: Array[Vector3], dir: Vector3, height: float) -
 	rng.seed = 7
 	var streak := PackedFloat32Array()
 	streak.resize(w)
+	var streak_k := float(lit.get("shaft_streak", 1.0))  # 1 = 原来的条纹，0 = 完全平滑的柔光
 	for x in w:
-		streak[x] = 0.55 + 0.45 * rng.randf()
+		streak[x] = 1.0 - streak_k * 0.45 * (1.0 - rng.randf())
 	for x in w:
 		var sx := float(x) / float(w - 1) * 2.0 - 1.0
-		var side := pow(clampf(1.0 - sx * sx, 0.0, 1.0), 1.5)
+		var side := pow(clampf(1.0 - sx * sx, 0.0, 1.0), lerpf(3.0, 1.5, streak_k))  # 平滑时边缘衰减更柔
 		for y in h:
 			var t := float(y) / float(h - 1)  # 0 = 遮光板处，1 = 地面
 			var along := smoothstep(0.0, 0.3, t) * (1.0 - smoothstep(0.8, 1.0, t))
@@ -1175,7 +1226,7 @@ func _build_shaft_quads(landings: Array[Vector3], dir: Vector3, height: float) -
 	for p in landings:
 		var top := p - dir * length
 		var k := vary.randf_range(0.7, 1.6)  # 粗细不一，避免一排等宽的「硬条」
-		half_w = float(layout.lighting.beams.width) * 0.5 * k
+		half_w = float(layout.lighting.beams.width) * 0.5 * k * float(lit.get("shaft_width_scale", 1.0))
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var verts := [top - side * half_w, top + side * half_w, p + side * half_w, p - side * half_w]
