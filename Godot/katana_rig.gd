@@ -21,10 +21,10 @@ const RETURN_TO_HELD := 0.82
 # 与 Quaternius UAL2 Regular 三连逐帧对齐的刀光窗口（x = 起挥，y = 收刀）：
 # A 斜撩 / B 横抹 / C 大劈，均由右手正手向身前左侧（俯视逆时针）扫过。
 const STROKES: Array[Vector2] = [
-	Vector2(0.42, 0.64), Vector2(0.36, 0.54), Vector2(0.295, 0.36),
+	Vector2(0.42, 0.64), Vector2(0.36, 0.54), Vector2(0.295, 0.36), Vector2(0.48, 0.63),
 ]
 const SWEEP_OFFSETS: Array[Vector2] = [
-	Vector2(0.82, -2.65), Vector2(-1.90, 1.58), Vector2(2.35, -2.45),
+	Vector2(0.82, -2.65), Vector2(-1.90, 1.58), Vector2(2.35, -2.45), Vector2(2.10, -2.70),
 ]
 # 刀光像素块边长（世界像素）：与像素主角同网格，整条刀光由方形像素块拼成，不再用平滑矢量渐变
 const SMEAR_PIXEL := 2.0
@@ -87,10 +87,11 @@ func _attack_grip(move: int, aim: float, side: float, progress: float) -> Vector
 
 static func attack_grip(origin: Vector2, windup: Vector2, recovery: Vector2,
 		move: int, aim: float, side: float, progress: float) -> Vector2:
-	var angle := attack_angle(move, aim, side, progress)
+	var move_index := clampi(move, 0, STROKES.size() - 1)
+	var angle := attack_angle(move_index, aim, side, progress)
 	var axis := Vector2.from_angle(lerpf(aim, angle, 0.72))
 	var extended := origin + Vector2(axis.x, axis.y * 0.83) * 18.0
-	var stroke := STROKES[move]
+	var stroke := STROKES[move_index]
 	var raise_arm := smoothstep(0.0, stroke.x, progress)
 	var lower_arm := smoothstep(stroke.y, 0.95, progress)
 	return windup.lerp(extended, raise_arm).lerp(recovery, lower_arm)
@@ -146,8 +147,9 @@ func draw_fist(canvas: Node2D, direction: int, tint: Color) -> void:
 
 static func attack_angle(move: int, aim: float, side: float, progress: float) -> float:
 	# 新三连为右手固定握法，不再按 direction 左右镜像；side 保留参数兼容旧调用。
-	var stroke := STROKES[move]
-	var sweep := SWEEP_OFFSETS[move]
+	var move_index := clampi(move, 0, STROKES.size() - 1)
+	var stroke := STROKES[move_index]
+	var sweep := SWEEP_OFFSETS[move_index]
 	var offset: float
 	if progress < stroke.x:
 		offset = lerpf(sweep.x * 0.78, sweep.x, smoothstep(0.0, stroke.x, progress))
@@ -160,11 +162,12 @@ static func attack_angle(move: int, aim: float, side: float, progress: float) ->
 	return aim + offset
 
 static func smear_radius(move: int) -> float:
-	return BLADE_LENGTH + [2.0, 3.0, 8.0][clampi(move, 0, 2)]
+	return BLADE_LENGTH + [2.0, 3.0, 8.0, 10.0][clampi(move, 0, 3)]
 
 func draw_smear(canvas: Node2D, move: int, aim: float, side: float, progress: float,
 		tint_override := Color(0.0, 0.0, 0.0, 0.0), grip_at := Callable()) -> void:
-	var stroke := STROKES[move]
+	var move_index := clampi(move, 0, STROKES.size() - 1)
+	var stroke := STROKES[move_index]
 	var fade := 1.0 - smoothstep(stroke.y, stroke.y + 0.14, progress)
 	if progress <= stroke.x or fade <= 0.0:
 		return

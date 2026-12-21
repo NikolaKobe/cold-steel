@@ -50,9 +50,10 @@ Run `--import` after changing any asset, otherwise the export reuses a stale imp
 | Move and aim | WASD or arrow keys move; left click aims at the mouse, while J / Space attacks toward the character’s facing (or the held movement direction) | Stick at the lower left, its direction is also the facing |
 | Start, attack, confirm | J, Space, or left click. Hold to repeat attacks; attack-speed bonuses speed up both the swing animation and its cooldown | Slash button at the lower right, hold to keep attacking |
 | Dash and sprint | Shift or L to dodge; hold Shift to sprint | Dash button: tap to dash, hold to sprint |
+| Demon heavy combo | After awakening the Demon bloodline, basic attacks become Chop → Sweep → Thrust → Moonfall (leap slam); each has its own hit frames, and the sword stays above the ground on the finisher | Same combo, tap Slash to chain the four hits |
 | Charged wave | Hold K or right mouse (from level 9) | Hold the Charge button, release at full to fire a wider wave |
 | Select reward | A / D or left / right arrows | Tap left or right |
-| Buy | J near an item | Tap an item while standing near it |
+| Buy | J near an item | Approach an item: the lower-right Slash button turns into a Buy button; press it to purchase (tapping the item no longer buys) |
 | Pause or resume | P or Esc | Pause button at the top right |
 | Restart after a run | R | Tap the prompt |
 

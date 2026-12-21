@@ -38,6 +38,8 @@ const CHARGE_LUNGE_OFFSETS := [
 # 任一侧血脉气息达到该值就立即觉醒对应血脉
 const BREATH_THRESHOLD := 60.0
 const WAVE_RELEASE_PROGRESS := 0.30
+## 手机端靠近商品后攻击键变为「购买」按钮；判定半径与地面商品图标大小匹配
+const SHOP_BUY_RADIUS := 46.0
 # 满蓄放出的居合斩沿用 v1.67 的独立判定时长（不跟随普攻第三式 2.03 秒的完整收招节奏）
 const CHARGED_SWING_DURATION := 0.52
 # 攻击动作期间受击：不切受击动画，改用主角白色闪烁提示（时长与普通受击动画相当）
@@ -1010,7 +1012,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			player.aim = (aim_point - player.pos).angle()
 		_update_charge_lunge()
 		if attack and not swing.active and player.cooldown <= 0.0 and player.dash_time <= 0.0:
-			if time - player.last_attack > 1.15 or Data.move(player.next_move).level > player.level:
+			if time - player.last_attack > 1.15 or move_data(player.next_move).level > player.level:
 				player.next_move = 0
 			start_swing(player.next_move)
 	update_swing(dt)
@@ -1242,7 +1244,7 @@ func _update_pickups(buy: bool) -> void:
 		var item: int = pickup.item
 		var distance := player.pos.distance_to(pickup.pos)
 		var near := distance < 34.0
-		# 触屏：点中物件即可交互（放宽到 175px，避免要走贴脸）
+		# 触屏：点中门/宝箱/休整点仍可交互（放宽到 175px）；商品不再轻触购买
 		var tapped := tap.x >= 0.0 and tap.distance_to(pickup.pos) < 52.0 and distance < 175.0
 		if not near and not tapped:
 			continue
@@ -1268,12 +1270,16 @@ func _update_pickups(buy: bool) -> void:
 				pickups.remove_at(i)
 				save_crash_snapshot()
 			_:
-				if (buy or tapped) and player.coins >= pickup.price:
-					player.coins -= pickup.price
-					apply_item(item)
-					pickups.remove_at(i)
-					save_crash_snapshot()
-					notice.emit(pickup.pos, "%s 已装备" % Data.item(item).name, Color.PALE_GREEN)
+				# 商品必须靠近（SHOP_BUY_RADIUS）后按确认/购买键；轻触商品不再触发购买
+				if buy and distance < SHOP_BUY_RADIUS:
+					if player.coins >= pickup.price:
+						player.coins -= pickup.price
+						apply_item(item)
+						pickups.remove_at(i)
+						save_crash_snapshot()
+						notice.emit(pickup.pos, "%s 已装备" % Data.item(item).name, Color.PALE_GREEN)
+					else:
+						notice.emit(pickup.pos, "金币不足", Color("#d97683"))
 					return
 
 func apply_item(item: int) -> void:
@@ -1304,12 +1310,41 @@ func _apply_modifier(mod: Dictionary) -> void:
 		"rage_duration": player.rage_duration_bonus += value
 		_: push_error("Unknown item modifier stat: %s" % stat)
 
+func move_data(move: int) -> Dictionary:
+	# 魔族普攻走独立的重击四连表（0..3 对应 Heavy_A/B/C/D）；其余血脉保持基础三连。
+	if player.branch == BRANCH_DEMON:
+		var demon_moves := Data.demon_moves()
+		return demon_moves[clampi(move, 0, demon_moves.size() - 1)]
+	var moves := Data.moves()
+	return moves[clampi(move, 0, moves.size() - 1)]
+
+
+func combo_move_count() -> int:
+	return Data.demon_moves().size() if player.branch == BRANCH_DEMON else Data.moves().size()
+
+
+## 手机端靠近商品时用它驱动攻击键变形；没有靠近可购买商品时返回空字典。
+func nearby_shop_pickup() -> Dictionary:
+	if mode != Mode.PLAY or dungeon.rooms.is_empty():
+		return {}
+	var best := {}
+	var best_distance := SHOP_BUY_RADIUS
+	for pickup: Dictionary in dungeon.rooms[dungeon.index].pickups:
+		if int(pickup.item) < 0:
+			continue
+		var distance: float = player.pos.distance_to(pickup.pos)
+		if distance < best_distance:
+			best_distance = distance
+			best = pickup
+	return best
+
+
 func start_swing(move: int) -> void:
-	var wave_move: int = Data.move_index("wave")
-	# 魔族第三下（剑气位）不再放剑气，换成范围更大更快的终结大劈
-	var demon_finisher: bool = player.branch == BRANCH_DEMON and move == wave_move
+	var demon_finisher: bool = player.branch == BRANCH_DEMON \
+		and move == Data.demon_move_index("demon_heavy_slam")
 	swing.active = true
-	swing.boost = demon_finisher
+	# 魔族四连的第四下「坠月」是跃起下砸；范围/伤害直接配置在 demon_moves.json 中，不再叠旧版 1.42 倍大劈加成
+	swing.boost = false
 	swing.move = move
 	swing.angle = player.aim
 	# 记录当前面向（与画面朝向一致），键盘出刀时“朝面前方向”据此判定
@@ -1321,8 +1356,8 @@ func start_swing(move: int) -> void:
 	swing.hits.clear()
 	swing.egg_hits.clear()
 	swing.speed = attack_speed_factor()
-	player.cooldown = Data.move(move).cooldown / swing.speed * (0.72 if demon_finisher else 1.0)
-	player.next_move = (move + 1) % Data.moves().size()
+	player.cooldown = move_data(move).cooldown / swing.speed * (0.72 if demon_finisher else 1.0)
+	player.next_move = (move + 1) % combo_move_count()
 	player.last_attack = time
 
 func _in_swing(position: Vector2, radius: float, reach: float, half_arc: float, arc_offset := 0.0) -> bool:
@@ -1335,7 +1370,7 @@ func update_swing(dt: float) -> void:
 	if not swing.active:
 		return
 	var wave_move: int = Data.move_index("wave")
-	var move: Dictionary = Data.move(swing.move)
+	var move: Dictionary = move_data(swing.move)
 	# 攻速不只缩冷却：整段出招的时间轴（前摇/命中帧/剑气释放/后摇）按攻速倍率同步加快
 	swing.elapsed += dt * swing.speed
 	var progress := swing_progress()
@@ -1368,7 +1403,8 @@ func update_swing(dt: float) -> void:
 			var step: float = move.lunge * sin(PI * progress / 0.55) * dt
 			player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(swing.angle) * step)
 	var dragon: bool = player.branch == BRANCH_DRAGON
-	var wave_finisher: bool = swing.move == wave_move and not swing.boost
+	# 魔族普攻不放剑气；龙族保留全普攻剑气，凡刃保留第三下剑气
+	var wave_finisher: bool = swing.move == wave_move and player.branch != BRANCH_DEMON and not swing.boost
 	# 满蓄居合斩沿用旧进度；普攻大劈缩短后摇后按自身动画帧位（f18 下劈起始）发剑气
 	var release_at: float = WAVE_RELEASE_PROGRESS if swing.charged else float(move.wave_release)
 	if not swing.fired and progress > release_at and (wave_finisher or dragon):
@@ -1572,7 +1608,7 @@ func attack_speed_factor() -> float:
 	return maxf(0.1, player.attack_speed * haste)
 
 func swing_progress() -> float:
-	var duration: float = CHARGED_SWING_DURATION if swing.charged else Data.move(swing.move).duration
+	var duration: float = CHARGED_SWING_DURATION if swing.charged else float(move_data(swing.move).duration)
 	return clampf(swing.elapsed / duration, 0.0, 1.0)
 
 func _damage_multiplier() -> float:

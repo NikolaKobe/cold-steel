@@ -37,6 +37,10 @@ var charge_unlocked := false
 var charge_ratio := 0.0
 var charge_ready := false
 var demon_mode := false
+## 靠近商店商品时由 Main 置位：攻击盘变形为「购买」按钮，按下走购买而不是出刀
+var buy_mode := false
+var buy_price := 0
+var buy_affordable := true
 var tap_pos := Vector2(-1.0, -1.0)
 var ui_mode := false
 var city_mode := false
@@ -209,17 +213,31 @@ func _draw() -> void:
 	draw_circle(PAD_CENTER + _knob, 30.0, knob_color)
 	draw_arc(PAD_CENTER + _knob, 30.0, 0.0, TAU, 32, Color(0.88, 0.83, 0.93, 0.70), 2.0, true)
 
-	# 攻击盘
+	# 攻击盘：靠近商品时变形为「购买」按钮
 	var atk_alpha := 0.34 if attack_held else 0.18
+	var atk_ring := Color(0.94, 0.77, 0.51, 0.78)
+	var atk_text := Color(0.96, 0.92, 0.86, 0.92)
+	if buy_mode:
+		atk_alpha = 0.42 if attack_held else 0.30
+		atk_ring = Color(0.94, 0.77, 0.51, 0.98) if buy_affordable else Color(0.78, 0.52, 0.56, 0.85)
+		atk_text = Color(1.0, 0.95, 0.84, 0.98) if buy_affordable else Color(0.90, 0.72, 0.74, 0.90)
 	draw_circle(ATK_CENTER, ATK_RADIUS, Color(0.94, 0.77, 0.51, atk_alpha))
-	draw_arc(ATK_CENTER, ATK_RADIUS, 0.0, TAU, 56, Color(0.94, 0.77, 0.51, 0.78), 2.0, true)
-	if aim_vec != Vector2.ZERO:
+	draw_arc(ATK_CENTER, ATK_RADIUS, 0.0, TAU, 56, atk_ring, 2.0, true)
+	if buy_mode:
+		draw_arc(ATK_CENTER, ATK_RADIUS - 6.0, 0.0, TAU, 48, Color(atk_ring.r, atk_ring.g, atk_ring.b, 0.42), 1.5, true)
+	elif aim_vec != Vector2.ZERO:
 		draw_line(ATK_CENTER, ATK_CENTER + aim_vec * ATK_RADIUS * 1.32, Color(0.62, 0.91, 0.93, 0.85), 3.0, true)
 		draw_circle(ATK_CENTER + aim_vec * ATK_RADIUS * 1.32, 4.0, Color(0.62, 0.91, 0.93, 0.95))
-	var label := "斩"
-	var ls := FONT.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 34)
-	draw_string(FONT, ATK_CENTER + Vector2(-ls.x * 0.5, ls.y * 0.34), label,
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color(0.96, 0.92, 0.86, 0.92))
+	if buy_mode:
+		_text_center("购买", ATK_CENTER + Vector2(0, -7.0), 28, atk_text)
+		var sub := "%d 金" % buy_price if buy_affordable else "金币不足"
+		_text_center(sub, ATK_CENTER + Vector2(0, 20.0), 14,
+			Color(1.0, 0.88, 0.62, 0.92) if buy_affordable else Color(0.92, 0.66, 0.68, 0.92))
+	else:
+		var label := "斩"
+		var ls := FONT.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 34)
+		draw_string(FONT, ATK_CENTER + Vector2(-ls.x * 0.5, ls.y * 0.34), label,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 34, atk_text)
 
 	# 闪避 / 奔跑（冷却时整体压暗，并画出恢复进度）
 	var heat := 0.35 + 0.65 * dash_ratio

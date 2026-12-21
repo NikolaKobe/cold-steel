@@ -75,6 +75,18 @@ const MOVE_DESC := [
 	"标准三连第二段（17 帧 / 0.57s）：f07–f08 贴身横抹，扇面偏向身前右侧，压制正面。",
 	"标准三连第三段（61 帧 / 2.03s）：f19 大劈命中并放出剑气，收招保留完整低伏定格再起身。",
 ]
+const DEMON_MOVE_LORE := [
+	"举刀过顶蓄势后重斩而下，刃势沉猛，落点带起一圈尘。",
+	"腰身回转带动太刀横扫身前，宽大扇面荡开贴身敌群。",
+	"沉身后发直线突刺，刀锋贯穿前方，前踏距离为四连最远。",
+	"借突刺收势屈身跃起，接上挑与坠月下砸；刀身落地前收住，不插地。",
+]
+const DEMON_MOVE_DESC := [
+	"魔族重击四连第一段（23 帧 / 0.73s）：Heavy_A 重斩，f13–f16 落刀命中，小幅前踏。",
+	"魔族重击四连第二段（16 帧 / 0.50s）：Heavy_B 横扫，f05–f09 刃锋扫过前方大扇面。",
+	"魔族重击四连第三段（22 帧 / 0.70s）：Heavy_C 突刺，f11–f16 直线刺出，长距前踏。",
+	"魔族重击四连第四段（57 帧 / 1.87s）：Heavy_D 跃起下砸，含 0.23s 衔接过渡，f29–f33 落地重砸并收招。",
+]
 
 var run: Variant = null
 var font: Font = null
@@ -642,15 +654,16 @@ func _current_items() -> Array[Dictionary]:
 				})
 		2: # 招式
 			if sub_index == 0:
-				var moves := Data.moves()
+				var br := _display_branch()
+				var moves := Data.demon_moves() if br == 2 else Data.moves()
+				var lore := DEMON_MOVE_LORE if br == 2 else MOVE_LORE
+				var desc := DEMON_MOVE_DESC if br == 2 else MOVE_DESC
+				var icons := [Vector2i(1, 2), Vector2i(0, 2), Vector2i(2, 2), Vector2i(3, 2)]
 				for i in moves.size():
 					var m: Dictionary = moves[i]
-					var br := _display_branch()
 					var mname: String = m.name
-					if i == Data.move_index("wave") and br == 1:
+					if br != 2 and i == Data.move_index("wave") and br == 1:
 						mname = "龙吟剑气"
-					elif i == Data.move_index("wave") and br == 2:
-						mname = "血怒大劈"
 					var cur_lv: int = run.player.level if _has_live_player() else 1
 					var unlocked := cur_lv >= int(m.level)
 					out.append({
@@ -665,10 +678,10 @@ func _current_items() -> Array[Dictionary]:
 							["判定范围", "%.0f° / %.0fpx" % [float(m.arc), float(m.reach)]],
 						],
 						"perk_title": "第 %d 式 · %s" % [i + 1, mname],
-						"desc": MOVE_DESC[i],
+						"desc": desc[i],
 						"footer": ["解锁等级: Lv.%d" % int(m.level), "突进力: %.0f" % float(m.lunge)],
-						"quote": MOVE_LORE[i],
-						"icon_cell": Vector2i(1, 2) if i == 0 else (Vector2i(0, 2) if i == 1 else Vector2i(2, 2)),
+						"quote": lore[i],
+						"icon_cell": icons[clampi(i, 0, icons.size() - 1)],
 					})
 			else:
 				out.append({
