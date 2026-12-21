@@ -20,8 +20,15 @@ varying vec3 rim;  // xy = 剪影外法线（视空间，y 向上），z = 是�
 varying vec3 base_color;
 
 void vertex() {
-	// 全向公告板，保留节点缩放（与 Sprite3D BILLBOARD_ENABLED 一致）
-	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
+	// 仅绕世界 Y 轴朝向镜头（与 Sprite3D BILLBOARD_FIXED_Y 一致），保持角色竖直，避免俯角下后仰穿入身后的柱子/墙面/灯杆
+	vec3 cam_right = normalize(vec3(INV_VIEW_MATRIX[0].x, 0.0, INV_VIEW_MATRIX[0].z));
+	vec3 up = vec3(0.0, 1.0, 0.0);
+	vec3 forward = normalize(cross(cam_right, up));
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		vec4(cam_right, 0.0),
+		vec4(up, 0.0),
+		vec4(forward, 0.0),
+		MODEL_MATRIX[3]);
 	MODELVIEW_MATRIX = MODELVIEW_MATRIX * mat4(
 		vec4(length(MODEL_MATRIX[0].xyz), 0.0, 0.0, 0.0),
 		vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0),

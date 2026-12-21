@@ -436,9 +436,26 @@ static func _load_enemies() -> void:
 			"push_factor": float(raw.get("push_factor", 1.0)),
 			"sides": int(raw.get("sides", 5)),
 			"ai": str(raw.get("ai", "chaser")),
+			"death_time": float(raw.get("death_time", 0.45)),
+			"weapons": raw.get("weapons", []),
 		}
 		if not _materials_by_id.has(entry["hit_material"]):
 			_errors.append("Enemy '%s' references unknown hit_material '%s'" % [id, entry["hit_material"]])
+		if raw.has("melee"):
+			var melee: Dictionary = raw["melee"]
+			entry["melee"] = {
+				"reach": float(melee.get("reach", 0.0)),
+				"arc": deg_to_rad(float(melee.get("arc_degrees", 90.0))),
+				"windup": float(melee.get("windup", 0.0)),
+				"strike": float(melee.get("strike", 0.0)),
+				"recover": float(melee.get("recover", 0.0)),
+				"cooldown": float(melee.get("cooldown", 0.0)),
+			}
+			for key: String in ["reach", "windup", "strike", "recover"]:
+				if entry["melee"][key] <= 0.0:
+					_errors.append("Enemy '%s' melee.%s must be positive" % [id, key])
+		elif entry["ai"] == "soldier":
+			_errors.append("Enemy '%s' uses ai 'soldier' but has no melee block" % id)
 		if raw.has("split_spawn"):
 			entry["split_spawn"] = raw["split_spawn"]
 		_enemies_by_id[id] = _enemies.size()
@@ -963,12 +980,13 @@ static func _load_hub_city() -> void:
 		"shadow_alpha": float(ps.get("shadow", {}).get("alpha", 0.0)), "shadow_max_len": float(ps.get("shadow", {}).get("max_len", 1.5)),
 		"rim_width": int(ps.get("rim", {}).get("width", 1)), "rim_strength": float(ps.get("rim", {}).get("strength", 0.0)),
 		"rim_side": float(ps.get("rim", {}).get("side", 0.35)),
+		"rim_tint": float(ps.get("rim", {}).get("tint", 0.5)),
 		"normal_texture": str(ps.get("normal_texture", "")), "normal_amount": float(ps.get("rim", {}).get("normal_amount", 0.0))}
 	if player_sprite.normal_amount < 0.0 or player_sprite.normal_amount > 1.0:
 		_errors.append("hub_city player_sprite.rim.normal_amount needs 0..1")
 	_hub_check_normal_sheet(tex_path, player_sprite.normal_texture, "player_sprite.normal_texture")
-	if player_sprite.rim_width < 1 or player_sprite.rim_width > 4 or player_sprite.rim_strength < 0.0 or player_sprite.rim_side < 0.0 or player_sprite.rim_side > 1.0:
-		_errors.append("hub_city player_sprite.rim needs width 1..4, strength >= 0, side 0..1")
+	if player_sprite.rim_width < 1 or player_sprite.rim_width > 4 or player_sprite.rim_strength < 0.0 or player_sprite.rim_side < 0.0 or player_sprite.rim_side > 1.0 or player_sprite.rim_tint < 0.0 or player_sprite.rim_tint > 1.0:
+		_errors.append("hub_city player_sprite.rim needs width 1..4, strength >= 0, side 0..1, tint 0..1")
 	if ps.has("fidgets"):
 		var raw_f: Dictionary = ps.fidgets
 		var f_tex_path := str(raw_f.get("texture", ""))

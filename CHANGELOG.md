@@ -1,5 +1,113 @@
 # 开发记录
 
+## 2026-12-21 · 修复主城主角紧贴灯杆/墙柱时头脸穿模被遮挡
+
+- **原因**：主城主角此前使用全向公告板（`BILLBOARD_ENABLED`）且 `hub_sprite_rim.gdshader` 沿全向镜头矩阵旋转；在 `24°` 俯角下角色绕脚底向画面深处（`-Z`）仰倒，身高 2 米的角色胸口后退约 `0.41m`、脸部后退约 `0.57m`、头顶后退约 `0.73m`，均大于主角胶囊碰撞半径 `0.35m`。因此主角紧贴路灯杆、石柱或墙面正前方时，虽然脚在前面，头和脸却穿进了身后垂直物件内部，导致灯杆劈脸、门柱断头。
+- **涉及文件**：`Godot/hub_city.gd`、`Godot/shaders/hub_sprite_rim.gdshader`。
+- **行为变化**：将主角精灵与 `hub_sprite_rim.gdshader` 统一改为 `BILLBOARD_FIXED_Y`（仅绕世界 Y 轴朝向镜头，身体始终垂直地面，与场景中火焰精灵一致），脚底到头顶 Z 深度一致，站在垂直物件前时不再后仰穿模，站在物件后时仍正确被遮挡。碰撞体审计确认 8 盏路灯及所有实体建筑/家具/树木均已带碰撞。
+- **验证**：实拍对比紧贴 `lamp_c` 与 `gate_pillar_l/r` 正前方（`Forward+`）：修复前灯杆劈脸、门柱处主角肩膀以上消失；修复后角色完整位于灯杆与石柱前方。`tests/data_system_test.gd` `PASS`。
+
+## 2026-12-21 · 主城主角改用平滑体积法线并收柔轮廓光（C 档）
+
+- **原因**：PC（Forward+）与手机（Mobile）端主城主角此前使用 `pseudo_normal.py --sheet`（`bevel=5, lum_w=0.35, strength=4.5`）生成的法线表，五官/头发/描边的亮度突变产生大量高频噪点，斜射灯光下脸上出现灰紫脏斑；且轮廓光 `rim_strength`（黄昏 0.35 / 夜晚 0.30 / 白天 0.15）、`side = 0.25` 与 shader 默认 `rim_tint = 0.5` 偏强偏白，深色头发和衣服边缘泛出明显亮边。
+- **涉及文件**：`art/hub-city/pseudo_normal.py`、`Godot/assets/hub_city/hero_sheet_n.png`、`Godot/assets/hub_city/hero_fidget_sheet_n.png`、`Godot/data/hub_city.json`、`Godot/data_registry.gd`、`Godot/hub_city.gd`。
+- **行为变化**：
+  - `pseudo_normal.py`：新增 `--volume` 模式（Chamfer 欧几里得距离场圆润胶囊 + 按行圆柱水平弧面 + 浮点盒子平滑），完全不读取亮度突变，消除脸部噪点脏斑的同时保留随灯光左右翻转的柔和体积明暗面。以 C 档（`cyl_w = 0.60, strength = 3.4, z_bias = 0.72`）重新生成 `hero_sheet_n.png`（224 格）和 `hero_fidget_sheet_n.png`（640 格）。
+  - `data_registry.gd` 与 `hub_city.gd`：新增 `player_sprite.rim.tint`（校验 0..1，默认 0.5）并透传给 `hub_sprite_rim.gdshader` 的 `rim_tint`。
+  - `hub_city.json`：`rim.side 0.25 → 0.15`、`rim.tint → 0.7`、`rim.strength 0.8 → 0.15`；各时段 `rim_strength` 改为 `night 0.12`、`dusk 0.15`、`day 0.08`。
+- **验证**：`--import` 重新导入法线表；`tests/data_system_test.gd` `PASS`；使用正式资产实拍验收 `Mobile`（`night`，`rim=0.12, side=0.15, tint=0.7`）与 `Forward+`（`dusk`，`rim=0.15, side=0.15, tint=0.7`）路灯旁正面与侧脸，脸部脏斑与过强发白描边均已消除，明暗随灯光方向柔和过渡。
+
+## 2026-12-21 · 暂停菜单与局内面板新增「返回主城 / 结束游戏」及放弃奖励确认
+
+- **原因**：此前局内中途只能强制结束游戏回标题页，缺少「返回主城」入口，且未提醒玩家中途结束会失去本局获取的奖励。
+- **涉及文件**：`Godot/run.gd`、`Godot/Main.gd`、`Godot/pc_hub_ui.gd`、`Godot/tests/hub_city_p6.gd`。
+- **行为变化**：
+  - `run.gd`：`quit_active_run(keep_rewards := true)` 与 `end_run(keep_rewards := true)` 增加可选参数；传 `false` 时只清崩溃恢复快照、不调用 `meta.settle()`（`ember_kept = 0`，余烬与战绩不增加）。死亡/通关结算和 PC 主动关窗默认行为不变。
+  - `Main.gd`：暂停菜单新增「返回主城（按 T）」与「结束游戏（按 R）」两个按钮及常驻红字提醒「提示：中途结束无法保留本局获取的奖励」；点击或按快捷键先进入二次确认框，明确提示本局余烬、等级与道具将全部放弃；按 `J`/点击确认调用 `quit_active_run(false)` 后分别回到主城出发前位置或标题界面，按 `Esc`/点击取消或面板外退回暂停菜单。
+  - `pc_hub_ui.gd`：局内模式右下角操作栏改为 4 个按钮（`J / 点击 确认`、`T 返回主城`、`R 结束游戏`、`ESC 返回战斗`），点击或按 `T`/`R` 统一走 `Main.gd` 的二次确认弹窗。
+- **验证**：`tests/data_system_test.gd` `PASS`；`tests/migration_smoke.gd` `PASS`（22160 项门检测通过）；`tests/hub_city_p6.gd`（`--headless`）中新增的暂停取消保留进度、确认返回主城放弃奖励并复位、确认结束游戏放弃奖励并回标题等断言全部通过（既有 6 项 `focus_screen` 检查在 `--headless` 下因 1066×600 视口偏移 53px 失败，与本次改动无关）。待桌面端实机确认暂停菜单与局内四按钮排版。
+
+## 2026-12-21 · 死亡/通关结算返回主城并恢复出发前位置
+
+- **原因**：`run.gd` 的 `Mode.OVER` / `Mode.WIN` 结算确认后直接置为 `Mode.TITLE`（v1.34 引入主城前的旧流程），且 `Main.gd` 退出主城时直接销毁节点、重进时重建在默认出生点，未记录出发前的位置和朝向，导致玩家死亡返回后直接回到标题页。这不是存档逻辑问题，而是主城接入后结算流转未更新。
+- **涉及文件**：`Godot/Main.gd`、`Godot/hub_city.gd`、`Godot/tests/hub_city_p6.gd`。
+- **行为变化**：
+  - `Main.gd`：新增 `_hub_return_valid` / `_hub_return_pos` / `_hub_return_facing` 状态；在从主城出发的三个入口（回廊之门 `_on_city_point`、`_on_hub_start_run`、`_on_hub_start_region`）销毁主城前记录主角坐标与朝向；新开局、切换存档槽位或删除当前槽位时清空记录。
+  - `Main.gd`：在 `run.tick()` 前拦截 `Mode.OVER` / `Mode.WIN` 下的确认/重开输入（PC 按 `R`/`J`/`Space`/点击，移动端轻触），改为调用 `_return_to_city()` 返回主城并恢复出发前位置与朝向；结算面板提示文案同步改为「按 R / J 返回主城」/「轻触返回主城」。
+  - `hub_city.gd`：新增 `restore_pose(pos, dir_name)`（直接放回位置/朝向并把镜头 snap 到目标，不做平滑滑移）与 `set_return_guard(seconds := 0.25)`（短暂屏蔽残留的交互/返回键，避免站在回廊之门时按 `J` 返回立刻再次开局）。
+  - `run.gd` 的 `Mode.OVER`/`Mode.WIN -> Mode.TITLE` 纯逻辑行为保持不变，不影响不挂主城的独立测试。
+- **验证**：`tests/data_system_test.gd` `PASS`；`tests/migration_smoke.gd` `PASS`（22160 项门检测通过）；`tests/hub_city_p6.gd`（`--headless`）中新增的死亡按 `J` 返回回廊之门、防穿透、镜头对齐及通关按 `R` 返回铁匠铺的断言全部通过（既有 6 项 `focus_screen` 检查在 `--headless` 下因 1066×600 视口偏移 53px 失败，与本次改动无关）。待桌面渲染器实机复测 `hub_city_p6.gd` 与 `armed_combat_scene.gd`。
+
+## 2026-12-21 · 四种骷髅兵：8 向全动作序列帧（素材，尚未接入游戏）
+
+- **内容**：剑盾、斧、矛、弓四种骷髅兵，各有待机、走路、攻击、受击和三种死亡（散架、掉头、炸碎），全部 8 向单独生成，不镜像。受击时头骨会弹离脖子再接回去。
+- **做法**：沿用跳劈的视频抽帧流程。每格 96×96，待机、走路 8 帧，受击 6 帧，攻击 10 帧，死亡 12 帧；剑盾兵攻击沿用已定稿的 64×64 表。
+- **正面和背面**：矛和弓朝镜头方向出手会缩短或被身体挡住，改为沿画面上下方向刺、射。
+- **弓兵**：8 向都在第 7 格放箭，飞出去的箭不在图里，留给游戏的投射物；箭杆太细，像素化会丢，按坐标直接画在格子上。
+- **斧兵**：视频里斧影太弱的朝向补画了弧光。
+- **文件**：`art/skeleton-soldier/tools/soldier2d.py`（首帧、视频）、`soldier2d_pixel.py`（抽帧像素化）、`soldier2d_overview.py`（总览动图）、`soldier2d_look.py`、`soldier2d_sheet.py`、`soldier2d_review.py`（检查图）；成品 `art/skeleton-soldier/frames2d/<兵种>/<动作>.png`，帧号和时长在 `plan.json`，手工取帧在 `pick.json`。
+- **验证**：四种兵全部动作的 8 向成品逐张看图；游戏代码和数据未改。
+- **已知瑕疵**：炸碎动作有少量碎骨飞出格子，头骨完整；矛兵正面炸碎从站立直接跳到炸开。
+
+## 2026-12-21 · 骷髅剑盾兵：8 向跳劈序列帧（素材，尚未接入游戏）
+
+- **原因**：3D 模型挥剑偏软；视频抽帧的 2D 序列帧更接近手绘像素风，剑盾兵决定整体改用序列帧。
+- **做法**：设定图加剑盾图 → 千问出 8 向首帧 → MiniMax H3 出攻击视频 → 每向抽 10 帧，锁 17 色像素化为 64×64。左右不镜像，每个朝向单独生成。
+- **剑影**：抠图会删掉半透明的运动模糊，改用「背景减画面」找回来，分三档铁色垫在身体后面。右、右前、背三向的视频里剑影太弱，按剑尖轨迹补画弧光。
+- **文件**：`art/skeleton-soldier/tools/attack2d.py`（首帧、视频）、`attack2d_pixel.py`（抽帧像素化）、`attack2d_gif.py`（预览）；成品 `art/skeleton-soldier/attack2d/attack_sheet.png`，选帧记录 `pick.json`。
+- **验证**：8 向 80 帧逐格看图，没有画到格子外；游戏代码和数据未改。
+
+## 2026-12-21 · 骷髅剑盾兵：动作改为每秒 12 格
+
+- **原因**：连续播放的 3D 动作太顺滑，缺少 2D 序列帧的节奏，细小图案也会逐帧跳动。
+- **做法**：`skeleton_squad.gd` 新增 `POSE_FPS := 12.0`（0 为连续播放），姿势和转身按格更新，移动仍是每秒 60 次。换动作或换攻击阶段时立刻换格；出手直接显示这一格结束时的姿势，剑落下和伤害判定同步。定格时不做动作间的混合过渡。
+- **修正**：`battlefield.gd` 骷髅血条上移，不再压住放大后的头顶。
+- **录像**：`art/skeleton-soldier/tools/record_pose_fps.gd` 录同一段战斗，对比视频 `art/skeleton-soldier/pose-fps-compare.mp4`。
+- **验证**：两种播放方式下敌人的移动轨迹数值一致；`tests/skeleton_soldier_scene.gd` 新增换格速率、前摇和出手不延迟三项检查，与 `data_system_test.gd`、`migration_smoke.gd`、`armed_combat_scene.gd` 均通过。
+- **性能**（桌面 Forward+，8 只）：`refresh` 脚本 0.105 → 0.051 ms，骷髅视口显卡耗时 0.055 → 0.049 ms；画面中每帧变化的像素减少约 39%。
+
+## 2026-12-21 · 骷髅剑盾兵：按像素尺度重画图案和明暗
+
+- **原因**：实机里身上的图案糊成灰黄一片，看不出美术风格。高模烘出的细纹比一个像素还小，像素化又取 16 个采样的平均值，肋骨亮条和缝隙混成了灰；普通光照还带来大量渐变色。
+- **贴图**：新增 `art/skeleton-soldier/tools/paint.py`，按最终像素宽度画纯色块（眼窝、鼻孔、牙缝、肋骨条、肩甲亮边、绷带、腰带扣、盾沿铆钉、木板缝、剑刃和锈斑），取代烘焙固有色和法线；两者不再进游戏，删除三张 `*_baked_normal.png`。
+- **模型**：四对细肋骨改为一个肋骨笼加贴图肋骨条，躯干拉长，四肢加粗，头抬高 20°，剑身加宽加厚、护手缩小；身体 1562 → 1234 三角面。修正盾牌朝向：此前骷髅面向镜头时露出的是盾背。
+- **着色**：新增 `skeleton_flat.gdshader`（亮/中/暗三档硬切）和 `skeleton_ink.gdshader`（剑、盾的墨线外壳）；`skeleton_pixel.gdshader` 改取每块里出现最多的颜色。`skeleton_squad.gd` 去掉实时灯光，骷髅放大到 1.12 倍（约 36 像素高，主角约 28），像素密度仍与主角一致。
+- **验证**：7 种状态 × 8 朝向逐格看图并对照设定图；`tests/skeleton_soldier_scene.gd`、`data_system_test.gd`、`migration_smoke.gd`、`armed_combat_scene.gd` 通过。
+- **性能**（桌面 Forward+，8 只）：整帧 0.88 → 0.82 ms，`refresh` 脚本 0.104 → 0.104 ms，骷髅视口显卡耗时 0.065 → 0.055 ms。
+
+## 2026-12-21 · 骷髅剑盾兵：低模 3D 实时像素化，跑通全流程
+
+- **原因**：新小怪走「高模烘给低模、低模 3D 直接进游戏、实时像素化 64×64」的路线，不烘八向图集。
+- **模型**：`Godot/assets/skeleton/skeleton_soldier.glb`。身体 1562、剑 112、盾 224 三角面，每段骨头刚性绑一根骨骼；剑、盾是挂在 handslot 上的独立网格。骨架和 7 段动作取自 KayKit Skeletons 1.0（CC0），改了腿长和躯干比例，死亡动作压缩了散落距离。源文件和重建脚本在 `art/skeleton-soldier/tools/build.sh`。
+- **渲染**：新增 `skeleton_squad.gd`、`skeleton_pixel.gdshader`。所有骷髅共用一对视口，每只占一个 64×64 格，像素密度与主角一致；没有骷髅时视口停用。
+- **玩法**：`run.gd` 在 `EnemyType` 末尾加 `SKELETON`，新增 `ai: soldier`：靠近停步 → 前摇锁向（扇形提示）→ 出手判定一次 → 收势；不造成接触伤害。参数在 `data/enemies.json` 的 `melee`、`weapons`、`death_time`，由 `DataRegistry` 解析并校验。盾牌暂无格挡效果。
+- **未改**：没有加进 `spawn_pool`，正常游玩还遇不到。
+- **验证**：`tests/data_system_test.gd`（新增挥砍阶段、命中一次、躲开不掉血的断言，怪物数 8→9）、`tests/migration_smoke.gd`、`tests/armed_combat_scene.gd`、新增 `tests/skeleton_soldier_scene.gd`（7 种状态 × 8 朝向都不出格）通过。
+- **性能**（桌面 Forward+，关闭垂直同步）：0 只 / 1 只 / 8 只时整帧约 0.67 / 0.64 / 0.88 ms，`refresh` 脚本 0.023 / 0.040 / 0.104 ms，骷髅视口显卡耗时 8 只约 0.065 ms。
+
+## 2026-12-21 · 骷髅兵小怪设定图（已通过）
+
+- 原因：计划新增 3D 骷髅兵小怪，使用免费素材库动作，可更换武器。先出设定图，不改游戏工程。
+- 仓库外工作区 `art/skeleton-soldier/`：`body-3view.png`（空手 A 字站姿三视图）、`weapons.png`（剑、圆盾、双手斧、长矛、短弓）、`armed-lineup.png`（四种持械效果）。`gen_concept.py` 用 Qwen-Image 2.1 出初稿；三视图选种子 202，再以它为参考图生图（种子 11）补上下颌骨和背面绷带；持械图同为图生图（种子 22）。全部候选在 `concept/`。
+- 验证：逐张看图检查，三视图的肩甲、绷带、腰布左右一致。已知问题：侧视图略偏四分之三角度；持械图只作搭配示意，没有下颌骨和绷带，长矛兵多一块肩甲。未建模、未接入 Godot。
+
+## 2026-12-21 · 铁卫套用同一套骨骼动作的小样
+
+- 原因：验证不同体型、不同武器能否共用主角小样的动作数据，不改游戏工程。
+- 仓库外工作区 `art/bone-test/`：新增 `guard.py`，用脚本绘制宽体型铁卫（头盔、肩甲、披风、长柄斧），`walk_pose` 与 `ATTACK` 的角度数据不改。`bone.py` 的 `render` 增加关节位置、两腿间距、武器距离三个参数，主角输出与改前逐字节一致。`guard_attack_heavy.gif` 只改每帧时长。
+- 验证：铁卫 22 帧最低点都在地面行、不触边，逐帧放大检查。只有侧面朝左，未接入 Godot。
+
+## 2026-12-21 · 48×64 像素骨骼动作复用小样
+
+- 原因：验证一套骨骼动作能否给不同外观的角色套皮，不改游戏工程。
+- 仓库外工作区 `art/bone-test/`：`bone.py` 把主角 `hero_sheet.png` 的一帧侧面站姿分成部件，用同一份角度数据输出走路 12 帧、攻击 10 帧，外观为主角和换色并去掉马尾、围巾的行尸。4 倍画布最近邻旋转，再按多数票缩回。眼睛、手、鞋、刀和刀光为脚本补画。
+- 验证：22 个动作帧脚底行一致、不触边；逐帧放大检查。只有侧面朝左一个方向，未接入 Godot，未试体型不同的角色。
+
+## 2026-12-21 · 移除 64px 测试 NPC 样片
+
+- 原因：剑客、铁匠、商人三个测试 NPC 不再需要（此前已评定不达标，NPC 另行重做）。
+- 仓库外工作区 `art/npc64/`（16 个文件，约 1.9 MB）整体移到系统回收站，游戏工程没有引用，运行时行为不变。下文 2026-12-18 的实验记录保留作历史。
+
 ## 2026-12-21 · 崩溃恢复快照异步写盘与性能调优
 
 - 原因：实测原同步原子写盘（`tmp`+`flush`+`rename`）与冗余 `data.duplicate(true)` 在战斗中每秒心跳触发一次会产生 3.0～6.4 ms 的主线程单帧尖刺（占 60 FPS 单帧预算 18%～38%）。

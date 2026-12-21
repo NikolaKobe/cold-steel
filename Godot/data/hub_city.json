@@ -34,7 +34,7 @@
     "preset": "dusk",
     "presets": {
       "night": {
-        "rim_strength": 0.3,
+        "rim_strength": 0.12,
         "background": "#070a16",
         "ambient": [
           "#353a50",
@@ -95,7 +95,7 @@
         }
       },
       "dusk": {
-        "rim_strength": 0.35,
+        "rim_strength": 0.15,
         "background": "#2e2640",
         "ambient": [
           "#6c6c9c",
@@ -152,7 +152,7 @@
         }
       },
       "day": {
-        "rim_strength": 0.15,
+        "rim_strength": 0.08,
         "background": "#9fb6d6",
         "ambient": [
           "#9fb2d8",
@@ -667,10 +667,11 @@
       "max_len": 1.6
     },
     "rim": {
-      "_doc": "主角轮廓光（shaders/hub_sprite_rim.gdshader）：按剪影外法线点亮朝灯一侧的边，灯在人物背后时最亮（strength 倍），侧光/顺光按 side 比例；width 为亮边纹素数，strength 为 0 关闭（回退普通受光精灵）。时段可用 lighting.presets.*.rim_strength 覆盖（白天太阳强，压到 0.4 防过曝）。normal_amount：伪法线（normal_texture / fidgets.normal_texture，由 art/hub-city/pseudo_normal.py --sheet 从精灵表自动生成，换表后需重跑）参与受光的程度，0 = 平面受光。",
+      "_doc": "主角轮廓光（shaders/hub_sprite_rim.gdshader）：按剪影外法线点亮朝灯一侧的边，灯在人物背后时最亮（strength 倍），侧光/顺光按 side 比例；tint 为亮边乘固有色比例（越高越不容易在深色头发/衣服上泛白）。width 为亮边纹素数，strength 为 0 关闭（回退普通受光精灵）。时段可用 lighting.presets.*.rim_strength 覆盖。normal_amount：平滑体积法线（normal_texture / fidgets.normal_texture，由 art/hub-city/pseudo_normal.py --volume 从精灵表自动生成，换表后需重跑）参与受光的程度，0 = 平面受光。",
       "width": 1,
-      "strength": 0.8,
-      "side": 0.25,
+      "strength": 0.15,
+      "side": 0.15,
+      "tint": 0.7,
       "normal_amount": 1.0
     }
   },

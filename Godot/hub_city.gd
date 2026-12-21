@@ -46,6 +46,7 @@ var _rng := RandomNumberGenerator.new()
 var post_rect: ColorRect
 var ui_font: Font = null            ## Main 注入的界面字体；单独运行时用默认字体
 var input_enabled := true
+var _return_guard := 0.0
 var focused := ""                   ## 当前推近的交互点 id，空串表示自由行走
 var near_point: Dictionary = {}     ## 主角 radius 内最近的交互点
 var _cam := Vector3.ZERO            ## 镜头状态：x = 横向位置，y = 注视点 z，z = 距离
@@ -140,6 +141,8 @@ func _exit_tree() -> void:
 
 
 func _physics_process(dt: float) -> void:
+	if _return_guard > 0.0:
+		_return_guard = maxf(0.0, _return_guard - dt)
 	var free := focused == "" and input_enabled
 	var dir := drive
 	if dir == Vector2.ZERO and free:
@@ -159,15 +162,16 @@ func _physics_process(dt: float) -> void:
 	var moving := dir.length_squared() > 0.01
 	_play(("run" if running else "walk") if moving else "idle", dt)
 	_update_near()
-	if free:
-		if Input.is_action_just_pressed(&"hub_interact") and not near_point.is_empty():
-			activate(str(near_point.id))
-		elif Input.is_action_just_pressed(&"hub_prev"):
-			travel(-1)
-		elif Input.is_action_just_pressed(&"hub_next"):
-			travel(1)
-	elif focused != "" and point_activated.get_connections().is_empty() and Input.is_action_just_pressed(&"ui_cancel"):
-		close_focus()  # 单独运行时没有面板，Esc 直接收回镜头
+	if _return_guard <= 0.0:
+		if free:
+			if Input.is_action_just_pressed(&"hub_interact") and not near_point.is_empty():
+				activate(str(near_point.id))
+			elif Input.is_action_just_pressed(&"hub_prev"):
+				travel(-1)
+			elif Input.is_action_just_pressed(&"hub_next"):
+				travel(1)
+		elif focused != "" and point_activated.get_connections().is_empty() and Input.is_action_just_pressed(&"ui_cancel"):
+			close_focus()  # 单独运行时没有面板，Esc 直接收回镜头
 	_update_camera(dt)
 	_update_prompt()
 
@@ -343,6 +347,24 @@ func camera_x_limit() -> float:
 func place_player(x: float, z: float, y := 0.05) -> void:
 	player.position = Vector3(x, y, z)
 	player.velocity = Vector3.ZERO
+
+
+## 从副本结算返回主城时，直接放回出发前的位置、朝向和镜头，不做平滑过渡
+func restore_pose(pos: Vector3, dir_name: String) -> void:
+	focused = ""
+	place_player(pos.x, pos.z, pos.y)
+	var cols: Dictionary = layout.player_sprite.get("columns", {})
+	_set_facing(dir_name if cols.has(dir_name) else "front")
+	_update_near()
+	_cam = _follow_goal()
+	_glide_t = 1.0
+	_apply_camera()
+	_update_prompt()
+
+
+## 短暂屏蔽返回主城当帧残留的确认/交互按键，避免站在回廊之门时立刻再次开局
+func set_return_guard(seconds := 0.25) -> void:
+	_return_guard = maxf(_return_guard, seconds)
 
 
 func _ensure_actions() -> void:
@@ -717,7 +739,7 @@ func _build_player_sprite() -> void:
 		_rng.randomize()
 		_reset_idle_wait()
 	sprite.pixel_size = spec.pixel_size
-	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y  # 只绕 Y 轴朝向镜头、身体保持竖直，防止紧贴物件时头/脸后仰穿入身后墙柱或灯杆
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	sprite.shaded = true
@@ -733,6 +755,7 @@ func _build_player_sprite() -> void:
 		_rim_mat.set_shader_parameter("rim_width", int(spec.rim_width))
 		_rim_mat.set_shader_parameter("rim_strength", rim_strength)
 		_rim_mat.set_shader_parameter("rim_side", float(spec.rim_side))
+		_rim_mat.set_shader_parameter("rim_tint", float(spec.rim_tint))
 		if not str(spec.normal_texture).is_empty():
 			_base_normal = load(spec.normal_texture)
 		if spec.has("fidgets") and not str(spec.fidgets.normal_texture).is_empty():
