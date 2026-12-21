@@ -66,7 +66,11 @@ const PC_SLOT_RECTS := [
 	Rect2(44, 372, 308, 62),
 	Rect2(98, 454, 200, 36),
 ]
-const PAUSE_END_BUTTON := Rect2(360, 348, 240, 44)
+const PAUSE_PANEL := Rect2(292, 168, 376, 286)
+const PAUSE_CITY_BUTTON := Rect2(360, 294, 240, 42)
+const PAUSE_END_BUTTON := Rect2(360, 348, 240, 42)
+const PAUSE_CONFIRM_OK := Rect2(320, 366, 150, 42)
+const PAUSE_CONFIRM_CANCEL := Rect2(490, 366, 150, 42)
 const META_BACK := Rect2(360, 548, 240, 36)
 const META_CARDS := [
 	Rect2(52, 118, 404, 56), Rect2(52, 186, 404, 56), Rect2(52, 254, 404, 56), Rect2(52, 322, 404, 56),
@@ -81,6 +85,10 @@ var pc_title_art := Node2D.new()
 var pc_hub := PcHubUi.new()
 var city: Node3D = null   ## P6：局外 HD-2D 主城（hub_city.tscn），进入局外时实例化，开局时释放
 var hub_in_run := false
+var _hub_return_valid := false
+var _hub_return_pos := Vector3.ZERO
+var _hub_return_facing := "front"
+var pause_confirm_action := "" # ""=常规暂停, "city"=确认返回主城, "title"=确认结束游戏
 var touch: Control = null
 var meta_msg := ""
 var boot_guard := 0.3
@@ -161,6 +169,7 @@ func _ready() -> void:
 	pc_hub.start_run_requested.connect(_on_hub_start_run)
 	pc_hub.start_region_requested.connect(_on_hub_start_region)
 	pc_hub.close_requested.connect(_on_hub_close)
+	pc_hub.return_city_requested.connect(_on_hub_return_city)
 	pc_hub.end_run_requested.connect(_on_hub_end_run)
 	pc_hub.tab_selected.connect(_on_hub_tab_selected)
 	hud.add_child(pc_hub)
@@ -288,7 +297,7 @@ func _physics_process(dt: float) -> void:
 			aim_point = _resolve_aim(aim_dir)
 		if tap.x >= 0.0:
 			if run.mode == Run.Mode.PAUSE:
-				if not PAUSE_END_BUTTON.has_point(tap):
+				if not PAUSE_PANEL.has_point(tap) and pause_confirm_action == "":
 					pause = true
 			elif run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN:
 				restart = true
@@ -429,16 +438,48 @@ func _physics_process(dt: float) -> void:
 				_meta_click(hit_meta)
 		pause = false
 		confirm = false
-	if run.mode == Run.Mode.PAUSE:
+	if run.mode != Run.Mode.PAUSE:
+		pause_confirm_action = ""
+	else:
 		var hit_pause := Vector2(-1.0, -1.0)
 		if tap.x >= 0.0:
 			hit_pause = tap
 		elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			hit_pause = mouse_pos
-		if restart or (hit_pause.x >= 0.0 and PAUSE_END_BUTTON.has_point(hit_pause)):
-			run.end_run()
+		if pause_confirm_action != "":
+			var ok_hit := (hit_pause.x >= 0.0 and PAUSE_CONFIRM_OK.has_point(hit_pause)) \
+				or (confirm and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+			var cancel_hit := pause \
+				or (hit_pause.x >= 0.0 and (PAUSE_CONFIRM_CANCEL.has_point(hit_pause) or not PAUSE_PANEL.has_point(hit_pause)))
+			if ok_hit:
+				var target := pause_confirm_action
+				pause_confirm_action = ""
+				_forfeit_active_run(target == "city")
+				if target == "city":
+					entered_meta = true
+			elif cancel_hit:
+				pause_confirm_action = ""
 			pause = false
 			confirm = false
+			restart = false
+			meta_pressed = false
+		else:
+			if meta_pressed or (hit_pause.x >= 0.0 and PAUSE_CITY_BUTTON.has_point(hit_pause)):
+				pause_confirm_action = "city"
+				pause = false
+				confirm = false
+			elif restart or (hit_pause.x >= 0.0 and PAUSE_END_BUTTON.has_point(hit_pause)):
+				pause_confirm_action = "title"
+				pause = false
+				confirm = false
+			if pause:
+				pause_confirm_action = ""
+	if (run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN) and (restart or confirm):
+		_return_to_city()
+		entered_meta = true
+		restart = false
+		confirm = false
+		pause = false
 	var previous_room_revision := run.room_revision
 	var simulation_dt := combat_feedback.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
@@ -767,6 +808,7 @@ func _activate_slot_choice(idx: int) -> Dictionary:
 			pc_slot_confirm_overwrite = idx
 			return {"start": false, "entered_meta": false}
 		run.start_new_game_in_slot(idx)
+		_clear_hub_return_state()
 		_close_slot_picker()
 		run.mode = Run.Mode.META
 		return {"start": false, "entered_meta": true, "tab": 0}
@@ -775,6 +817,8 @@ func _activate_slot_choice(idx: int) -> Dictionary:
 			pc_title_notice = "此槽位为空" if is_zh else "EMPTY SLOT"
 			pc_title_notice_time = 1.6
 			return {"start": false, "entered_meta": false}
+		if run.meta.slot != idx:
+			_clear_hub_return_state()
 		run.load_slot(idx)
 		if run.has_recoverable_crash_run():
 			crash_prompt_open = true
@@ -800,6 +844,7 @@ func _delete_selected_slot(idx: int) -> void:
 	pc_slot_confirm_delete = -1
 	_refresh_slot_summaries()
 	if run.meta.slot == idx:
+		_clear_hub_return_state()
 		run.meta.reset_all()
 		run.player = run._new_fresh_player()
 
@@ -1930,18 +1975,39 @@ func _draw_results() -> void:
 	if run.ember_kept > 0:
 		_center("余烬 +%d  ·  现有 %d" % [run.ember_kept, run.meta.ember], Vector2(480, 362), 16, GOLD)
 	if touch != null:
-		_center("轻触返回主界面", Vector2(480, 395), 21, CYAN)
+		_center("轻触返回主城", Vector2(480, 395), 21, CYAN)
 	else:
-		_center("按 R / J 返回主界面", Vector2(480, 395), 21, CYAN)
+		_center("按 R / J 返回主城", Vector2(480, 395), 21, CYAN)
 
 func _draw_pause() -> void:
 	_overlay()
-	_panel(Rect2(312, 196, 336, 238))
-	_center("暂停", Vector2(480, 268), 42, TEXT)
-	_center("轻触屏幕继续" if touch != null else "按 P / Esc 继续  ·  Tab 角色主界面", Vector2(480, 314), 17, CYAN)
+	_panel(PAUSE_PANEL)
+	if pause_confirm_action != "":
+		var to_city := pause_confirm_action == "city"
+		var accent := GOLD if to_city else Color("#f0a0a6")
+		_center("确认返回主城" if to_city else "确认结束游戏", Vector2(480, 234), 30, accent)
+		_center("中途结束无法保留本局获取的奖励", Vector2(480, 286), 17, Color("#f0a0a6"))
+		var has_progress: bool = run.ember_gained > 0 or run.player.level > 1 or not run.player.inventory.is_empty()
+		var sub := "当前余烬 %d · Lv.%d · 道具 %d 件 将全部放弃" % [run.ember_gained, run.player.level, run.player.inventory.size()] \
+			if has_progress else "离开后本次冒险进度将直接放弃"
+		_center(sub, Vector2(480, 322), 14, MUTED)
+		_panel(PAUSE_CONFIRM_OK, accent)
+		var ok_label := ("确认返回" if to_city else "确认结束") if touch != null \
+			else ("确认返回 (J)" if to_city else "确认结束 (J)")
+		_center(ok_label, Vector2(PAUSE_CONFIRM_OK.get_center().x, PAUSE_CONFIRM_OK.position.y + 27), 18, accent)
+		_panel(PAUSE_CONFIRM_CANCEL, EDGE)
+		_center("取消" if touch != null else "取消 (Esc)",
+			Vector2(PAUSE_CONFIRM_CANCEL.get_center().x, PAUSE_CONFIRM_CANCEL.position.y + 27), 18, TEXT)
+		return
+	_center("暂停", Vector2(480, 234), 40, TEXT)
+	_center("轻触面板外继续" if touch != null else "按 P / Esc 继续  ·  Tab 角色主界面", Vector2(480, 270), 16, CYAN)
+	_panel(PAUSE_CITY_BUTTON, GOLD)
+	_center("返回主城" if touch != null else "返回主城（按 T）",
+		Vector2(480, PAUSE_CITY_BUTTON.position.y + 27), 19, GOLD)
 	_panel(PAUSE_END_BUTTON, Color("#e4828b"))
 	_center("结束游戏" if touch != null else "结束游戏（按 R）",
-		Vector2(480, PAUSE_END_BUTTON.position.y + 29), 20, Color("#f0a0a6"))
+		Vector2(480, PAUSE_END_BUTTON.position.y + 27), 19, Color("#f0a0a6"))
+	_center("提示：中途结束无法保留本局获取的奖励", Vector2(480, 424), 14, Color("#f0a0a6"))
 
 func _overlay() -> void:
 	hud.draw_rect(Rect2(Vector2.ZERO, SIZE), Color(0.03, 0.02, 0.05, 0.82))
@@ -1984,9 +2050,37 @@ func _exit_city() -> void:
 	battlefield.visible = true
 
 
+func _save_hub_return_state() -> void:
+	if city == null:
+		return
+	_hub_return_pos = city.player.position
+	_hub_return_facing = str(city.facing)
+	_hub_return_valid = true
+
+
+func _clear_hub_return_state() -> void:
+	_hub_return_valid = false
+	_hub_return_pos = Vector3.ZERO
+	_hub_return_facing = "front"
+
+
+func _return_to_city() -> void:
+	pc_hub.visible = false
+	hub_in_run = false
+	run.ui_confirm_latch = false
+	combat_feedback.clear()
+	run.mode = Run.Mode.META
+	_enter_city(0)
+	if city != null:
+		if _hub_return_valid:
+			city.restore_pose(_hub_return_pos, _hub_return_facing)
+		city.set_return_guard(0.25)
+
+
 ## 主城交互点：回廊之门直接开局，其余推近并打开对应页签
 func _on_city_point(id: String, tab: int) -> void:
 	if tab < 0:
+		_save_hub_return_state()
 		_exit_city()
 		hub_in_run = false
 		run.start(randi())
@@ -2002,6 +2096,7 @@ func _on_hub_tab_selected(idx: int) -> void:
 
 
 func _on_hub_start_run() -> void:
+	_save_hub_return_state()
 	_exit_city()
 	hub_in_run = false
 	pc_hub.visible = false
@@ -2009,6 +2104,7 @@ func _on_hub_start_run() -> void:
 	run.ui_confirm_latch = true
 
 func _on_hub_start_region(theme_idx: int) -> void:
+	_save_hub_return_state()
 	_exit_city()
 	hub_in_run = false
 	pc_hub.visible = false
@@ -2023,11 +2119,28 @@ func _on_hub_close() -> void:
 	run.mode = Run.Mode.PLAY if hub_in_run else Run.Mode.TITLE
 	hub_in_run = false
 
+func _forfeit_active_run(to_city: bool) -> void:
+	pc_hub.visible = false
+	hub_in_run = false
+	run.ui_confirm_latch = false
+	combat_feedback.clear()
+	run.quit_active_run(false)
+	if to_city:
+		_return_to_city()
+
+
+func _on_hub_return_city() -> void:
+	pc_hub.visible = false
+	hub_in_run = false
+	run.mode = Run.Mode.PAUSE
+	pause_confirm_action = "city"
+
+
 func _on_hub_end_run() -> void:
 	pc_hub.visible = false
 	hub_in_run = false
 	run.mode = Run.Mode.PAUSE
-	run.end_run()
+	pause_confirm_action = "title"
 
 func _center(label: String, position: Vector2, size: int, color: Color) -> void:
 	_label(label, position - Vector2(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x * 0.5, 0),

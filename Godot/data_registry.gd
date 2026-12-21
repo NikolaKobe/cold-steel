@@ -923,12 +923,13 @@ static func _load_hub_city() -> void:
 		"shadow_alpha": float(ps.get("shadow", {}).get("alpha", 0.0)), "shadow_max_len": float(ps.get("shadow", {}).get("max_len", 1.5)),
 		"rim_width": int(ps.get("rim", {}).get("width", 1)), "rim_strength": float(ps.get("rim", {}).get("strength", 0.0)),
 		"rim_side": float(ps.get("rim", {}).get("side", 0.35)),
+		"rim_tint": float(ps.get("rim", {}).get("tint", 0.5)),
 		"normal_texture": str(ps.get("normal_texture", "")), "normal_amount": float(ps.get("rim", {}).get("normal_amount", 0.0))}
 	if player_sprite.normal_amount < 0.0 or player_sprite.normal_amount > 1.0:
 		_errors.append("hub_city player_sprite.rim.normal_amount needs 0..1")
 	_hub_check_normal_sheet(tex_path, player_sprite.normal_texture, "player_sprite.normal_texture")
-	if player_sprite.rim_width < 1 or player_sprite.rim_width > 4 or player_sprite.rim_strength < 0.0 or player_sprite.rim_side < 0.0 or player_sprite.rim_side > 1.0:
-		_errors.append("hub_city player_sprite.rim needs width 1..4, strength >= 0, side 0..1")
+	if player_sprite.rim_width < 1 or player_sprite.rim_width > 4 or player_sprite.rim_strength < 0.0 or player_sprite.rim_side < 0.0 or player_sprite.rim_side > 1.0 or player_sprite.rim_tint < 0.0 or player_sprite.rim_tint > 1.0:
+		_errors.append("hub_city player_sprite.rim needs width 1..4, strength >= 0, side 0..1, tint 0..1")
 	if ps.has("fidgets"):
 		var raw_f: Dictionary = ps.fidgets
 		var f_tex_path := str(raw_f.get("texture", ""))

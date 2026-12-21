@@ -4,6 +4,7 @@ extends Node2D
 signal start_run_requested
 signal start_region_requested(theme_idx: int)
 signal close_requested
+signal return_city_requested
 signal end_run_requested
 signal tab_selected(idx: int)   ## 页签切换（城中模式下 Main 据此把镜头移到对应交互点）
 
@@ -57,6 +58,10 @@ const CTA_BUTTON_RECT := Rect2(292, 486, 244, 34)
 const ACTION_PRIMARY_RECT := Rect2(566, 524, 134, 24)
 const ACTION_SECONDARY_RECT := Rect2(708, 524, 118, 24)
 const ACTION_TERTIARY_RECT := Rect2(834, 524, 110, 24)
+const ACTION_RUN_PRIMARY_RECT := Rect2(566, 524, 96, 24)
+const ACTION_RUN_CITY_RECT := Rect2(668, 524, 88, 24)
+const ACTION_RUN_END_RECT := Rect2(762, 524, 88, 24)
+const ACTION_RUN_BACK_RECT := Rect2(856, 524, 88, 24)
 
 const LIST_ROW_H := 38.0
 const LIST_ROW_GAP := 3.0
@@ -191,9 +196,12 @@ func handle_input(mouse_pos: Vector2, confirm: bool, pause: bool) -> void:
 	if pause or Input.is_action_just_pressed(&"hub") or (not in_run and Input.is_action_just_pressed(&"meta")):
 		close_requested.emit()
 		return
-	# 快捷键：F 进入回廊（局外），R 结束本局（局内）
+	# 快捷键：F 进入回廊（局外），T 返回主城 / R 结束游戏（局内，都会弹中途放弃奖励确认）
 	if not in_run and _just_key(KEY_F):
 		start_run_requested.emit()
+		return
+	if in_run and Input.is_action_just_pressed(&"meta"):
+		return_city_requested.emit()
 		return
 	if in_run and Input.is_action_just_pressed(&"restart"):
 		end_run_requested.emit()
@@ -325,18 +333,29 @@ func _handle_click(mouse_pos: Vector2, items: Array) -> void:
 		return
 
 	# 右下角操作栏点击
-	if ACTION_PRIMARY_RECT.has_point(mouse_pos):
-		_activate_current_item()
-		return
-	if ACTION_SECONDARY_RECT.has_point(mouse_pos):
-		if in_run:
+	if in_run:
+		if ACTION_RUN_PRIMARY_RECT.has_point(mouse_pos):
+			_activate_current_item()
+			return
+		if ACTION_RUN_CITY_RECT.has_point(mouse_pos):
+			return_city_requested.emit()
+			return
+		if ACTION_RUN_END_RECT.has_point(mouse_pos):
 			end_run_requested.emit()
-		else:
+			return
+		if ACTION_RUN_BACK_RECT.has_point(mouse_pos):
+			close_requested.emit()
+			return
+	else:
+		if ACTION_PRIMARY_RECT.has_point(mouse_pos):
+			_activate_current_item()
+			return
+		if ACTION_SECONDARY_RECT.has_point(mouse_pos):
 			start_run_requested.emit()
-		return
-	if ACTION_TERTIARY_RECT.has_point(mouse_pos):
-		close_requested.emit()
-		return
+			return
+		if ACTION_TERTIARY_RECT.has_point(mouse_pos):
+			close_requested.emit()
+			return
 
 
 var _prev_keys := {}
@@ -1394,11 +1413,20 @@ func _draw_map_legend(pos: Vector2) -> void:
 
 func _draw_bottom_right_hints() -> void:
 	var mpos := get_local_mouse_position()
-	var btns := [
-		[ACTION_PRIMARY_RECT, "J / 点击 确认", C_CYAN],
-		[ACTION_SECONDARY_RECT, "R 结束本局" if in_run else "F 进入回廊", C_DEMON if in_run else C_GOLD],
-		[ACTION_TERTIARY_RECT, "ESC 返回战斗" if in_run else (("返回主城" if touch_mode else "ESC 返回主城") if city_mode else "ESC 返回标题"), C_MUTED],
-	]
+	var btns: Array
+	if in_run:
+		btns = [
+			[ACTION_RUN_PRIMARY_RECT, "J / 点击 确认", C_CYAN],
+			[ACTION_RUN_CITY_RECT, "T 返回主城", C_GOLD],
+			[ACTION_RUN_END_RECT, "R 结束游戏", C_DEMON],
+			[ACTION_RUN_BACK_RECT, "ESC 返回战斗", C_MUTED],
+		]
+	else:
+		btns = [
+			[ACTION_PRIMARY_RECT, "J / 点击 确认", C_CYAN],
+			[ACTION_SECONDARY_RECT, "F 进入回廊", C_GOLD],
+			[ACTION_TERTIARY_RECT, ("返回主城" if touch_mode else "ESC 返回主城") if city_mode else "ESC 返回标题", C_MUTED],
+		]
 	for b: Array in btns:
 		var r: Rect2 = b[0]
 		var hov := r.has_point(mpos)

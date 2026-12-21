@@ -787,10 +787,10 @@ func start(seed_value: int, start_theme := -1) -> void:
 	mode = Mode.PLAY
 	_start_floor(0)
 
-func quit_active_run() -> void:
-	# 主动退出（暂停菜单「结束游戏」或 PC 主动关窗）：清掉崩溃续玩快照，按阵亡规则结算余烬并回主界面
+func quit_active_run(keep_rewards := true) -> void:
+	# 主动退出：清掉崩溃续玩快照；PC 主动关窗等默认按阵亡规则结算余烬，中途主动放弃传 keep_rewards=false 不保留本局奖励
 	meta.clear_crash_run()
-	ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
+	ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills) if keep_rewards else 0
 	player = _new_fresh_player()
 	enemies.clear()
 	bullets.clear()
@@ -815,10 +815,10 @@ func abandon_crash_run() -> void:
 	ember_kept = meta.settle(saved_ember, false, depth_reached, saved_kills)
 	player = _new_fresh_player()
 
-func end_run() -> void:
+func end_run(keep_rewards := true) -> void:
 	if mode != Mode.PAUSE:
 		return
-	quit_active_run()
+	quit_active_run(keep_rewards)
 
 func _start_floor(depth: int) -> void:
 	# 血脉觉醒后不再生成血脉奇遇房

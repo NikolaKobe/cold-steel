@@ -145,12 +145,95 @@ func _run() -> void:
 	var gate: Dictionary = city._point("gate")
 	city.place_player(gate.pos.x, gate.pos.y)
 	await _frames(3)
+	var depart_pos: Vector3 = city.player.position
 	await _key(KEY_J)
 	await _frames(4)
 	_check(main.city == null, "gate frees city")
 	_check(main.run.mode == Run.Mode.PLAY, "gate starts run (mode %d)" % main.run.mode)
 	_check(main.battlefield.visible, "battlefield visible in run")
 	_check(not main.pc_hub.city_mode, "panel leaves city mode")
+
+	# 死亡结算按 J 返回主城：回到出发前的回廊之门位置，且残留按键不会立即再次进回廊
+	main.run.mode = Run.Mode.OVER
+	await _key(KEY_J)
+	await _frames(4)
+	city = main.city
+	_check(city != null and main.run.mode == Run.Mode.META, "death settlement returns to city (mode %d)" % main.run.mode)
+	_check(not main.battlefield.visible and main.pc_hub.city_mode, "battlefield hidden and panel in city mode after return")
+	_check(city != null and city.focused == "" and not main.pc_hub.visible, "returns to free walk in city")
+	if city != null:
+		var back_pos: Vector3 = city.player.position
+		_check(Vector2(back_pos.x, back_pos.z).distance_to(Vector2(depart_pos.x, depart_pos.z)) < 0.05,
+			"death return restores depart pos %s (got %s)" % [depart_pos, back_pos])
+		_check(city.camera.position.distance_to(Vector3(city._cam.x, float(layout.camera.target_y) + city._cam.z * sin(deg_to_rad(float(layout.camera.pitch))), city._cam.y + city._cam.z * cos(deg_to_rad(float(layout.camera.pitch))))) < 0.05,
+			"death return snaps camera to depart pos")
+
+	# 通关结算按 R 也返回主城并恢复上次出发前位置（比如从铁匠铺出发）
+	await _frames(20)
+	if city != null:
+		var forge2: Dictionary = city._point("forge")
+		city.place_player(forge2.pos.x, forge2.pos.y)
+		await _frames(3)
+		var forge_depart: Vector3 = city.player.position
+		main._on_hub_start_run()
+		await _frames(3)
+		_check(main.city == null and main.run.mode == Run.Mode.PLAY, "forge start enters run")
+		main.run.mode = Run.Mode.WIN
+		await _key(KEY_R)
+		await _frames(4)
+		city = main.city
+		_check(city != null and main.run.mode == Run.Mode.META, "win settlement returns to city")
+		if city != null:
+			_check(Vector2(city.player.position.x, city.player.position.z).distance_to(Vector2(forge_depart.x, forge_depart.z)) < 0.05,
+				"win return restores forge depart pos %s (got %s)" % [forge_depart, city.player.position])
+
+	# 中途暂停：取消返回主城保留本局进度；确认返回主城放弃本局奖励并回到出发前位置
+	if city != null:
+		var altar2: Dictionary = city._point("altar")
+		city.place_player(altar2.pos.x, altar2.pos.y)
+		await _frames(3)
+		var altar_depart: Vector3 = city.player.position
+		main._on_hub_start_run()
+		await _frames(3)
+		main.run.meta.persist = false
+		var ember_before: int = main.run.meta.ember
+		main.run.ember_gained = 12
+		main.run.player.level = 5
+		main.run.mode = Run.Mode.PAUSE
+		await _key(KEY_T)
+		await _frames(3)
+		_check(main.pause_confirm_action == "city", "pause T opens return-to-city confirm")
+		await _key(KEY_ESCAPE)
+		await _frames(3)
+		_check(main.pause_confirm_action == "" and main.run.mode == Run.Mode.PAUSE and main.run.ember_gained == 12,
+			"Esc cancels confirm without forfeiting run")
+		await _key(KEY_T)
+		await _frames(3)
+		await _key(KEY_J)
+		await _frames(4)
+		city = main.city
+		_check(city != null and main.run.mode == Run.Mode.META, "confirm return-to-city enters city")
+		_check(main.run.meta.ember == ember_before and main.run.ember_kept == 0 and not main.run.meta.has_crash_run(),
+			"mid-run return to city discards run rewards and clears crash snapshot")
+		if city != null:
+			_check(Vector2(city.player.position.x, city.player.position.z).distance_to(Vector2(altar_depart.x, altar_depart.z)) < 0.05,
+				"mid-run return restores altar depart pos %s (got %s)" % [altar_depart, city.player.position])
+
+	# 中途暂停：确认结束游戏放弃本局奖励并回到标题页
+	await _frames(20)
+	main._on_hub_start_run()
+	await _frames(3)
+	var ember_before_quit: int = main.run.meta.ember
+	main.run.ember_gained = 10
+	main.run.mode = Run.Mode.PAUSE
+	await _key(KEY_R)
+	await _frames(3)
+	_check(main.pause_confirm_action == "title", "pause R opens end-game confirm")
+	await _key(KEY_J)
+	await _frames(4)
+	_check(main.city == null and main.run.mode == Run.Mode.TITLE, "confirm end-game returns to title")
+	_check(main.run.meta.ember == ember_before_quit and main.run.ember_kept == 0 and not main.run.meta.has_crash_run(),
+		"mid-run end-game discards run rewards and clears crash snapshot")
 
 	if failures.is_empty():
 		print("PASS hub_city_p6")

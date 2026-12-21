@@ -1,5 +1,43 @@
 # 开发记录
 
+## 2026-12-21 · 修复主城主角紧贴灯杆/墙柱时头脸穿模被遮挡
+
+- **原因**：主城主角此前使用全向公告板（`BILLBOARD_ENABLED`）且 `hub_sprite_rim.gdshader` 沿全向镜头矩阵旋转；在 `24°` 俯角下角色绕脚底向画面深处（`-Z`）仰倒，身高 2 米的角色胸口后退约 `0.41m`、脸部后退约 `0.57m`、头顶后退约 `0.73m`，均大于主角胶囊碰撞半径 `0.35m`。因此主角紧贴路灯杆、石柱或墙面正前方时，虽然脚在前面，头和脸却穿进了身后垂直物件内部，导致灯杆劈脸、门柱断头。
+- **涉及文件**：`Godot/hub_city.gd`、`Godot/shaders/hub_sprite_rim.gdshader`。
+- **行为变化**：将主角精灵与 `hub_sprite_rim.gdshader` 统一改为 `BILLBOARD_FIXED_Y`（仅绕世界 Y 轴朝向镜头，身体始终垂直地面，与场景中火焰精灵一致），脚底到头顶 Z 深度一致，站在垂直物件前时不再后仰穿模，站在物件后时仍正确被遮挡。碰撞体审计确认 8 盏路灯及所有实体建筑/家具/树木均已带碰撞。
+- **验证**：实拍对比紧贴 `lamp_c` 与 `gate_pillar_l/r` 正前方（`Forward+`）：修复前灯杆劈脸、门柱处主角肩膀以上消失；修复后角色完整位于灯杆与石柱前方。`tests/data_system_test.gd` `PASS`。
+
+## 2026-12-21 · 主城主角改用平滑体积法线并收柔轮廓光（C 档）
+
+- **原因**：PC（Forward+）与手机（Mobile）端主城主角此前使用 `pseudo_normal.py --sheet`（`bevel=5, lum_w=0.35, strength=4.5`）生成的法线表，五官/头发/描边的亮度突变产生大量高频噪点，斜射灯光下脸上出现灰紫脏斑；且轮廓光 `rim_strength`（黄昏 0.35 / 夜晚 0.30 / 白天 0.15）、`side = 0.25` 与 shader 默认 `rim_tint = 0.5` 偏强偏白，深色头发和衣服边缘泛出明显亮边。
+- **涉及文件**：`art/hub-city/pseudo_normal.py`、`Godot/assets/hub_city/hero_sheet_n.png`、`Godot/assets/hub_city/hero_fidget_sheet_n.png`、`Godot/data/hub_city.json`、`Godot/data_registry.gd`、`Godot/hub_city.gd`。
+- **行为变化**：
+  - `pseudo_normal.py`：新增 `--volume` 模式（Chamfer 欧几里得距离场圆润胶囊 + 按行圆柱水平弧面 + 浮点盒子平滑），完全不读取亮度突变，消除脸部噪点脏斑的同时保留随灯光左右翻转的柔和体积明暗面。以 C 档（`cyl_w = 0.60, strength = 3.4, z_bias = 0.72`）重新生成 `hero_sheet_n.png`（224 格）和 `hero_fidget_sheet_n.png`（640 格）。
+  - `data_registry.gd` 与 `hub_city.gd`：新增 `player_sprite.rim.tint`（校验 0..1，默认 0.5）并透传给 `hub_sprite_rim.gdshader` 的 `rim_tint`。
+  - `hub_city.json`：`rim.side 0.25 → 0.15`、`rim.tint → 0.7`、`rim.strength 0.8 → 0.15`；各时段 `rim_strength` 改为 `night 0.12`、`dusk 0.15`、`day 0.08`。
+- **验证**：`--import` 重新导入法线表；`tests/data_system_test.gd` `PASS`；使用正式资产实拍验收 `Mobile`（`night`，`rim=0.12, side=0.15, tint=0.7`）与 `Forward+`（`dusk`，`rim=0.15, side=0.15, tint=0.7`）路灯旁正面与侧脸，脸部脏斑与过强发白描边均已消除，明暗随灯光方向柔和过渡。
+
+## 2026-12-21 · 暂停菜单与局内面板新增「返回主城 / 结束游戏」及放弃奖励确认
+
+- **原因**：此前局内中途只能强制结束游戏回标题页，缺少「返回主城」入口，且未提醒玩家中途结束会失去本局获取的奖励。
+- **涉及文件**：`Godot/run.gd`、`Godot/Main.gd`、`Godot/pc_hub_ui.gd`、`Godot/tests/hub_city_p6.gd`。
+- **行为变化**：
+  - `run.gd`：`quit_active_run(keep_rewards := true)` 与 `end_run(keep_rewards := true)` 增加可选参数；传 `false` 时只清崩溃恢复快照、不调用 `meta.settle()`（`ember_kept = 0`，余烬与战绩不增加）。死亡/通关结算和 PC 主动关窗默认行为不变。
+  - `Main.gd`：暂停菜单新增「返回主城（按 T）」与「结束游戏（按 R）」两个按钮及常驻红字提醒「提示：中途结束无法保留本局获取的奖励」；点击或按快捷键先进入二次确认框，明确提示本局余烬、等级与道具将全部放弃；按 `J`/点击确认调用 `quit_active_run(false)` 后分别回到主城出发前位置或标题界面，按 `Esc`/点击取消或面板外退回暂停菜单。
+  - `pc_hub_ui.gd`：局内模式右下角操作栏改为 4 个按钮（`J / 点击 确认`、`T 返回主城`、`R 结束游戏`、`ESC 返回战斗`），点击或按 `T`/`R` 统一走 `Main.gd` 的二次确认弹窗。
+- **验证**：`tests/data_system_test.gd` `PASS`；`tests/migration_smoke.gd` `PASS`（22160 项门检测通过）；`tests/hub_city_p6.gd`（`--headless`）中新增的暂停取消保留进度、确认返回主城放弃奖励并复位、确认结束游戏放弃奖励并回标题等断言全部通过（既有 6 项 `focus_screen` 检查在 `--headless` 下因 1066×600 视口偏移 53px 失败，与本次改动无关）。待桌面端实机确认暂停菜单与局内四按钮排版。
+
+## 2026-12-21 · 死亡/通关结算返回主城并恢复出发前位置
+
+- **原因**：`run.gd` 的 `Mode.OVER` / `Mode.WIN` 结算确认后直接置为 `Mode.TITLE`（v1.34 引入主城前的旧流程），且 `Main.gd` 退出主城时直接销毁节点、重进时重建在默认出生点，未记录出发前的位置和朝向，导致玩家死亡返回后直接回到标题页。这不是存档逻辑问题，而是主城接入后结算流转未更新。
+- **涉及文件**：`Godot/Main.gd`、`Godot/hub_city.gd`、`Godot/tests/hub_city_p6.gd`。
+- **行为变化**：
+  - `Main.gd`：新增 `_hub_return_valid` / `_hub_return_pos` / `_hub_return_facing` 状态；在从主城出发的三个入口（回廊之门 `_on_city_point`、`_on_hub_start_run`、`_on_hub_start_region`）销毁主城前记录主角坐标与朝向；新开局、切换存档槽位或删除当前槽位时清空记录。
+  - `Main.gd`：在 `run.tick()` 前拦截 `Mode.OVER` / `Mode.WIN` 下的确认/重开输入（PC 按 `R`/`J`/`Space`/点击，移动端轻触），改为调用 `_return_to_city()` 返回主城并恢复出发前位置与朝向；结算面板提示文案同步改为「按 R / J 返回主城」/「轻触返回主城」。
+  - `hub_city.gd`：新增 `restore_pose(pos, dir_name)`（直接放回位置/朝向并把镜头 snap 到目标，不做平滑滑移）与 `set_return_guard(seconds := 0.25)`（短暂屏蔽残留的交互/返回键，避免站在回廊之门时按 `J` 返回立刻再次开局）。
+  - `run.gd` 的 `Mode.OVER`/`Mode.WIN -> Mode.TITLE` 纯逻辑行为保持不变，不影响不挂主城的独立测试。
+- **验证**：`tests/data_system_test.gd` `PASS`；`tests/migration_smoke.gd` `PASS`（22160 项门检测通过）；`tests/hub_city_p6.gd`（`--headless`）中新增的死亡按 `J` 返回回廊之门、防穿透、镜头对齐及通关按 `R` 返回铁匠铺的断言全部通过（既有 6 项 `focus_screen` 检查在 `--headless` 下因 1066×600 视口偏移 53px 失败，与本次改动无关）。待桌面渲染器实机复测 `hub_city_p6.gd` 与 `armed_combat_scene.gd`。
+
 ## 2026-12-21 · 崩溃恢复快照异步写盘与性能调优
 
 - 原因：实测原同步原子写盘（`tmp`+`flush`+`rename`）与冗余 `data.duplicate(true)` 在战斗中每秒心跳触发一次会产生 3.0～6.4 ms 的主线程单帧尖刺（占 60 FPS 单帧预算 18%～38%）。
