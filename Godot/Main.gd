@@ -96,6 +96,9 @@ var pc_slot_summaries: Array[Dictionary] = []
 var pc_slot_confirm_overwrite := -1
 var pc_slot_confirm_delete := -1
 var _delete_key_held := false
+# Shift / L 都是 dash 键：按住其中一个时再按另一个，dash 动作已处于按下状态，just_pressed 不会触发；记录两个实体键的上一帧状态来取按下沿
+var _dash_shift_down := false
+var _dash_l_down := false
 var pc_sub_t := 0.0
 var pc_volume_pct := 100
 var pc_aspect_mode := "auto"
@@ -132,7 +135,7 @@ func _ready() -> void:
 	_register_keys(&"meta", [KEY_T])
 	_register_keys(&"hub", [KEY_TAB])
 	_register_keys(&"toggle_armed_motion", [KEY_F6])
-	_register_keys(&"dash", [KEY_SHIFT])
+	_register_keys(&"dash", [KEY_SHIFT, KEY_L])
 	_register_keys(&"charge", [KEY_K])
 	var mouse := InputEventMouseButton.new()
 	mouse.button_index = MOUSE_BUTTON_LEFT
@@ -174,7 +177,9 @@ func _notification(what: int) -> void:
 		else:
 			_back_requested = true
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
-		if run != null and run.mode != Run.Mode.TITLE and (pending_restore_player or run.mode == Run.Mode.PLAY or run.mode == Run.Mode.PAUSE or run.meta.has_player_save()):
+		# 只在真正进行中的对局里保存角色快照；OVER/WIN 已清空本局角色，不能再把阵亡角色写回去
+		if run != null and (run.mode in [Run.Mode.PLAY, Run.Mode.PAUSE, Run.Mode.BRANCH, Run.Mode.REWARD, Run.Mode.EVENT]
+				or (run.mode == Run.Mode.META and hub_in_run)):
 			run.save_player_snapshot()
 
 
@@ -210,10 +215,21 @@ func _physics_process(dt: float) -> void:
 	var meta_pressed := Input.is_action_just_pressed(&"meta")
 	var dash_pressed := Input.is_action_just_pressed(&"dash")
 	var dash_held := Input.is_action_pressed(&"dash")
+	# 按住 Shift 奔跑时再按 L（或按住 L 时再按 Shift）：单独跟踪两个实体键的按下沿，任一键新按下都触发闪避
+	var dash_shift_down := Input.is_physical_key_pressed(KEY_SHIFT)
+	var dash_l_down := Input.is_physical_key_pressed(KEY_L)
+	if (dash_shift_down and not _dash_shift_down) or (dash_l_down and not _dash_l_down):
+		dash_pressed = true
+	_dash_shift_down = dash_shift_down
+	_dash_l_down = dash_l_down
 	var charge_held := Input.is_action_pressed(&"charge") \
 		or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	var mouse_pos := get_local_mouse_position()
 	var aim_point := mouse_pos
+	# 键盘攻击 / 蓄力（J、空格、K）不再跟鼠标瞄准，而是朝主角面前的方向出刀；
+	# 鼠标左键 / 右键攻击仍保持鼠标瞄准。触屏路径在下面会覆盖 aim_point。
+	if run.mode == Run.Mode.PLAY and _keyboard_attack_pressed():
+		aim_point = run.player.pos + _keyboard_facing_dir(movement) * 240.0
 	var tap := Vector2(-1.0, -1.0)
 	var city_free: bool = run.mode == Run.Mode.META and city != null and city.focused == ""
 	if touch != null:
@@ -232,7 +248,7 @@ func _physics_process(dt: float) -> void:
 		if touch.dash_held:
 			dash_held = true
 		touch.dash_ratio = clampf(1.0 - run.player.dash_cooldown / Run.DASH_COOLDOWN, 0.0, 1.0)
-		touch.charge_unlocked = run.player.level >= Data.move(3).level
+		touch.charge_unlocked = run.player.level >= Data.move(Data.move_index("wave")).level
 		touch.demon_mode = run.player.branch == Run.BRANCH_DEMON
 		if run.player.branch == Run.BRANCH_DEMON:
 			# 魔族的蓄力键改成血怒：冷却条按 30 秒 CD 走，血怒生效时按钮保持满亮
@@ -406,6 +422,8 @@ func _physics_process(dt: float) -> void:
 	var simulation_dt := combat_feedback.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
 		dash_pressed, dash_held, charge_held)
+	if run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN:
+		pending_restore_player = false
 	_sync_pc_title_scale_mode()
 	if touch != null:
 		touch.clear_frame()
@@ -415,6 +433,22 @@ func _physics_process(dt: float) -> void:
 	if simulation_dt > 0.0 or room_changed or run.mode != Run.Mode.PLAY:
 		battlefield.update_walk_animation(previous_room_revision)
 
+
+func _keyboard_attack_pressed() -> bool:
+	# 用实体按键状态区分输入源：Input.action_press 之类测试/脚本合成的动作不会命中这里
+	return Input.is_physical_key_pressed(KEY_J) or Input.is_physical_key_pressed(KEY_SPACE) \
+		or Input.is_physical_key_pressed(KEY_K)
+
+func _keyboard_facing_dir(movement: Vector2) -> Vector2:
+	# 面前的方向：正在按移动键时取输入方向（可边走边转刀），否则沿用角色最后一次面向
+	if movement.length() > 0.2:
+		return movement.normalized()
+	var player: Run.Player = run.player
+	if player.dash_time > 0.0 and player.dash_dir.length() > 0.1:
+		return player.dash_dir.normalized()
+	if player.move_dir.length() > 0.1:
+		return player.move_dir.normalized()
+	return Vector2.RIGHT
 
 func _resolve_aim(dir: Vector2) -> Vector2:
 	if dir.length() > 0.05:
@@ -591,19 +625,14 @@ func _draw_moves() -> void:
 		var rect := Rect2(219 + i * 133, 550, 124, 33)
 		var unlocked: bool = run.player.level >= move.level
 		var active := unlocked and run.swing.active and run.swing.move == i
-		# 龙族不练突刺，魔族第四下改成血环斩，这里跟着换名字
+		# 第三式「剑气·大劈」按血脉换名字；前两式（月斩 / 横抹）全血脉通用
 		var name: String = move.name
 		var sealed := false
-		match i:
-			1:
-				if run.player.branch == Run.BRANCH_DRAGON:
-					name = "龙息"
-					sealed = false
-			3:
-				if run.player.branch == Run.BRANCH_DEMON:
-					name = "血环斩"
-				if run.player.branch == Run.BRANCH_DRAGON:
-					name = "龙吟剑气"
+		if i == Data.move_index("wave"):
+			if run.player.branch == Run.BRANCH_DEMON:
+				name = "血怒大劈"
+			elif run.player.branch == Run.BRANCH_DRAGON:
+				name = "龙吟剑气"
 		_panel(rect, CYAN if active else EDGE)
 		_label(name, rect.position + Vector2(11, 22), 16, TEXT if unlocked and not sealed else MUTED.darkened(0.32))
 		_label("Lv.%d" % move.level, rect.position + Vector2(79, 22), 12, CYAN if active else MUTED)

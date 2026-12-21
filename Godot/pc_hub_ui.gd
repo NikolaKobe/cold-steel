@@ -66,16 +66,14 @@ const SUB_BTN_GAP := 8.0
 
 const BLOODLINE_NAMES := ["凡刃 · 未觉醒", "龙族血脉", "魔族后裔"]
 const MOVE_LORE := [
-	"霜月基础斩击，行云流水，起手收刀极快。",
-	"凝聚气劲直刺一点，龙脉觉醒后化为吐息威压。",
-	"旋身环斩周身敌寇，魔血共鸣时杀意暴涨。",
-	"九级初悟破空剑气，十级后依血脉化为双流或血环。",
+	"右手正握霜月，自体侧斜撩而上，起手藏锋、落点极快。",
+	"回身横抹身前，刃锋扫过一大片扇面，衔接月斩的收势。",
+	"沉身举刀过顶再重重下劈，刀落时破空剑气顺势斩出。",
 ]
 const MOVE_DESC := [
-	"第一段基础横扫，扇面宽广并附带小幅踏前，适合连段起手与清扫近身小怪。",
-	"第三级解锁。长距离突刺爆发，对单体与窄道敌人压制极强。",
-	"第六级解锁。近乎 360 度周身横扫，被包围时最可靠的解围招式。",
-	"第九级解锁。挥斩发出可穿障飞行的远程剑气，奠定中远距离压制。",
+	"标准三连第一段（14 帧 / 0.47s）：f07 斜撩命中，扇面偏向身前左侧，带小幅踏前。",
+	"标准三连第二段（17 帧 / 0.57s）：f07–f08 贴身横抹，扇面偏向身前右侧，压制正面。",
+	"标准三连第三段（61 帧 / 2.03s）：f19 大劈命中并放出剑气，收招保留完整低伏定格再起身。",
 ]
 
 var run: Variant = null
@@ -507,7 +505,7 @@ func _current_items() -> Array[Dictionary]:
 						"stats": [["基础伤害", "16 ~ 32"], ["斩击频率", "0.50s 起"], ["暴击倍率", "×1.85"]],
 						"perk_title": "霜月流 · 四段连斩",
 						"desc": "随等级提升依次解锁月斩、突刺、环斩与破空剑气；十级血脉觉醒后刀身与剑气随龙金或魔红重铸。",
-						"footer": ["蓄力: 9 级解锁", "闪避: Shift"],
+						"footer": ["蓄力: 9 级解锁", "闪避: Shift / L"],
 						"quote": "「刀锋不问来处，只记斩过之骨。」",
 						"icon_cell": Vector2i(1, 2),
 					})
@@ -649,12 +647,10 @@ func _current_items() -> Array[Dictionary]:
 					var m: Dictionary = moves[i]
 					var br := _display_branch()
 					var mname: String = m.name
-					if i == 1 and br == 1:
-						mname = "龙息 · 突"
-					elif i == 3 and br == 1:
+					if i == Data.move_index("wave") and br == 1:
 						mname = "龙吟剑气"
-					elif i == 3 and br == 2:
-						mname = "血环斩"
+					elif i == Data.move_index("wave") and br == 2:
+						mname = "血怒大劈"
 					var cur_lv: int = run.player.level if _has_live_player() else 1
 					var unlocked := cur_lv >= int(m.level)
 					out.append({
@@ -672,13 +668,13 @@ func _current_items() -> Array[Dictionary]:
 						"desc": MOVE_DESC[i],
 						"footer": ["解锁等级: Lv.%d" % int(m.level), "突进力: %.0f" % float(m.lunge)],
 						"quote": MOVE_LORE[i],
-						"icon_cell": Vector2i(1, 2) if i < 2 else Vector2i(2, 2),
+						"icon_cell": Vector2i(1, 2) if i == 0 else (Vector2i(0, 2) if i == 1 else Vector2i(2, 2)),
 					})
 			else:
 				out.append({
 					"kind": "move",
 					"title": "疾风闪避 / 影袭",
-					"badge": "Shift",
+					"badge": "Shift / L",
 					"accent": C_CYAN,
 					"tier": "身法",
 					"stats": [["无敌时间", "0.26s"], ["基础冷却", "2.00s"], ["长按效果", "×1.45 疾跑"]],

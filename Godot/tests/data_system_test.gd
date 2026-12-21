@@ -25,7 +25,7 @@ func _test() -> void:
 
 	_check(Data.items().size() == 9, "Expected 9 items in items.json")
 	_check(Data.enemies().size() == 8, "Expected 8 enemies in enemies.json")
-	_check(Data.moves().size() == 4, "Expected 4 moves in moves.json")
+	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
 	_check(Data.materials().size() == 7, "Expected 7 materials in materials.json")
 	_check(Data.boss_variants().size() == 3, "Expected 3 boss variants in enemies.json")
@@ -48,7 +48,7 @@ func _test() -> void:
 	_check(Data.has_item_art(Data.item_index("frost_jade")), "frost_jade should have art_cell")
 	_check(Data.item_art_cell(Data.item_index("frost_jade")) == Vector2i(0, 4), "frost_jade art_cell mismatch")
 	_check(Data.enemy_index("boss") == Run.EnemyType.BOSS, "boss index mismatch")
-	_check(Data.move_index("wave") == 3, "wave move index mismatch")
+	_check(Data.move_index("wave") == 2, "wave move index mismatch")
 	_check(Data.theme_boss_name(0) == "屠夫" and Data.theme_boss_name(1) == "卵囊母蛛", "boss_name mismatch")
 
 	var run := Run.new()
@@ -111,6 +111,32 @@ func _test() -> void:
 	run.player.buff_time = 0.0
 	run.player.branch = 0
 
+	# 攻速必须同时缩冷却和整段出招时间轴：迅捷之心 +12%、血怒 +50% 都能真实加快出刀
+	var aspd_run := Run.new()
+	aspd_run.meta.persist = false
+	aspd_run.meta.levels = {}
+	aspd_run.start(13)
+	aspd_run.enemies.clear()
+	aspd_run.player.attack_speed = 1.0
+	aspd_run.player.buff_time = 0.0
+	_check(is_equal_approx(aspd_run.attack_speed_factor(), 1.0), "Base attack speed factor must be 1.0")
+	aspd_run.player.attack_speed = 1.12
+	aspd_run.apply_item(Data.item_index("swift_heart"))
+	_check(is_equal_approx(aspd_run.player.attack_speed, 1.24), "Second swift_heart must stack attack speed")
+	aspd_run.player.attack_speed = 1.12
+	aspd_run.player.buff_time = 10.0
+	_check(is_equal_approx(aspd_run.attack_speed_factor(), 1.68), "Rage x1.5 must multiply with item attack speed")
+	aspd_run.start_swing(0)
+	_check(is_equal_approx(aspd_run.swing.speed, 1.68), "Swing must lock the current attack speed factor")
+	_check(is_equal_approx(aspd_run.player.cooldown, Data.move(0).cooldown / 1.68), "Attack speed must shorten swing cooldown")
+	aspd_run.update_swing(0.1)
+	_check(is_equal_approx(aspd_run.swing.elapsed, 0.168), "Attack speed must also speed up the swing timeline")
+	aspd_run.player.buff_time = 0.0
+	aspd_run.start_swing(0)
+	_check(is_equal_approx(aspd_run.swing.speed, 1.12), "Item attack speed must apply without rage")
+	aspd_run.update_swing(0.1)
+	_check(is_equal_approx(aspd_run.swing.elapsed, 0.112), "Item attack speed must speed up the swing timeline too")
+
 	# 龙族所有普攻都会放出剑气，第四下剑气保持原尺寸 ×1.0
 	var dg := Run.new()
 	dg.meta.persist = false
@@ -125,13 +151,13 @@ func _test() -> void:
 	dg.update_swing(0.0)
 	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 0.55), "Dragon moon slash must emit a small wave")
 	dg.waves.clear()
-	dg.start_swing(2)
-	dg.swing.elapsed = Data.move(2).duration * 0.4
+	dg.start_swing(1)
+	dg.swing.elapsed = Data.move(1).duration * 0.4
 	dg.update_swing(0.0)
-	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 0.75), "Dragon spin slash must emit a medium wave")
+	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 0.75), "Dragon sweep must emit a medium wave")
 	dg.waves.clear()
-	dg.start_swing(3)
-	dg.swing.elapsed = Data.move(3).duration * 0.4
+	dg.start_swing(2)
+	dg.swing.elapsed = Data.move(2).duration * (float(Data.move(2).wave_release) + 0.02)
 	dg.update_swing(0.0)
 	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 1.0), "Dragon wave must keep base 1.0 width")
 	var normal_run := Run.new()
@@ -304,6 +330,11 @@ func _test() -> void:
 	run_meta.swing.active = false
 	run_meta._on_dash_end()
 	_check(run_meta.swing.active, "D3 must unlock dragon dash-end wave")
+	run_meta.swing.active = false
+	run_meta.player.dash_cancel = true
+	run_meta._on_dash_end()
+	_check(not run_meta.swing.active and not run_meta.player.dash_cancel,
+		"D3 auto wave must stay suppressed after a dodge that canceled an attack")
 	run_meta.player.level = 20
 	run_meta._apply_branch_growth()
 	_check(is_equal_approx(run_meta.player.charge_speed, 1.3),
@@ -315,6 +346,11 @@ func _test() -> void:
 	var scene := Main.instantiate()
 	root.add_child(scene)
 	await process_frame
+	var dash_keys: Array[int] = []
+	for event in InputMap.action_get_events(&"dash"):
+		if event is InputEventKey:
+			dash_keys.append((event as InputEventKey).physical_keycode)
+	_check(KEY_SHIFT in dash_keys and KEY_L in dash_keys, "Dodge action must be bound to both Shift and L")
 	scene.run.start(123)
 	for i in 5:
 		await physics_frame
@@ -354,6 +390,89 @@ func _test() -> void:
 	_check(spirit_impact != null and spirit_impact.material_id == "spirit" and not spirit_impact.blood,
 		"Spirit material impact mismatch")
 
+	# 两个 dash 键的按下沿：按住 Shift 奔跑时按 L 仍能触发闪避（反向同理）
+	fb.clear()
+	main_run.enemies.clear()
+	main_run.mode = Run.Mode.PLAY
+	main_run.player.hp = main_run.player.max_hp
+	main_run.player.invulnerable = 0.0
+	main_run.player.dash_time = 0.0
+	main_run.player.dash_cooldown = 0.0
+	scene.boot_guard = 0.0
+
+	var shift_down := InputEventKey.new()
+	shift_down.physical_keycode = KEY_SHIFT
+	shift_down.keycode = KEY_SHIFT
+	shift_down.pressed = true
+	Input.parse_input_event(shift_down)
+	Input.flush_buffered_events()
+	await physics_frame
+	await physics_frame
+	_check(main_run.player.dash_time > 0.0, "Shift press must trigger dodge")
+	for i in 12:
+		await physics_frame
+	main_run.player.dash_cooldown = 0.0
+	main_run.player.dash_time = 0.0
+
+	var l_down := InputEventKey.new()
+	l_down.physical_keycode = KEY_L
+	l_down.keycode = KEY_L
+	l_down.pressed = true
+	Input.parse_input_event(l_down)
+	Input.flush_buffered_events()
+	await physics_frame
+	await physics_frame
+	_check(main_run.player.dash_time > 0.0, "L must trigger dodge while Shift is held")
+
+	var l_up := InputEventKey.new()
+	l_up.physical_keycode = KEY_L
+	l_up.keycode = KEY_L
+	l_up.pressed = false
+	Input.parse_input_event(l_up)
+	var shift_up := InputEventKey.new()
+	shift_up.physical_keycode = KEY_SHIFT
+	shift_up.keycode = KEY_SHIFT
+	shift_up.pressed = false
+	Input.parse_input_event(shift_up)
+	Input.flush_buffered_events()
+	await physics_frame
+	await physics_frame
+	for i in 12:
+		await physics_frame
+	main_run.player.dash_cooldown = 0.0
+	main_run.player.dash_time = 0.0
+	var l_down2 := InputEventKey.new()
+	l_down2.physical_keycode = KEY_L
+	l_down2.keycode = KEY_L
+	l_down2.pressed = true
+	Input.parse_input_event(l_down2)
+	Input.flush_buffered_events()
+	await physics_frame
+	await physics_frame
+	_check(main_run.player.dash_time > 0.0, "L press must trigger dodge")
+	var shift_down2 := InputEventKey.new()
+	shift_down2.physical_keycode = KEY_SHIFT
+	shift_down2.keycode = KEY_SHIFT
+	shift_down2.pressed = true
+	Input.parse_input_event(shift_down2)
+	Input.flush_buffered_events()
+	await physics_frame
+	await physics_frame
+	_check(main_run.player.dash_time > 0.0, "Shift must trigger dodge while L is held")
+	var l_up2 := InputEventKey.new()
+	l_up2.physical_keycode = KEY_L
+	l_up2.keycode = KEY_L
+	l_up2.pressed = false
+	Input.parse_input_event(l_up2)
+	var shift_up2 := InputEventKey.new()
+	shift_up2.physical_keycode = KEY_SHIFT
+	shift_up2.keycode = KEY_SHIFT
+	shift_up2.pressed = false
+	Input.parse_input_event(shift_up2)
+	Input.flush_buffered_events()
+	await physics_frame
+	await physics_frame
+
 	scene.run.offers.assign([0, 2])
 	scene.run.mode = Run.Mode.REWARD
 	await process_frame
@@ -361,6 +480,65 @@ func _test() -> void:
 	fb.clear()
 	await process_frame
 	scene.free()
+
+	# 死亡/通关/结束游戏后，本局角色（等级/道具/血脉）必须清空；只保留余烬与局外成长
+	var death_run := Run.new()
+	death_run.meta.persist = false
+	death_run.meta.reset_all()
+	death_run.meta.ember = 10
+	death_run.start(77)
+	death_run.enemies.clear()
+	death_run.player.level = 9
+	death_run.player.branch = Run.BRANCH_DRAGON
+	death_run.player.inventory.append(0)
+	death_run.player.hp = 0.0
+	death_run.player.death_time = 1.2
+	death_run.tick(0.016, Vector2.ZERO, death_run.player.pos + Vector2.RIGHT, false, false, false, false, false, 0)
+	_check(death_run.mode == Run.Mode.OVER, "Death should enter OVER mode")
+	_check(not death_run.meta.has_player_save(), "Death must clear the run character snapshot")
+	death_run.start(78, -1, true)
+	_check(death_run.player.level == 1 and death_run.player.branch == 0
+		and death_run.player.inventory.is_empty(), "Re-entering dungeon after death must start a fresh Lv.1 character")
+
+	var abandon_run := Run.new()
+	abandon_run.meta.persist = false
+	abandon_run.meta.reset_all()
+	abandon_run.start(79)
+	abandon_run.enemies.clear()
+	abandon_run.player.level = 8
+	abandon_run.player.branch = Run.BRANCH_DEMON
+	abandon_run.player.inventory.append(1)
+	abandon_run.mode = Run.Mode.PAUSE
+	abandon_run.end_run()
+	_check(abandon_run.mode == Run.Mode.TITLE and not abandon_run.meta.has_player_save(),
+		"Abandoning a run must clear the run character snapshot")
+	abandon_run.start(80, -1, true)
+	_check(abandon_run.player.level == 1 and abandon_run.player.branch == 0 and abandon_run.player.inventory.is_empty(),
+		"Re-entering dungeon after abandoning must start a fresh character")
+
+	var win_run := Run.new()
+	win_run.meta.persist = false
+	win_run.meta.reset_all()
+	win_run.start(81)
+	win_run.enemies.clear()
+	win_run.player.level = 12
+	win_run.player.branch = Run.BRANCH_DRAGON
+	win_run.player.inventory.append(2)
+	win_run.dungeon.depth = win_run.dungeon.floor_count() - 1
+	win_run.next_floor()
+	_check(win_run.mode == Run.Mode.WIN and not win_run.meta.has_player_save(),
+		"Winning a run must clear the run character snapshot")
+	win_run.start(82, -1, true)
+	_check(win_run.player.level == 1 and win_run.player.branch == 0 and win_run.player.inventory.is_empty(),
+		"Re-entering dungeon after winning must start a fresh character")
+
+	var legacy_run := Run.new()
+	legacy_run.meta.persist = false
+	legacy_run.meta.reset_all()
+	legacy_run.meta.player_data = {"hp": 0.0, "level": 14, "branch": 1, "inventory": [0, 1, 2]}
+	_check(not legacy_run.restore_player_from_save() and not legacy_run.meta.has_player_save()
+		and legacy_run.player.level == 1 and legacy_run.player.branch == 0,
+		"Legacy dead player snapshot must not be revived on load")
 
 	if failures == 0:
 		print("PASS data_system_test: DataRegistry, items, enemies, moves, dungeon themes, Main scene")

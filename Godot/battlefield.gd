@@ -55,19 +55,25 @@ const SWORDSMAN_ANCHOR := Vector2(36, 55)
 const WALK_FRAME_COUNT := 20
 const WALK_DISTANCE_PER_FRAME := 2.0
 const WALK_FRAMES_PER_POSE := 5
-# 蓄力「拔刀·刀藏身后」像素动画：8 个朝向 × 96 帧，每帧 80×80，和 ArmedMotion 的像素视图同一套渲染管线、同一锚点。
-# 图集按 24 列排帧：第 k 个朝向占 4 行，帧号 = 列 + 行内偏移 × 24。
+# 蓄力动画（居合斩 v11 蓄力段）：8 个朝向 × 30 帧，每帧 80×80，和 ArmedMotion 的像素视图同一套渲染管线、同一锚点。
+# 动作源＝Blender 居合斩 v8 的 f00~f20（起势→沉身→入居合架势）拉长到 30 帧（1.0 秒 @30fps，等价游戏 CHARGE_TIME）。
+# 图集按 10 列排帧：第 k 个朝向占 3 行，帧号 = 列 + 行内偏移 × 10。
 const CHARGE_BREATH_SHEET = preload("res://assets/swordsman-charge-breath.png")
 const CHARGE_BREATH_CELL := 80
-const CHARGE_BREATH_COLUMNS := 24
-const CHARGE_BREATH_ROWS_PER_DIR := 4
-const CHARGE_BREATH_FRAMES := 96
-# 蓄力动画节奏（和 1.0 秒蓄满对齐，用户要求缩短到 45 帧并加快）：
-# 蓄满前把素材第 0~44 帧线性压进 1.0 秒（等效 45fps，比之前 35fps 更快；第 35 帧「刀藏身后」定格在 0.78 秒出现，44 帧在蓄满时收完）；
-# 满蓄之后循环播剩下的第 45~95 帧（51 帧，按原 30fps ≈ 1.7 秒一圈）当尾段呼吸，一直按住就一直转。
-const CHARGE_BREATH_CHARGE_FRAMES := 45
-const CHARGE_BREATH_TAIL_START := 45
-const CHARGE_BREATH_TAIL_FPS := 30.0
+const CHARGE_BREATH_COLUMNS := 10
+const CHARGE_BREATH_ROWS_PER_DIR := 3
+const CHARGE_BREATH_FRAMES := 30
+# 蓄满前 30 帧线性走完 1.0 秒（30fps）；蓄满后保持最后一帧的居合架势，直到松手或 1.8s 超时自动放出。
+const CHARGE_BREATH_CHARGE_FRAMES := 30
+# 释放剑气「居合斩」像素动画（v11 释放段）：8 个朝向 × 49 帧、每帧 80×80（与蓄力图集同一管线/锚点/排帧规则）。
+# 动作源＝居合斩 v8 的 f21~f69：拔刀斩 → 收刀蓄势 → 横劈 → 残心 → 举刀过顶 → 收招纳刀，30fps 播完 1.633 秒。
+# 判定/剑气波仍按原 swing 时长走；判定结束后动画继续播完，玩家移动 / 闪避 / 再出招 / 受击时中断。
+const CHARGE_SLASH_SHEET = preload("res://assets/swordsman-charge-slash.png")
+const CHARGE_SLASH_CELL := 80
+const CHARGE_SLASH_COLUMNS := 10
+const CHARGE_SLASH_ROWS_PER_DIR := 5
+const CHARGE_SLASH_FRAMES := 49
+const CHARGE_SLASH_FPS := 30.0
 # 蓄力气焰已停用（用户要求取消蓄力时的气焰）；素材 res://assets/charge-aura-6f.png 暂留图集里，需要时再启用。
 # Sword-hand offsets from the character pivot for idle, four run poses and windup.
 const SWORDSMAN_GRIPS := [
@@ -151,6 +157,10 @@ var messages: Array[Dictionary] = []
 var katana := KatanaRig.new()
 var walk_distance := 0.0
 var walking := false
+var charge_slash_playing := false
+var charge_slash_elapsed := 0.0
+var charge_slash_row := 0
+var charge_slash_swing_elapsed := -1.0
 var player_facing_row := 2
 var player_motion_heading := PI / 2.0
 var last_facing_swing_direction := 0
@@ -232,6 +242,7 @@ func refresh(dt: float) -> void:
 			messages[i].age += dt
 			if messages[i].age >= 0.8:
 				messages.remove_at(i)
+	_update_charge_slash(dt)
 	_refresh_armed_motion(dt)
 	_refresh_side_run()
 	queue_redraw()
@@ -249,7 +260,7 @@ func _refresh_armed_motion(dt: float) -> void:
 			motion_revision = run.room_revision
 			armed_motion.update_pose(false, player_motion_heading, 0.0, false, false, 0.0, Color.WHITE)
 		var attack_grip := _attack_grip_at(run.swing_progress()) \
-			if active and not defeated and player.hurt <= 0.0 and run.swing.active else Vector2.ZERO
+			if active and not defeated and run.swing.active else Vector2.ZERO
 		armed_motion.update_pose(active, player_motion_heading, player_travel, walking, player.sprinting,
 			dt, run.blade_skin(), run, player_travel_heading, attack_grip)
 	player_travel = 0.0
@@ -511,20 +522,18 @@ func _draw_charge_bar() -> void:
 		draw_rect(bar.grow(3.0), Color(1.0, 1.0, 1.0, 0.45 + 0.40 * pulse), false, 1.5)
 
 func _show_charge_breath() -> bool:
-	# 蓄力时站定，画 96 帧「拔刀·刀藏身后」像素动画（蓄力时不能移动，原来边走边蓄的步法已用不到）
+	# 蓄力时站定，画 30 帧「起势→居合架势」像素动画（蓄力时不能移动，原来边走边蓄的步法已用不到）
 	var player := run.player
 	return player.charging and not walking and player.hp > 0.0 and player.hurt <= 0.0 \
 		and player.blink <= 0.0 and player.dash_time <= 0.0
 
 func _charge_breath_frame() -> int:
-	# 蓄满前：0 → 44 帧（共 45 帧）线性走完整个蓄力时长（0~1.0 秒，等效 45fps）
-	# 蓄满后：从第 45 帧起按原 30fps 循环剩下的 45~95 帧当尾段呼吸
+	# 蓄满前：0 → 29 帧（共 30 帧）线性走完整个蓄力时长（0~1.0 秒，30fps）
+	# 蓄满后：停在最后一帧的居合架势，一直按住就保持到 1.8s 超时
 	var e := run.player.charge_time
 	if e < Run.CHARGE_TIME:
 		return clampi(int(e / Run.CHARGE_TIME * float(CHARGE_BREATH_CHARGE_FRAMES)), 0, CHARGE_BREATH_CHARGE_FRAMES - 1)
-	var tail_count := CHARGE_BREATH_FRAMES - CHARGE_BREATH_TAIL_START
-	var tail := int((e - Run.CHARGE_TIME) * CHARGE_BREATH_TAIL_FPS) % tail_count
-	return CHARGE_BREATH_TAIL_START + tail
+	return CHARGE_BREATH_FRAMES - 1
 
 func _draw_charge_breath(pos: Vector2) -> void:
 	var frame := _charge_breath_frame()
@@ -534,6 +543,47 @@ func _draw_charge_breath(pos: Vector2) -> void:
 	draw_texture_rect_region(CHARGE_BREATH_SHEET,
 		Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE),
 		Rect2(column * CHARGE_BREATH_CELL, row * CHARGE_BREATH_CELL, CHARGE_BREATH_CELL, CHARGE_BREATH_CELL),
+		_player_tint())
+
+func _update_charge_slash(dt: float) -> void:
+	# 蓄力剑气「居合斩」释放动画计时：满蓄剑气起手时开始，30fps 播 49 帧（1.633 秒）。
+	# 剑气判定（swing，0.52 秒）结束后动画继续播完；期间玩家移动 / 冲刺 / 再出招 / 蓄力 / 受击 / 死亡都会中断收尾。
+	var player := run.player
+	var swing := run.swing
+	var now_swing := swing.active and swing.move == Data.move_index("wave") and swing.charged and player.hp > 0.0
+	if now_swing:
+		if not charge_slash_playing or swing.elapsed < charge_slash_swing_elapsed:
+			charge_slash_playing = true
+			charge_slash_elapsed = 0.0
+			charge_slash_row = _facing_row(swing.angle)
+		charge_slash_swing_elapsed = swing.elapsed
+		charge_slash_elapsed += dt
+		return
+	if not charge_slash_playing:
+		return
+	var interrupted := player.hp <= 0.0 or player.hurt > 0.0 or player.dash_time > 0.0 \
+		or swing.active or player.charging or walking or player.blink > 0.0
+	if interrupted or charge_slash_elapsed >= float(CHARGE_SLASH_FRAMES) / CHARGE_SLASH_FPS:
+		charge_slash_playing = false
+		charge_slash_swing_elapsed = -1.0
+		return
+	charge_slash_elapsed += dt
+
+func _show_charge_slash() -> bool:
+	# 满蓄剑气松手后的全套「居合斩」释放动画（只替换蓄力剑气的挥砍，其它招式仍用 ArmedMotion 的三维像素视图）
+	return charge_slash_playing
+
+func _charge_slash_frame() -> int:
+	return clampi(int(charge_slash_elapsed * CHARGE_SLASH_FPS), 0, CHARGE_SLASH_FRAMES - 1)
+
+func _draw_charge_slash(pos: Vector2) -> void:
+	var frame := _charge_slash_frame()
+	var direction := charge_slash_row
+	var column := frame % CHARGE_SLASH_COLUMNS
+	var row := direction * CHARGE_SLASH_ROWS_PER_DIR + floori(frame / float(CHARGE_SLASH_COLUMNS))
+	draw_texture_rect_region(CHARGE_SLASH_SHEET,
+		Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE),
+		Rect2(column * CHARGE_SLASH_CELL, row * CHARGE_SLASH_CELL, CHARGE_SLASH_CELL, CHARGE_SLASH_CELL),
 		_player_tint())
 
 func _draw_branch_fx() -> void:
@@ -610,7 +660,7 @@ func _draw_branch_fx() -> void:
 func _draw_player() -> void:
 	var player := run.player
 	# 判定圆心 pos 已经跟着前踏前移（run.charge_lunge_offset）；影子、拖尾、速度线都按 pos 画，跟着人一起走。
-	# 只有拔刀像素序列的 80×80 格子还钉在原格位（帧里身子本来就画在前踏后的位置上，见 _draw_charge_breath）。
+	# 蓄力 / 释放的像素序列（80×80 格子）直接按判定圆心 pos 画，锚点与 ArmedMotion 的 80×80 像素视图相同。
 	var pos := player.pos
 	# 魔族闪避斩：人消失期间影子、拖尾与速度线全部断开，只留原地闪烁的残影
 	if player.blink > 0.0 and player.hp > 0.0:
@@ -661,15 +711,18 @@ func _draw_player() -> void:
 	if player.invulnerable > 0.0 and int(player.invulnerable * 20) % 2 == 0:
 		draw_arc(pos, 17, 0, TAU, 24, Color("#da7377"), 2, true)
 	if armed_motion != null and armed_motion.ready_to_draw:
-		if _show_attack_pose():
+		if _show_attack_pose() and not _show_charge_slash():
+			# 普攻三连的刀光窗口按 UAL2 动作重新对齐；满蓄剑气改用居合斩像素序列自带刀光
 			var progress := run.swing_progress()
-			if run.swing.move == 2:
-				_draw_spin_air(pos, progress)
-			katana.draw_smear(self, run.swing.move, run.swing.angle, float(run.swing.direction),
+			katana.draw_smear(self, run.swing.move, run.swing.angle, 1.0,
 				progress, run.blade_tint(), _attack_grip_at.bind(pos.round()))
 		if _show_charge_breath():
-			# 帧里的身子已经踩在前踏后的位置，格子往回扣 charge_lunge_offset() 才和判定圆心 pos 重合
-			_draw_charge_breath(pos - run.charge_lunge_offset())
+			# 新蓄力序列（3D 居合斩起势→架势）帧里身子没有额外前踏，直接画在判定圆心 pos
+			_draw_charge_breath(pos)
+			return
+		if _show_charge_slash():
+			# 释放动画帧里的身子/刀就是按判定圆心 pos 画的（关键帧自带前倾小步），格子锚点与 80×80 像素视图相同
+			_draw_charge_slash(pos)
 			return
 		draw_texture_rect(armed_motion.pixel_view.get_texture(),
 			Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), false, _player_tint())
@@ -698,8 +751,6 @@ func _draw_player() -> void:
 		katana.pose(pos.round() + grip + Vector2(0.0, bob), KatanaRig.held_angle(direction))
 		_draw_armed_pose(pos + Vector2(0.0, bob), direction, frame, tint, KatanaRig.held_projection(direction))
 		return
-	if run.swing.move == 2:
-		_draw_spin_trail(pos, frame, tint)
 	_draw_attack(pos.round(), direction, frame, tint)
 
 func _draw_spin_air(pos: Vector2, progress: float) -> void:
@@ -738,8 +789,8 @@ func _draw_armed_pose(pos: Vector2, direction: int, frame: int, tint: Color, pro
 
 func _attack_grip_at(progress: float, origin := Vector2.ZERO) -> Vector2:
 	var swing := run.swing
-	var side := float(swing.direction)
-	var angle := KatanaRig.attack_angle(2, swing.angle, side, progress) if swing.move == 2 else swing.angle
+	var side := 1.0
+	var angle: float = swing.angle
 	var row := fposmod(angle / (TAU / 8.0), 8.0)
 	var lower := floori(row)
 	var upper := (lower + 1) % 8
@@ -793,7 +844,15 @@ func _draw_attack(pos: Vector2, direction: int, frame: int, tint: Color) -> void
 		katana.draw_fist(self, direction, tint)
 
 func _player_tint() -> Color:
-	return Color.WHITE.lerp(Color("#ff7780"), run.player.hurt * 0.72)
+	var player := run.player
+	# 攻击动作期间受击用 hit_flash；普通受击动画（Hurt）复用同一套淡白高频闪烁，不再红染
+	var flash := player.hit_flash
+	if flash <= 0.0 and player.hurt > 0.0:
+		flash = player.hurt
+	if flash > 0.0:
+		var pulse := absf(sin(flash * 20.0))
+		return Color(1.0, 1.0, 1.0, 0.55).lerp(Color(2.4, 2.4, 2.4, 1.0), pulse)
+	return Color.WHITE
 
 func _facing_row(angle: float) -> int:
 	return posmod(roundi(angle / (TAU / 8.0)), 8)
@@ -804,10 +863,6 @@ func _player_direction() -> int:
 		return _facing_row(run.player.aim)
 	if not _show_attack_pose():
 		return player_facing_row
-	# 环斩时人跟着刀一起旋身，而不是人站着让刀自己绕一圈
-	if run.swing.move == 2:
-		var angle := KatanaRig.attack_angle(2, run.swing.angle, float(run.swing.direction), run.swing_progress())
-		return _facing_row(angle)
 	return _facing_row(run.swing.angle)
 
 func _show_attack_pose() -> bool:

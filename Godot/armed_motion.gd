@@ -18,10 +18,9 @@ const DEFEAT_DURATION := 0.68
 # Armature-space height of the studio floor used to bake the defeat clip.
 const FLOOR_HEIGHT := -0.476
 const TURN_SPEED_SCALE := 1.3
-const ATTACKS := [
-	[&"Slash_Left", &"Slash_Right"], [&"Thrust_Left", &"Thrust_Right"],
-	[&"Spin_Left", &"Spin_Right"], [&"Wave_Left", &"Wave_Right"],
-]
+# Quaternius UAL2 Sword_Regular 标准三连（右手持刀，已烘焙进主角同一骨架）：
+# 月斩→Regular_A（斜撩，14 帧）、横抹→Regular_B（横抹，17 帧）、剑气→Regular_C（大劈+低伏收势，61 帧）
+const ATTACKS: Array[StringName] = [&"Regular_A", &"Regular_B", &"Regular_C"]
 const CHARGED_ATTACKS: Array[StringName] = [&"Charged_Left", &"Charged_Right"]
 const CHARGE_STAND := &"Charge_Stand"
 const CHARGE_STEPS: Array[StringName] = [&"Charge_Forward", &"Charge_Right", &"Charge_Back", &"Charge_Left"]
@@ -148,8 +147,9 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 	var clip := IDLE
 	var playback := 0.0
 	var defeated := run != null and run.player.hp <= 0.0
-	var hurt := run != null and run.player.hurt > 0.0 and not defeated
-	var attacking := run != null and run.swing.active and not defeated and not hurt
+	var attacking := run != null and run.swing.active and not defeated
+	# 攻击动作期间受击不播 Hurt（主角改由 battlefield 闪烁提示），攻击姿态优先于受击姿态
+	var hurt := run != null and run.player.hurt > 0.0 and not defeated and not attacking
 	var dodging := run != null and run.player.dash_time > 0.0 and not attacking and not defeated
 	var charging := run != null and run.player.charging and not defeated and not hurt and not dodging
 	var reacting := defeated or dodging or hurt
@@ -170,14 +170,14 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		var swing := run.swing
 		var move := swing.move
 		var side := 0 if swing.direction < 0 else 1
-		clip = CHARGED_ATTACKS[side] if move == 3 and swing.charged else ATTACKS[move][side]
+		var wave_move: int = Run.Data.move_index("wave")
+		clip = CHARGED_ATTACKS[side] if move == wave_move and swing.charged else ATTACKS[move]
 		if clip != _clip:
 			_swing_from = _heading
 		playback = run.swing_progress()
-		var facing := KatanaRig.attack_angle(move, swing.angle, swing.direction, playback) if move == 2 else swing.angle
-		_heading = lerp_angle(_swing_from, facing, smoothstep(0.0, KatanaRig.STRIKE_FRAME_START, playback))
-		_heading = lerp_angle(_heading, heading,
-			smoothstep(KatanaRig.STRIKE_FRAME_END, KatanaRig.RETURN_TO_HELD, playback))
+		# 三连动画自带完整挥刀轨迹（刀身不再做 IK 对齐）；出招瞬间转向瞄准方向，收势再转回移动朝向
+		_heading = lerp_angle(_swing_from, swing.angle, smoothstep(0.0, 0.16, playback))
+		_heading = lerp_angle(_heading, heading, smoothstep(0.86, 1.0, playback))
 		_turn_length = 0.0
 		_idle_time = 0.0
 	elif charging:
@@ -239,11 +239,6 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		_clip_length = _animation.get_animation(clip).length
 		_animation.play(clip)
 		_sample = -1
-	if _blade_locked:
-		# These joints only key rotation. Clear the previous frame's IK translations.
-		_skeleton.set_bone_pose_position(_upper_arm, _skeleton.get_bone_rest(_upper_arm).origin)
-		_skeleton.set_bone_pose_position(_forearm, _skeleton.get_bone_rest(_forearm).origin)
-		_skeleton.set_bone_pose_position(_hand, _skeleton.get_bone_rest(_hand).origin)
 	var playback_time := playback * _clip_length
 	if clip == IDLE:
 		playback_time = fposmod(_idle_time, _clip_length)
@@ -251,6 +246,10 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		if sample != _sample or not _blend_from.is_empty():
 			_sample = sample
 			_animation.seek(sample / SAMPLE_RATE, true)
+	elif attacking and run != null and not (run.swing.move == Run.Data.move_index("wave") and run.swing.charged):
+		# 三段动画按 30fps 逐帧踩点：进度 × moves.json 的时长，最后一帧停在收势姿态
+		playback_time = minf(playback * float(Run.Data.move(run.swing.move).duration), _clip_length)
+		_animation.seek(playback_time, true)
 	else:
 		_animation.seek(playback_time, true)
 	if not _blend_from.is_empty():
@@ -262,17 +261,6 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 			for index in _skeleton.get_bone_count():
 				var target := _skeleton.get_bone_pose(index)
 				_skeleton.set_bone_pose(index, _blend_from[index].interpolate_with(target, weight))
-	if attacking and playback < KatanaRig.RETURN_TO_HELD:
-		var swing := run.swing
-		var weight := smoothstep(0.0, KatanaRig.STRIKE_FRAME_START, playback) \
-			* (1.0 - smoothstep(KatanaRig.STRIKE_FRAME_END, KatanaRig.RETURN_TO_HELD, playback))
-		var angle := KatanaRig.attack_angle(swing.move, swing.angle, swing.direction, playback)
-		var length := KatanaRig.BLADE_LENGTH if swing.move == 1 else KatanaRig.smear_radius(swing.move)
-		_align_attack_blade(attack_grip, angle, length, swing.direction, weight)
-	elif _blade_locked:
-		_weapon.top_level = false
-		_weapon.transform = _weapon_rest
-		_blade_locked = false
 	ready_to_draw = true
 
 func defeat_shadow_transform() -> Transform2D:
@@ -289,55 +277,6 @@ func defeat_shadow_transform() -> Transform2D:
 	var length := (_camera.unproject_position(center + along * 0.42) - origin) * scale
 	var width := (_camera.unproject_position(center + across * 0.23) - origin) * scale
 	return Transform2D(length, width, origin * scale - ANCHOR)
-
-func _align_attack_blade(grip: Vector2, angle: float, length: float, sweep_direction: int, weight: float) -> void:
-	_blade_locked = true
-	var armature := _skeleton.global_transform
-	var to_armature := armature.affine_inverse()
-	var upper := armature * _skeleton.get_bone_global_pose(_upper_arm)
-	var forearm := armature * _skeleton.get_bone_global_pose(_forearm)
-	var hand := armature * _skeleton.get_bone_global_pose(_hand)
-	var blade := hand * _weapon_rest
-	var pixels_per_unit := SIZE.x / _camera.size
-	var viewport_grip := (ANCHOR + grip) * (float(_model_view.size.x) / SIZE.x)
-	var depth := -_camera.to_local(blade.origin).z
-	var grip_world := blade.origin.lerp(_camera.project_position(viewport_grip, depth), weight)
-	var screen_axis := Vector2.from_angle(angle)
-	var axis := _camera.global_basis.x * screen_axis.x - _camera.global_basis.y * screen_axis.y
-	var face := _camera.global_basis.z
-	# Increasing screen angles sweep clockwise. Reverse the edge for the mirrored swing.
-	var edge := (-_camera.global_basis.x * screen_axis.y - _camera.global_basis.y * screen_axis.x) * sweep_direction
-	var target_blade := Basis(axis, edge, axis.cross(edge)) * _blade_axes_inverse
-	var target_hand := (target_blade * _weapon_rest.basis.inverse()).get_rotation_quaternion()
-	hand.basis = Basis(hand.basis.get_rotation_quaternion().slerp(target_hand, weight))
-	hand.origin = grip_world - hand.basis * _weapon_rest.origin
-
-	# Preserve the keyed elbow bend and let the shoulder reach on extended poses.
-	var arm_axis := upper.origin.direction_to(hand.origin)
-	var reach := upper.origin.distance_to(hand.origin)
-	var arm_length := _upper_length + _forearm_length
-	upper.origin += arm_axis * maxf(0.0, reach - arm_length * 1.18)
-	reach = maxf(0.001, upper.origin.distance_to(hand.origin))
-	var stretch := maxf(1.0, reach / (arm_length * 0.99))
-	var upper_length := _upper_length * stretch
-	var forearm_length := _forearm_length * stretch
-	var bend := (forearm.origin - upper.origin).slide(arm_axis).normalized()
-	if bend.is_zero_approx():
-		bend = face.slide(arm_axis).normalized()
-	var along := (upper_length ** 2 + reach ** 2 - forearm_length ** 2) / (2.0 * reach)
-	var elbow := upper.origin + arm_axis * along + bend * sqrt(maxf(0.0, upper_length ** 2 - along ** 2))
-	upper.basis = Basis(Quaternion(upper.basis.y.normalized(), upper.origin.direction_to(elbow))) * upper.basis
-	forearm.basis = Basis(Quaternion(forearm.basis.y.normalized(), elbow.direction_to(hand.origin))) * forearm.basis
-	forearm.origin = elbow
-	var shoulder_parent := _skeleton.get_bone_global_pose(_skeleton.get_bone_parent(_upper_arm))
-	_skeleton.set_bone_pose(_upper_arm, (shoulder_parent.affine_inverse() * to_armature * upper).orthonormalized())
-	_skeleton.set_bone_pose(_forearm, (upper.affine_inverse() * forearm).orthonormalized())
-	_skeleton.set_bone_pose(_hand, (forearm.affine_inverse() * hand).orthonormalized())
-	var blade_scale := lerpf(1.0, length / (BLADE_TIP.length() * pixels_per_unit), weight)
-	# BoneAttachment3D updates later than manual animation sampling. Place the
-	# prop from the solved hand immediately so both layers draw the same pose.
-	_weapon.top_level = true
-	_weapon.global_transform = Transform3D((hand.basis * _weapon_rest.basis) * blade_scale, grip_world)
 
 func _set_camera() -> void:
 	var angle := _heading - PI / 2.0

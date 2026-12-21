@@ -74,9 +74,9 @@ func _test() -> void:
 	scene.run.start_swing(0)
 	_check(scene.battlefield._player_direction() == 4, "Attack pose must face the aim")
 	_check(scene.battlefield._swordsman_frame() == 5, "Swordsman windup frame missing")
-	scene.run.swing.elapsed = 0.10
+	scene.run.swing.elapsed = Data.move(0).duration * 0.3
 	_check(scene.battlefield._swordsman_frame() == 6, "Swordsman strike frame missing")
-	scene.run.swing.elapsed = 0.22
+	scene.run.swing.elapsed = Data.move(0).duration * 0.7
 	_check(scene.battlefield._swordsman_frame() == 7, "Swordsman recovery frame missing")
 	if "--capture" in OS.get_cmdline_user_args():
 		await RenderingServer.frame_post_draw
@@ -288,12 +288,12 @@ func _test_combat() -> void:
 	for i in 60:
 		run.update_swing(Run.DT)
 	_check(enemy.hp == 60.0 and run.swing.hits.size() == 1 and run.swing.direction == -1,
-		"Thrust timing or damage changed")
+		"Sweep timing or damage changed")
 
 	run.enemies.clear()
 	enemy = run.spawn_enemy(Run.EnemyType.WISP, run.player.pos + Vector2(200, 0))
 	enemy.hp = 200.0
-	run.start_swing(3)
+	run.start_swing(2)
 	for i in 40:
 		run.update_swing(Run.DT)
 	_check(run.waves.size() == 1, "Sword wave should fire once")

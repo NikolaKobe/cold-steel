@@ -155,6 +155,48 @@
   - 白天、黄昏对比截图：黄昏暖色亮边效果最好；白天太阳强，0.8 时头发边缘接近过曝，新增 `lighting.presets.*.rim_strength` 按时段覆盖，白天设为 `0.4`，黄昏和夜晚沿用 `0.8`。复跑 `data_system_test` 与 `hub_rim_capture --preset=day` 均 `PASS`，生成 `rim_compare_day.gif` / `rim_compare_dusk.gif`。
   - 待验证：Web（Compatibility）渲染下的表现。
 
+## 2026-12-20 · 修复阵亡后重进副本继承上一局角色状态 + 构建 v1.74（未提交）
+
+- 问题：3 槽位存档上线后，角色快照（等级/经验/道具/血脉/属性）会随槽位持久化；`Main.gd` 开局后把 `pending_restore_player` 保持为 `true`，之后每次从主城进副本都会 `restore_player_from_save()`；阵亡/通关/结束游戏时也只 `save_player_snapshot()` 而未清空，导致死后重进副本继承上一局角色。
+- 修复：
+  - `Godot/run.gd`：阵亡结算、最终层通关、暂停中“结束游戏”改为 `meta.clear_player_data()` 后再 `meta.settle(...)`，只保留余烬、局外成长与战绩，下次进副本从 Lv.1 / 无道具 / 未觉醒开始；正常下一层推进仍保存角色。
+  - `Godot/run.gd::restore_player_from_save()`：若旧存档残留 `hp <= 0` 的阵亡快照，视为无效并清空，不再以满血复活旧角色。
+  - `Godot/Main.gd`：切后台/关闭窗口仅在活跃对局模式（PLAY/PAUSE/BRANCH/REWARD/EVENT，或 META 且 `hub_in_run`）保存角色快照；进入 OVER/WIN 时将 `pending_restore_player` 置回 `false`，防止结算界面把阵亡角色重新写回存档。
+- 回归测试（`Godot/tests/data_system_test.gd`）：新增死亡、通关、结束游戏后无角色快照且 `start(..., true)` 重建 Lv.1 角色；旧版 `hp=0` 阵亡快照不能被复活。
+- 测试结果：`data_system_test.gd`、`armed_combat_scene.gd`、`migration_smoke.gd`（22160 door checks）全部 PASS。
+- 构建 v1.74（Android versionCode 75 / versionName 1.74；Windows 1.74.0.0）：
+  - `apk/冷刃回廊.apk`：79,586,667B，md5 `f91ff74b9d4ee75881f92e77d698a16a`，aapt2 确认 versionCode 75 / versionName 1.74。
+  - `exe/冷刃回廊.exe`：156,205,400B，md5 `5291f88f19fe7a09aab0f49003cdc46a`，文件/产品版本均为 1.74.0.0。
+  - v1.73 备份：`/tmp/冷刃回廊_v173.apk`、`/tmp/冷刃回廊_v173.exe`；未提交/推送。
+
+## 2026-12-20 · 修复按住 Shift 奔跑时按 L 不触发闪避 + 构建 v1.73（未提交）
+
+- 问题：Shift 与 L 都映射到同一个 `dash` 动作；按住 Shift 时 `dash` 已处于 pressed 状态，再按 L 时 `Input.is_action_just_pressed(&"dash")` 不会再次触发；反向按住 L 再按 Shift 同样失效。
+- 修复（`Godot/Main.gd`）：
+  - 新增 `_dash_shift_down`、`_dash_l_down` 两个物理键状态，在 `_physics_process` 中检测 `KEY_SHIFT` / `KEY_L` 的按下沿，任意一个新按下就把 `dash_pressed` 置为 `true`。
+  - Shift / L 的动作绑定、长按 Shift 奔跑、闪避持续时间、无敌帧与冷却规则均保持不变。
+- 回归测试（`Godot/tests/data_system_test.gd`）：使用 `Input.parse_input_event` 搭配真实 `physics_frame` 验证：按住 Shift 等冷却结束后按 L 触发闪避、按住 L 再按 Shift 也触发闪避；并在测试输入前调用 `fb.clear()` 清除前面材质命中测试遗留的 hit-stop。
+- 测试结果：`data_system_test.gd`、`migration_smoke.gd`（22160 door checks）、`armed_combat_scene.gd` 全部 PASS。
+- 构建 v1.73（Android versionCode 74 / versionName 1.73；Windows 1.73.0.0）：
+  - `apk/冷刃回廊.apk`：79,586,667B，md5 `973ae85692930d0e23d54da02f17cc67`，aapt2 确认 versionCode 74 / versionName 1.73。
+  - `exe/冷刃回廊.exe`：156,205,240B，md5 `b34ad105f4a6da8a26a14aa27ecdb26a`，文件/产品版本均为 1.73.0.0。
+  - v1.72 备份：`/tmp/冷刃回廊_v172.apk`、`/tmp/冷刃回廊_v172.exe`；未提交/推送。
+
+## 2026-12-20 · 合并 GitHub 最新代码（3 槽位存档 / 画面比例 / 主城抗锯齿 / 主角 8 向 stride-12）+ 构建 v1.72（未提交）
+
+- 合并 `origin/master` 至 `dfb5ea0`（PR #4 `4ce50b2`、PR #5 `2d14bfe`）：本地未提交改动先 `git stash`，快进后 `stash pop`；冲突 2 处均已手动解决：
+  - `CHANGELOG.md`：双方都在顶部新增记录，保留双方全部条目（远端 260 行在前，本地 v1.71 等记录接在其后）。
+  - `Godot/pc_hub_ui.gd`：招式页冲突合并为本地三连招「血怒大劈」（`Data.move_index("wave")`）+ 远端 `_has_live_player()` 存档角色展示；保留「闪避: Shift / L」提示。
+  - 自动合并保留：`Main.gd`（远端 3 槽位选档/画面比例/移动端槽位面板 + 本地 L 键闪避、键盘朝面向、白色受击闪烁）、`run.gd`（远端存档/读档 + 本地攻速时间轴修复/hit_flash）、`hub_city.gd`/`hub_city.json`/`data_registry.gd`（远端 8 向 stride-12 主角与 8 向长待机小动作、PC 抗锯齿）、`migrations` 等。
+- 远端合并内容：3 槽位独立存档与 NEW GAME/CONTINUE 选档、PC 画面比例（自动/16:9/16:10）、PC 主城 MSAA 4× + TAA + 超采样、主城主角 8 方向 12 帧行走/奔跑与 8 向长待机小动作、斜向待机围巾翘起修复、3 个主城对比预览脚本。
+- 测试：
+  - PASS：`data_system_test.gd`、`migration_smoke.gd`（22160 door checks）、`armed_combat_scene.gd`（两条）、`hub_city_walk.gd`、`hub_city_p6.gd`。
+  - FAIL（非合并导致）：`hub_city_mobile.gd -- --touch` 的 `start enters META` / `start enters the city`；在纯 `origin/master` 上同样复现，原因是远端新增 3 槽位选档后手机端「开始」先进入选档面板，而该旧测试未同步更新（仍直接期待进入主城）。
+- 构建 v1.72（`export_presets.cfg` Android versionCode 72→73 / versionName 1.72；Windows 文件与产品版本 1.72.0.0）：
+  - `apk/冷刃回廊.apk`：79,582,571B，md5 `e23694fcd3d05687dd6b50a3c2b36e0d`，aapt2 读到 versionCode 73 / versionName 1.72；`Main/Meta/PcHubUi/Run/HubCity` 的 gdc 与 v1.71 相比均已更新，主城新主角贴图已打入。
+  - `exe/冷刃回廊.exe`：156,205,064B，md5 `a75299ed6b7d8cee64c92510372de37a`，文件/产品版本字符串均为 1.72.0.0。
+  - v1.71 旧产物与合并前仓库备份：`/tmp/冷刃回廊_v171.apk`、`/tmp/冷刃回廊_v171.exe`、`/tmp/冷刃回廊-godot_before_pull_v171`；未提交/推送；未在安卓真机与 Windows 实机试玩。
+
 ## 2026-12-20 · 补齐主城主角 8 向长待机小动作并修复斜向待机围巾翘起
 
 - 原因：
@@ -406,6 +448,127 @@
   - `hub_city_capture.gd --preset=day/dusk/night` 均 PASS，Forward+ 中屏 GPU 平均分别为 1.04 / 1.58 / 1.55 ms。
   - `look_stats.py` 统计：三张定调图全部落在验收范围内；现状中屏白天 2 项、黄昏 4 项、夜 2 项不达标。
   - 设计稿在浏览器的桌面和 375 px 手机宽度下打开，无脚本错误、无横向溢出，色相条图悬停提示正常。
+
+## 2026-12-20 · 新增 L 键闪避 + 攻击期间受击改白色闪烁 + 普通受击同款淡白闪烁 + 构建 v1.71（未提交）
+
+- 新增 L 键闪避（`Godot/Main.gd`）：
+  - `dash` 动作绑定由 `[KEY_SHIFT]` 改为 `[KEY_SHIFT, KEY_L]`，L 与 Shift 都是闪避；长按 Shift 奔跑逻辑保留。
+  - 主城招式页提示改为「闪避: Shift / L」（`Godot/pc_hub_ui.gd`），`README.md` / `README.en.md` 操作表同步更新。
+  - `tests/data_system_test.gd` 新增断言：InputMap 的 `dash` 同时绑定 SHIFT 与 L；实机预览脚本用 `Input.parse_input_event` 模拟物理键 L，确认进入 `Dodge` 动画（`dash_time=0.16`）。
+- 攻击动作期间受击不再播放受击动画，改为白色闪烁（`Godot/run.gd`、`Godot/armed_motion.gd`、`Godot/battlefield.gd`）：
+  - `Player` 新增 `hit_flash`（`HIT_FLASH_DURATION=0.36`，每秒衰减 `1/0.36`）；`hurt_player()` 在 `swing.active` 时只置 `player.hit_flash = 1.0`，不置 `player.hurt`；非攻击且非蓄力时仍置 `player.hurt = 1.0`；`_enter_room()` 清 `hit_flash`。
+  - `armed_motion.gd` 中 `attacking = swing.active and not defeated` 优先于 `hurt`（`hurt = player.hurt>0 and not attacking`），攻击动作期间不会切到 `Hurt` 剪辑，保持 Regular_A/B/C 或 Charged_Left/Right 继续播放。
+  - `battlefield._player_tint()` 统一淡白闪烁：`Color(1,1,1,0.55).lerp(Color(2.4,2.4,2.4,1.0), abs(sin(flash * 20.0)))`（经 8 倍 → 2.4 倍 → 1.65 倍 → 2.4 倍几轮预览定稿）；攻击受击用 `hit_flash`，普通受击动画（`player.hurt > 0`）复用同一公式，原 `#ff7780` 红染已移除；原 Hurt 动画、0.85 秒受击无敌等规则不变。
+  - `tests/armed_combat_scene.gd` 更新断言：攻击中受击后 `_clip == Regular_A`、`hurt <= 0`、`hit_flash > 0`、着色为白色系且非纯白；数帧后仍保持攻击姿态；非攻击受击仍进入 `Hurt` 且 `hit_flash <= 0`、同款白色系着色。全部 PASS：
+    - `data_system_test.gd`、`migration_smoke.gd`（headless，22160 door checks）、`armed_combat_scene.gd`（xvfb OpenGL，两条）。
+- 实机预览：`tmp_ual/攻击受击淡白闪烁与L键闪避_实机预览_v1.71.mp4`（4 段：普攻 A 受击闪白 / 满蓄居合斩受击闪白 / 非攻击受击保留 Hurt 并淡白闪烁 / 物理 L 键触发闪避；358 帧 60fps 循环 2 次）。
+- 构建 v1.71（`export_presets.cfg` Android versionCode 71→72 / versionName 1.71；Windows 文件与产品版本 1.71.0.0）：
+  - `apk/冷刃回廊.apk`：79,405,956B，md5 `94b35deb5849d8a22e9892bd4720b0aa`，aapt2 读到 versionCode 72 / versionName 1.71；`Main.gdc` / `run.gdc` / `battlefield.gdc` / `armed_motion.gdc` 校验和相对 v1.70 均已更新。
+  - `exe/冷刃回廊.exe`：156,037,048B，md5 `e0efc38d8b418efbe8b836d9174dfd8a`，文件/产品版本字符串均为 1.71.0.0。
+  - v1.70 旧产物备份在 `/tmp/冷刃回廊_v170.apk`、`/tmp/冷刃回廊_v170.exe`；未提交/推送；未在安卓真机与 Windows 实机试玩。
+
+## 2026-12-20 · 刀光像素化 + 键盘攻击朝面向 + 攻速加成真正加速出招 + 构建 v1.70（未提交）
+
+- 刀光像素化（`Godot/katana_rig.gd`）：
+  - `draw_smear()` 由原来的 `draw_primitive` 贴平滑半透明弧光贴图改成按世界像素块（`SMEAR_PIXEL = 2.0`）密集光栅化的像素刀光：外缘亮月牙（径向 76%–94%，峰值约 85%）+ 内侧淡扫痕，同一格取最亮采样，透明度按 6 档 `[0.0, 0.12, 0.24, 0.40, 0.56, 0.72]` 量化。
+  - 每列强制把峰值位置（径向 85%）落一格，并对斜向角碰的格补边相邻桥接格，保证细月牙连成像素台阶；A/B 两式为冷白，C 式为青绿，保留原有 `tint_override` 与经典 2D 兼容路径。
+  - 改前/改后同帧对比：`tmp_ual/刀光像素化_改前改后对比.png`；实机预览：`tmp_ual/刀光像素化与键盘瞄准_实机预览_v1.70.mp4`。
+- 键盘攻击/蓄力改为朝角色面向（`Godot/Main.gd`、`Godot/run.gd`）：
+  - 新增 `_keyboard_attack_pressed()`：用 `Input.is_physical_key_pressed()` 识别实体键 `J / 空格 / K`，不影响触屏与测试里的合成动作。
+  - 新增 `_keyboard_facing_dir(movement)`：正在按移动键（>0.2）取移动方向，冲刺中取 `dash_dir`，否则取 `player.move_dir`，兜底向右；`PLAY` 状态下检测到键盘攻击/蓄力时把 `aim_point` 设为 `player.pos + facing * 240`，随后触屏逻辑仍可覆盖；鼠标左键攻击继续跟随鼠标瞄准。
+  - `run.gd` 在 `start_swing()`、`_start_dash()`、`_blink_strike()` 中同步写入 `player.move_dir`，保证“面前方向”与画面朝向一致（含龙族 D3、魔族闪现后）。
+- 修复所有攻速来源实效不足（`Godot/run.gd`）：
+  - 根因：`start_swing()` 只把攻速用于缩短 `player.cooldown`，而 `update_swing()` 中 `swing.elapsed += dt` 仍固定推进，动画/命中窗口/后摇/剑气释放不加速；出手又要求 `not swing.active and cooldown <= 0`，攻速一旦把冷却缩到短于动画时长就被动画卡死。迅捷之心 +12%、事件攻速、魔族攻速成长、血怒 +50% 全部受影响，表现为“所有攻速都没生效”。
+  - 修复：`Swing` 新增 `speed`，`Run.attack_speed_factor()` 返回 `maxf(0.1, player.attack_speed * (1.5 if buff_time > 0 else 1.0))`；`start_swing()` 锁定该倍率到 `swing.speed` 并同时缩放冷却（保留魔族终结第三式 ×0.72）；`update_swing()` 改为 `swing.elapsed += dt * swing.speed`，整套出招时间轴同步加速。
+  - 120Hz 实测三刀间隔（A/B/C，12 秒内出刀数）——改前：基础 0.500/0.625/1.408s（15 刀），+12% 与血怒 +50% 都只有 0.475/0.575/1.408s（15 刀）；改后：基础 0.500/0.625/1.408s（15），+12% 0.450/0.558/1.250s（17），血怒 +50% 0.333/0.417/0.942s（22），两者叠加 ×1.68 为 0.300/0.375/0.833s（24）。
+- 测试：`data_system_test.gd` 新增攻速回归断言（迅捷之心叠层、血怒×道具因子 1.68、`swing.speed` 锁定、冷却与 `swing.elapsed` 同步按 1.68/1.12 加速）；`data_system_test.gd`、`migration_smoke.gd`（headless，22160 door checks）、`armed_combat_scene.gd`（xvfb OpenGL，两条）全部 PASS。
+- 文档：`README.md` / `README.en.md` 更新操作说明——鼠标左键仍按鼠标瞄准，键盘 J / 空格攻击朝角色面向（按住移动键时取移动方向），并说明攻速加成同时加快出招动画与冷却。
+- 构建 v1.70（`export_presets.cfg` Android versionCode 70→71 / versionName 1.70；Windows 文件与产品版本 1.70.0.0）：
+  - `apk/冷刃回廊.apk`：79,401,860B，md5 `434d92cea59fb75bec87d3f489e830b6`，aapt2 读到 versionCode 71 / versionName 1.70；`Main.gdc` / `run.gdc` / `katana_rig.gdc` 校验和相对 v1.69 均已更新。
+  - `exe/冷刃回廊.exe`：156,036,872B，md5 `d328b9d0c80e1ee69b70875c89f2fab2`，文件/产品版本字符串均为 1.70.0.0。
+  - v1.69 旧产物备份在 `/tmp/冷刃回廊_v169.apk`、`/tmp/冷刃回廊_v169.exe`；未提交/推送；未在安卓真机与 Windows 实机试玩。
+
+## 2026-12-20 · 缩短大劈收招 + 所有攻击/蓄力可被闪避取消 + 构建 v1.69（未提交）
+
+- 普攻第三下「大劈 / 剑气」`Regular_C` 后摇缩短：
+  - 用 `tmp_ual/shorten_combo_c.py`（Blender）重烘焙 `Godot/assets/swordsman-armed-idle.glb` 中的 `Regular_C`：f00–f25 原速保留（f00–f18 举刀、f19–f21 下劈命中、f22–f25 低伏收势定格），起身 f30–f60 每 2 帧取 1 帧接到新 f26–f41，总帧数 **61 → 42 帧**（动作时长 2.0333 → **1.4s**，剪辑长 1.3667s）；命中后收招从 1.33s 缩到 **0.67s**。备份旧资产在 `/tmp/swordsman-armed-idle.v168.glb`。
+  - `data/moves.json` wave 式：`duration` 1.4、`cooldown` 2.05 → **1.45**（与另两式一样＝动作时长 + 约 0.05s 缓冲）、`contact_start` 0.3115 → **0.4524**（f19/42）、`contact_end` 0.3607 → **0.5238**（f22/42）、新增 `wave_release` **0.4286**（f18/42 下劈起始发剑气）；`data_registry.gd` 读取 `wave_release`（默认 0.30）。
+  - `run.gd::update_swing()` 普攻剑气按 `move.wave_release` 触发；满蓄居合斩仍用旧 `WAVE_RELEASE_PROGRESS=0.30` 与 `CHARGED_SWING_DURATION=0.52` 节奏不变。
+- 闪避取消（`run.gd`）：
+  - 新增 `_cancel_attack_for_dodge()`，在 `_start_dash()` 开头调用：清 `player.charging / charge_time / charge_lunge`，并把 `swing.active/charged/fired/boost/hits/egg_hits` 全部清掉（未发出的剑气不再放、居合斩像素序列由 `_update_charge_slash` 的 `dash_time>0` 中断），记录 `player.dash_cancel`。
+  - 删掉蓄力期间强制 `dash_pressed = false` 的限制（只保留 `attack = false`），蓄力未满 / 满蓄停留都能按闪避；闪避当帧不再触发新普攻（`attack and ... and player.dash_time <= 0.0`）。
+  - 冲刺结束 `swing.active=false / charging=false` → 进入正常移动分支；`_on_dash_end()` 中龙族「御风」D3 在 `dash_cancel=true` 时不再自动甩剑气（普通闪避仍触发），避免取消后又被剑气锁住；魔族闪避的 blink/input_lock 行为未改。
+- 测试：`tests/armed_combat_scene.gd` 更新 `_check_clip_timing` 帧数 `[14,17,42]`、剑气触发断言改用 `wave_release`；`_input_rules` 规则 3 逐招验证 A/B/C 闪避取消并随后移动（C 在 0.83s 收招中取消），规则 4 验证未满蓄力 / 满蓄停留 / 满蓄释放三种闪避取消（不出剑气、无残留蓄力、冲刺后移动），规则 5 验证龙族 D3 取消时不触发、普通闪避仍触发；`tests/data_system_test.gd` 剑气触发改按 `wave_release`、补 `dash_cancel` 抑制 D3 断言。全部 PASS：
+  - `data_system_test.gd`、`migration_smoke.gd`（22160 door checks）、`hub_city_walk.gd`、`hub_city_p6.gd`、`hub_city_mobile.gd -- --touch`（均 headless）PASS。
+  - `armed_combat_scene.gd`（xvfb OpenGL）两条 PASS（3-hit UAL2 Regular combo；dodge-cancels combo/charge/charged release then moves freely）。
+- 实机预览：`tools/tmp_cancel_v14_test.gd` 在真实 `Main.tscn` 抓 6 段共 857 帧（60fps）：新三连收招后走位 / A、B、C 三招收招中闪避取消 / 蓄力中途取消 / 满蓄停留取消，合成为 `tmp_ual/收招缩短与闪避取消_实机预览_v1.69.mp4`；抽帧在 `tmp_ual/cancel_v14/`。
+- 构建 v1.69（`export_presets.cfg` Android versionCode 69→70 / versionName 1.69；Windows 文件与产品版本 1.69.0.0）：
+  - `apk/冷刃回廊.apk`：79,401,860B，aapt 读到 versionCode 70 / versionName 1.69，`assets/data/moves.json` 已是新参数（cd 1.45 / duration 1.4），不含 `tools/`。
+  - `exe/冷刃回廊.exe`：156,034,680B，文件/产品版本 1.69.0.0，内嵌 pck 不含 `tests/`、`tools/`。
+  - 未做：未提交/推送；未在安卓真机与 Windows 实机试玩。
+
+## 2026-12-20 · 普攻接入 UAL2 修复版 Regular 三连 + 构建 v1.68（未提交）
+
+- 主角模型 `Godot/assets/swordsman-armed-idle.glb` 合入从 Quaternius UAL2 `Sword_Regular` 重定向并修复右手持刀后的三段动作：`Regular_A`（斜撩，14 帧 / 0.4667s）、`Regular_B`（横抹，17 帧 / 0.5667s）、`Regular_C`（大劈 + 原速低伏定格 + 起身，61 帧 / 2.0333s）。Blender 合并脚本 `tmp_ual/merge_combo.py`，骨架/节点/挂点路径不变。旧动作剪辑仍保留在 glb 内但普攻不再引用。
+- 普攻从 4 式（月斩/突刺/环斩/剑气）改为 3 段连招，`Godot/data/moves.json`、`data_registry.gd` 新增 `arc_offset` / `contact_end`：
+  - `slash` 月斩 → `Regular_A`：伤害 16，cd 0.50，扇面 170° 偏移 −55°，reach 56，push 96，lunge 96，命中窗口 progress 0.50–0.7143（f07–f09）。
+  - `sweep` 横抹（取代突刺）→ `Regular_B`：伤害 24，cd 0.62，扇面 170° 偏移 +35°，reach 58，push 110，lunge 96，命中窗口 0.4118–0.5588（f07–f09）。
+  - `wave` 剑气（大劈取代环斩并吸收第四式剑气）→ `Regular_C`：伤害 32，cd 2.05，扇面 190° 偏移 −15°，reach 64，push 150，lunge 48，命中窗口 0.3115–0.3607（f19–f21）；`WAVE_RELEASE_PROGRESS=0.30`（f18 下劈起始）发剑气。C 段 lunge 由 96 降为 48，避免 2s 长招冲过身前目标。
+- `Godot/run.gd`：新增 `CHARGED_SWING_DURATION=0.52`，`swing_progress()` 对 `swing.charged` 用独立时长，保留居合斩/蓄力判定节奏（满蓄 contact_end=0.9、arc_offset=0）；连段改为 3 式取模，`time - last_attack > 1.15` 重置。龙族删去“跳过第 2 式”逻辑：三刀全带剑气（move0 ×0.55/伤 ×0.50，move1 ×0.75/×0.60，wave 非魔族终结 ×1.0 与 D4 双流）；魔族第三式改 `swing.boost=true` 成范围更大更快的血怒大劈（不再发剑气），冷却 ×0.72、reach ×1.42。
+- `Godot/armed_motion.gd`：`ATTACKS = [Regular_A, Regular_B, Regular_C]`；满蓄释放仍用 `Charged_Left/Right` 底层剪辑（被居合斩图集覆盖）；普攻按 `duration` 踩 30fps 帧播放；删除 `_align_attack_blade` 刀/手 IK 强制对齐，刀改走骨架烘焙动作；朝向在 0→0.16 转入 `swing.angle`、0.86→1.0 转回 heading。
+- `Godot/katana_rig.gd` / `battlefield.gd`：刀光按三段动作重设 `STROKES=[(0.42,0.64),(0.36,0.54),(0.295,0.36)]`、`SWEEP_OFFSETS` 与逐招半径，固定右手方向不再按 side 镜像；第三式刀光偏青绿；删除突进/环斩专属刀光分支；满蓄释放时不再叠加通用刀光（由居合斩图集自带）。经典 2D 回退同步去掉环斩旋身分支。
+- UI/文案：`Main.gd`、`pc_hub_ui.gd` 招式页改为 3 条新三连说明，剑气位按血脉显示「血怒大劈 / 龙吟剑气」；`touch.charge_unlocked` 改读 wave 招等级。
+- 测试：更新 `data_system_test.gd`（moves=3、wave 索引 2、龙族剑气 0.75/1.0）、`migration_smoke.gd`（经典帧按新 duration、文案 Sweep）、`armed_combat_scene.gd`（3 招循环、`_check_clip_timing` 校验剪辑名/长度/duration/命中窗口、3 招 × 2 side × 8 朝向剪辑保持、去掉 blade IK 断言、敌人设 damage=0/contact=999/speed=0）。全部 PASS：
+  - `data_system_test.gd`（headless）PASS。
+  - `migration_smoke.gd`（headless）PASS（22160 door checks）。
+  - `armed_combat_scene.gd`（xvfb OpenGL）两条 PASS（3-hit UAL2 Regular combo；charge/dodge/death/restart/demon blink/classic fallback）。
+  - `hub_city_walk.gd`、`hub_city_p6.gd`（headless）PASS；`hub_city_mobile.gd -- --touch` PASS。
+- 实机预览：真实 `Main.tscn` 连续按攻击 4.4s 抓 264 帧（60fps，A→B→C→A→B，命中 16/24/32 正常），`tmp_ual/三连_实机预览_v1.68.mp4`；抽帧 `tmp_ual/gameplay_combo_sheet.png`。
+- 构建 v1.68（`export_presets.cfg` Android versionCode 68→69 / versionName 1.68；Windows 文件与产品版本 1.68.0.0）：
+  - `apk/冷刃回廊.apk`：79,401,860B，aapt 读到 versionCode 69 / versionName 1.68（`--export-debug`，debug keystore 签名；release 签名缺 keystore），不含 `tools/`。
+  - `exe/冷刃回廊.exe`：156,037,720B，文件/产品版本 1.68.0.0，内嵌 pck 不含 `tests/`、`tools/`。
+  - 未做：未提交/推送；未在安卓真机与 Windows 实机试玩。
+
+## 2026-12-20 · 居合斩 v11 接入游戏 + 构建 v1.67（未提交）
+
+- 蓄力与释放剑气改用居合斩 v11 像素序列（来源：Blender 居合斩 v8，70 帧 2.3s，经 `tools/tmp_iai_pixel_capture.gd` 的游戏同款像素化管线按 8 朝向抓帧）：
+  - `Godot/assets/swordsman-charge-breath.png`（800×1920，8 朝向 × 30 帧，每格 80×80）：v8 f00~f20「起势 → 沉身 → 入居合架势」均匀重采样拉长到 30 帧（1.0s @30fps＝`Run.CHARGE_TIME`）。排帧 `row = dir*3 + frame//10, col = frame%10`。
+  - `Godot/assets/swordsman-charge-slash.png`（800×3200，8 朝向 × 49 帧）：v8 f21~f69「拔刀斩 → 收刀蓄势 → 横劈 → 残心 → 举刀过顶 → 收招纳刀」，30fps 播 1.633s。排帧 `row = dir*5 + frame//10, col = frame%10`。两张图集按目录朝向 d0 朝右、d2 朝下、d4 朝左、d6 朝上，与 `_facing_row()` 行序一致。
+- `Godot/battlefield.gd`：
+  - 蓄力：`_charge_breath_frame()` 0~1.0s 线性走 0→29 帧（30fps），满蓄后停在最后一帧居合架势（不再有旧的 45~95 尾段循环）；蓄力条仍为原有 `_draw_charge_bar`。蓄力贴图改画在判定圆心 `pos`（新序列帧里没有预置前踏；`run.gd` 的 `charge_lunge_offset` 判定前移逻辑保持不变）。
+  - 释放：新增 `_update_charge_slash(dt)`（在 `refresh` 里、`_refresh_armed_motion` 之前调用）。满蓄剑气起手时开始计时并锁定朝向行；剑气判定（`swing`，0.52s）结束后动画继续按 30fps 播完 49 帧，玩家移动 / 冲刺 / 再出招 / 蓄力 / 受击 / 死亡时中断收尾。`_show_charge_slash()` / `_charge_slash_frame()` / `_draw_charge_slash()` 改读新状态。
+- `Godot/tests/armed_combat_scene.gd`：更新 `_charge()` 断言——满蓄落到最后一帧并保持；松手首 tick 从第 0 帧起播且朝向行正确；判定结束后动画继续推进、1.633s 后结束；超时自动释放同样播动画且移动会打断。
+- 验证：
+  - `tests/armed_combat_scene.gd` 全 PASS（10948 blade samples，grip 0.0000px / tip 0.0001px）；`tests/migration_smoke.gd` PASS。
+  - 实机抓帧 210 帧（`tools/tmp_charge_v12_test.gd`，真实游戏里按住蓄力 1.35s 再松手 2.15s，60fps 采样）：蓄力段 3D 像素起势→架势与蓄力条 0→满脉冲正常，松手后居合斩 49 帧连播至收招再回常驻像素视图，未见错位/旧图残留。预览：`居合斩v11_实机预览_v1.67.mp4`。
+- 构建 v1.67（版本号 1.66 → 1.67，`export_presets.cfg` Android versionCode 67→68 / Windows 文件与产品版本 1.67.0.0 同步）：
+  - `apk/冷刃回廊.apk`：79,369,092B，versionCode 68 / versionName 1.67，1367 个条目，不含 `tools/`；内置两张新图集 ctex 与本地重导入产物 md5 一致。
+  - `exe/冷刃回廊.exe`：156,006,056B，文件版本 1.67.0.0，内嵌 pck 含两张新图集 ctex，不含 `tests/`、`tools/`。
+  - 未做：未提交/推送；未在安卓真机与 Windows 实机试玩。
+
+## 2026-12-19 · 释放剑气取消前踏步（原地弓步，未构建、未提交）
+
+- `Godot/run.gd::update_swing()`：满蓄放出的剑气（`swing.move == 3 and swing.charged`，同款拔刀斩动作的龙族闪避甩剑气也算）不再执行 `moves.json` move3 的 `lunge = 70` 前滑步（原先在进度 0~0.55 内按 sin 曲线往前滑约 12.7px）；人留在蓄满前踏后的位置原地弓步出手，其余招式的 lunge 不变。
+- `Godot/tests/armed_combat_scene.gd::_charge()`：新增断言「松手后 25 tick 位置仍等于 `stand_from + lunge`」，防止释放剑气再次滑步。实测全 PASS（grip 0.0000px / tip 0.0001px，cutting edge 1.0000）。
+- 实机抓帧预览：`释放剑气原地弓步_实机预览.mp4`（0.5×，青线＝松手时站位）、`释放剑气原地弓步_20帧拆解.png`（青线同上）。
+
+## 2026-12-19 · 构建 v1.66（合并后的 HD-2D 主城 + LOD15k 30Hz 主角 + 拔刀斩，未提交）
+
+- 版本号 1.65 → 1.66（versionCode 66 → 67，`export_presets.cfg` 的 Android 与 Windows 预设同步）。
+- 构建内容＝`origin/master`（27f8c28，HD-2D 主城/手机端/标题界面/固定区域顺序）＋本地未提交改动（LOD15k 30Hz 主角 glb、`battlefield.gd` 20 帧拔刀斩、`swordsman-charge-slash.png`、`tools/`）。
+- 构建产物：
+  - `apk/冷刃回廊.apk`：79,410,052B，versionCode 67 / versionName 1.66；1367 个条目，含 `hub_city/tex` 37 张、主城 glb 等；`swordsman-armed-idle.glb-…scn` = 756,696B（md5 `8750fac6…`）；不含 `tools/`。
+  - `exe/冷刃回廊.exe`：156,046,680B，文件版本 1.66.0.0；内嵌 pck 同为新 scn 756,696B，含 `hub_city`/`title_bg_pc` 等新资源，不含 `tools/blender`、`protagonist_source`。
+
+## 2026-12-19 · 合并 GitHub 最新 master（27f8c28，HD-2D 主城）
+
+
+- `git fetch origin` 后 `merge --ff-only origin/master`：`2ff26c7` → `27f8c28`（HD-2D 主城、手机端触控/返回键、新标题界面、固定区域顺序等，140 个文件）。本地未提交改动先 `git stash` 再 `stash pop`。
+- 冲突 2 个（均已手动解决）：
+  - `CHANGELOG.md`：双方都在顶部新增记录 → 保留双方全部条目（远端 260 行记录在前，本地 v1.64/v1.65 记录在后）。
+  - `Godot/assets/swordsman-armed-idle.glb`：远端把 120k 高模换成了 15k LOD 包内自带的 4,330,508B glb（24fps 采样丢失 30Hz 键）；本地保留由源 `.blend` 重导的 30Hz 版 4,748,796B（同一 LOD15k 网格/骨骼/贴图/23 个动作名，动作键数 31/25/16/73 完整），语义上等同远端意图且动作保真。
+- 其余本地改动（`Godot/battlefield.gd`、`Godot/export_presets.cfg`、`Godot/tools/` 拔刀斩烘焙脚本与 `protagonist_source/`、`swordsman-charge-slash.png` 图集）与远端改动文件无重叠，自动保留；未提交。
+- 验证：`--import` 导入主城新资产；`tests/data_system_test.gd`、`tests/armed_combat_scene.gd`（全 PASS，grip 0.0000px / tip 0.0001px）、`tests/migration_smoke.gd`（22160 次房门检查 PASS）、`tests/hub_city_walk.gd`、`tests/hub_city_p6.gd`、`tests/hub_city_mobile.gd -- --touch` 全 PASS。
 
 ## 2026-12-19 · HD-2D 主城手机端（P7 手机部分）
 
@@ -666,6 +829,26 @@
 - 验证：
   - `Godot/tests/data_system_test.gd` PASS（含当前角色分层素材与 Shader 导入及 `Main` 场景实例化）。
   - 动画逐帧渲染检查（`verify_rig_anim.gd` 16 帧全周期）：围巾飘动、头胸呼吸、持刀手臂微晃均生效且底部树枝/凉鞋保持零偏移；早期桌面端与 `--touch` 手机端实拍核对主界面、二级设置页、中英文切换正常。
+## 2026-12-19 · 主角 3D 模型换成完整源工程的 LOD15k 版（未提交）
+
+- 源工程包 `protagonist_3d_source.zip` 原样存入 `Godot/tools/blender/protagonist_source/`（`01_current_game_lod15k` 15k 减面源工程、`02_highpoly_120k_with_actions` 原 120k 源工程、原始网格、减面脚本、设定图；该目录与 `Godot/tools/blender/` 各放了一份 `.gdignore`，避免 Godot 扫描 `.blend` 时因无 Blender 路径报错中断 `--import` 队列）。
+- 游戏主角资产 `Godot/assets/swordsman-armed-idle.glb`：原 120k 高模（119,831 面 + 256 面刀，9.5MB）→ 换为 `01_current_game_lod15k/swordsman-armed-idle_lod15000_face.blend` 的 LOD15k（身体 14,997 面 + 刀 256 面，glb 4.75MB）。骨骼 20 根同名同静置姿态、`hand_R/Moonlit` 挂点与 7 段刀身材质、三张贴图（字节一致，原 .s3tc/.etc2 ctex 直接复用）、23 个动作名全部不变。
+- 包内自带的 lod15k glb 未直接使用：它的动作按场景 fps=24 采样，把源工程里 0.8 帧一格的 30Hz 键丢成 24Hz（1 秒动作 25 键，原 31 键），快速挥砍弧线被削平（对比原 120k glb 最大偏差：Slash_Right forearm.R 76.7°、Charged_Left 50°、Spin/Wave 达 166~179°）。改为用 `Godot/tools/blender/reexport_protagonist_glb.py` 从源 .blend 重新导出（关键帧 x×1.25、场景 fps 30 → 31/25/16/73 键，30Hz），日志见 `Godot/tools/blender/protagonist_source/LOCAL_NOTES.md`。
+- 验证：新 glb 与原 120k glb 逐帧对比 23 个 clip（60Hz 采样）最大位移 0.0000m、最大旋转 0.06°；用游戏同款像素管线（`armed_idle.gdshader`，320→80）渲染 28 个姿势（待机 4 向/行走/奔跑/转身/闪避/受击/倒地/四招普攻/蓄力/拔刀/蓄力前踏四向）对比：轮廓差 10~15 像素/格、内部像素中位差 0，其余为边缘抗锯齿 1 像素差（LOD 减面后包围盒小 0.4%）。`--headless --import` 重导 scn（3.69MB → 0.76MB）；`tests/data_system_test.gd` PASS、`tests/armed_combat_scene.gd` 全 PASS（10948 次刀身采样 grip 0.0000px / tip 0.0001px，cutting edge 1.0000），实机 combat contact sheet 正常。
+- 派生工具同步：`Godot/tools/blender/build_slash_clip.py` 以新 lod15k 底座重跑 → `swordsman-slash-3d.glb`（3.95MB，`Slash_Released` 20 帧 blade_err 0.00°）与 `swordsman-ik-rig.blend`（17.7MB）已是 LOD15k 版本；已烘图集 `swordsman-charge-slash.png`（原 120k 底座）经新底座重烘 dir0 对比仅边缘 AA 差（约 100 像素/帧），`swordsman-charge-breath.png` 同理沿用，未重烘。
+- 版本号 1.65（versionCode 66，`export_presets.cfg` 的 Android 与 Windows 预设同步），构建产物（APK 69,440,388B，较 v1.64 小约 2.9MB；EXE 146,088,112B）：两者内嵌的 `swordsman-armed-idle.glb-…scn` 均为新 756,696B 版（md5 `8750fac6…`），不含 `tools/`、`protagonist_source`。
+  - `apk/冷刃回廊.apk`
+  - `exe/冷刃回廊.exe`
+
+## 2026-12-19 · 蓄力剑气「拔刀斩」重做：Blender 3D clip → 20 帧逆袈裟·贴地扫上撩斩（v1.64，versionCode 65，未提交）
+
+- 动作重做（不再用过顶劈砍）：用 Blender 4.5 headless（`Godot/tools/blender/build_slash_clip.py`，在 `swordsman-armed-idle.glb` 骨架上建 IK 控制骨逐帧摆姿再烘成纯 FK）导出 `Godot/tools/blender/swordsman-slash-3d.glb` 的 `Slash_Released` clip（20 帧 @30fps，0.633s）。节奏：f0 对齐蓄力尾段（刀藏身后、微沉，格内已扣前踏位移）→ f1~f3 沉身下压、刀沿身后转到左下 → f4~f5 贴地扫到体侧下方（f4 刀竖直朝下 / f5 前下方）→ f6 上撩斩（松手后 0.30 进度＝剑气出手帧）→ f7~f10 撩到前上方定势（约 68°）→ f12~f16 收势 → f19 与 `Armed_Idle` 首帧对齐（像素差 1.05）。
+- 烘焙管线改为「Blender 动作即唯一来源」：`Godot/tools/bake_swordsman_charge_slash.gd` 重写为运行时 `GLTFDocument` 读 glb 的 `Slash_Released` clip，用游戏同款像素着色器（`armed_idle.gdshader`，正交机位 size 2.733，320→80 像素格）逐帧渲染 8 朝向（一朝向一进程再 `stitch_charge_slash.py` 纵向拼接），不再自己解 IK。产出 `Godot/assets/swordsman-charge-slash.png`（1920×2560，8 朝向 × 20 帧）。
+- `Godot/battlefield.gd`：`CHARGE_SLASH_FRAMES` 16 → 20，并更新释放动画注释。
+- 验证：`tests/armed_combat_scene.gd` 全 PASS；实机抓帧朝右/朝左各 20 帧正常，剑气在松手后 tick99 / frame6 / prog 0.32 出手，与上撩斩同步。
+- 版本号 1.64（versionCode 65，`export_presets.cfg` 的 Android 与 Windows 预设同步），构建产物：
+  - `apk/冷刃回廊.apk`
+  - `exe/冷刃回廊.exe`
 
 ## 2026-12-18 · 蓄力动画压到 45 帧加快 + 尾段循环 + 取消蓄力气焰（v1.63，versionCode 64，未提交）
 
