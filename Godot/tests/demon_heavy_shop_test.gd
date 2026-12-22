@@ -43,6 +43,7 @@ func _fresh(classic := false) -> void:
 
 
 func _test() -> void:
+	preload("res://tests/test_saves.gd").isolate("demon_heavy_shop_test")
 	if DisplayServer.get_name() == "headless":
 		push_error("Use the desktop renderer for demon heavy combo checks")
 		quit(1)

@@ -48,6 +48,7 @@ func _spawn(count: int) -> Array:
 	return list
 
 func _test() -> void:
+	preload("res://tests/test_saves.gd").isolate("skeleton_soldier_scene")
 	if DisplayServer.get_name() == "headless":
 		push_error("Use the desktop renderer")
 		quit(1)

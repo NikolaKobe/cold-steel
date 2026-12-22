@@ -32,6 +32,7 @@ func _press(action: StringName) -> void:
 		await physics_frame
 
 func _test() -> void:
+	preload("res://tests/test_saves.gd").isolate("migration_smoke")
 	var scene := Main.instantiate()
 	root.add_child(scene)
 	await process_frame
@@ -50,11 +51,11 @@ func _test() -> void:
 		await _press(&"confirm") # overwrite confirmation if all slots already exist
 	_check(scene.run.mode == Run.Mode.META and scene.city != null and not scene.pc_hub.visible,
 		"Confirming a slot on PC should enter the hub city first")
-	var stele: Dictionary = scene.city._point("stele")
-	scene.city.place_player(stele.pos.x, stele.pos.y)
+	var gate: Dictionary = scene.city._point("gate")
+	scene.city.place_player(gate.pos.x, gate.pos.y)
 	await physics_frame
 	await _press(&"hub_interact")
-	_check(scene.pc_hub.visible and scene.pc_hub.tab_index == 3, "Interacting with the stele should open the Map tab")
+	_check(scene.pc_hub.visible and scene.pc_hub.tab_index == 3, "Interacting with the gate should open the region tab")
 	scene.pc_hub.list_index = 3 # 熔铁铸庭
 	await _press(&"confirm")
 	_check(scene.run.mode == Run.Mode.PLAY and scene.run.dungeon.theme == 3, "Selecting a region in Map tab should enter that region")

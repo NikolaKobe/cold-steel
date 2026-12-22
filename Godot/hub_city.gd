@@ -22,6 +22,9 @@ const COLLIDE_KINDS := ["solid", "fore", "bed", "bush", "hedge", "prop"]
 signal point_activated(id: String, tab: int)
 
 var layout: Dictionary = {}
+## 主城界面请求打开功能面板（tab = -1 表示上次看的页签），由 Main 打开
+signal panel_requested(tab: int)
+
 var camera: Camera3D
 var player: CharacterBody3D
 var follow_camera := true
@@ -75,7 +78,7 @@ var normal_maps := 0
 
 
 func _ready() -> void:
-	layout = Data.hub_city()
+	layout = Data.hub_city().duplicate(true)      # 触屏版会改镜头，不能动共用的数据
 	fplus = RenderingServer.get_current_rendering_method() == "forward_plus"
 	mobile_r = RenderingServer.get_current_rendering_method() == "mobile"
 	preset = str(layout.lighting.preset)
@@ -308,6 +311,15 @@ func focus_tab(tab: int) -> void:
 		if int(pt.tab) == tab:
 			focus_point(str(pt.id))
 			return
+
+
+## 主城自己的全屏界面（小镇地图）是否开着；开着时 Main 不处理行走和返回标题
+func overlay_open() -> bool:
+	return false
+
+
+func close_overlay() -> void:
+	pass
 
 
 func close_focus() -> void:
@@ -975,8 +987,19 @@ func _update_facing(dir: Vector2) -> void:
 		_set_facing(want)
 
 
+## 手机上屏幕小，用更窄的视场把主角放大（电脑带触摸屏不算；--touch 供自检）
+static func is_phone() -> bool:
+	return OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios") \
+		or "--touch" in OS.get_cmdline_args() or "--touch" in OS.get_cmdline_user_args()
+
+
 func _build_camera() -> void:
 	var cam: Dictionary = layout.camera
+	if is_phone():
+		var tc: Dictionary = cam.touch
+		cam.fov = tc.fov
+		layout.interact.focus_distance = tc.focus_distance
+		cam.bounds_z = Vector2(cam.bounds_z[0] + tc.bounds_z_add[0], cam.bounds_z[1] + tc.bounds_z_add[1])
 	camera = Camera3D.new()
 	camera.fov = cam.fov  # Camera3D 默认 KEEP_HEIGHT，fov 即竖直视场角，与设计稿一致
 	camera.near = 0.5

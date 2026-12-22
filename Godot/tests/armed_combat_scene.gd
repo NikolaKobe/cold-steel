@@ -511,6 +511,7 @@ func _reactions() -> void:
 	_check(run.player.hp <= 0.0 and not motion.ready_to_draw, "Classic display activated a 3D death pose")
 
 func _test() -> void:
+	preload("res://tests/test_saves.gd").isolate("armed_combat_scene")
 	if DisplayServer.get_name() == "headless":
 		push_error("Use the desktop renderer for armed combat checks")
 		quit(1)

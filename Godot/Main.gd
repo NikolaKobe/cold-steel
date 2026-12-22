@@ -83,12 +83,14 @@ var battlefield := Battlefield.new()
 var hud := Node2D.new()
 var pc_title_art := Node2D.new()
 var pc_hub := PcHubUi.new()
-var city: Node3D = null   ## P6：局外 HD-2D 主城（hub_city.tscn），进入局外时实例化，开局时释放
+## 主城场景：蔓芭小镇。旧主城仍在，换回 "res://hub_city.tscn" 即可
+const CITY_SCENE := "res://town/town.tscn"
+var city: Node3D = null   ## P6：局外 HD-2D 主城，进入局外时实例化，开局时释放
 var hub_in_run := false
 var _hub_return_valid := false
 var _hub_return_pos := Vector3.ZERO
 var _hub_return_facing := "front"
-var pause_confirm_action := "" # ""=常规暂停, "city"=确认返回主城, "title"=确认结束游戏
+var pause_confirm_action := "" # ""=常规暂停, "city"=确认返回小镇, "title"=确认结束游戏
 var touch: Control = null
 var _touch_buy_hold := false   ## 手机买完东西后仍按住攻击键时，等松手再允许出刀
 var meta_msg := ""
@@ -251,7 +253,7 @@ func _physics_process(dt: float) -> void:
 	if run.mode == Run.Mode.PLAY and _keyboard_attack_pressed():
 		aim_point = run.player.pos + _keyboard_facing_dir(movement) * 240.0
 	var tap := Vector2(-1.0, -1.0)
-	var city_free: bool = run.mode == Run.Mode.META and city != null and city.focused == ""
+	var city_free: bool = run.mode == Run.Mode.META and city != null and city.focused == "" and not city.overlay_open()
 	if touch != null:
 		touch.ui_mode = run.mode != Run.Mode.PLAY and not city_free
 		touch.city_mode = city_free
@@ -411,7 +413,12 @@ func _physics_process(dt: float) -> void:
 		pc_hub.open(true)
 		entered_meta = true
 	if run.mode == Run.Mode.META and not entered_meta:
-		if city != null and city.focused == "":
+		if city != null and city.focused == "" and city.overlay_open():
+			city.drive = Vector2.ZERO
+			city.drive_run = false
+			if pause:
+				city.close_overlay()
+		elif city != null and city.focused == "":
 			# 城中自由行走：键盘移动 / 交互 / Q E 由主城自己处理；手机由触屏控件驱动。Esc / T / 返回键回标题
 			if touch != null:
 				city.drive = touch.move_vec
@@ -1752,7 +1759,7 @@ func _draw_crash_prompt() -> void:
 	_center("继续对局" if is_zh else "RESUME RUN", Vector2(CRASH_BTN_CONTINUE.get_center().x, CRASH_BTN_CONTINUE.position.y + 27), 16, CYAN if sel_c else TEXT)
 	hud.draw_rect(CRASH_BTN_ABANDON, Color(0.20, 0.11, 0.12, 0.95) if sel_a else Color(0.06, 0.08, 0.12, 0.92), true)
 	hud.draw_rect(CRASH_BTN_ABANDON, Color("#e4828b") if sel_a else EDGE, false, 2.0 if sel_a else 1.0)
-	_center("放弃并进主城" if is_zh else "ABANDON", Vector2(CRASH_BTN_ABANDON.get_center().x, CRASH_BTN_ABANDON.position.y + 27), 16, Color("#f0a0a6") if sel_a else TEXT)
+	_center("放弃并进小镇" if is_zh else "ABANDON", Vector2(CRASH_BTN_ABANDON.get_center().x, CRASH_BTN_ABANDON.position.y + 27), 16, Color("#f0a0a6") if sel_a else TEXT)
 
 func _draw_pc_options(shift_x: float, alpha: float) -> void:
 	var cx := PC_LOGO_RECT.get_center().x + shift_x
@@ -2000,9 +2007,9 @@ func _draw_results() -> void:
 	if run.ember_kept > 0:
 		_center("余烬 +%d  ·  现有 %d" % [run.ember_kept, run.meta.ember], Vector2(480, 362), 16, GOLD)
 	if touch != null:
-		_center("轻触返回主城", Vector2(480, 395), 21, CYAN)
+		_center("轻触返回小镇", Vector2(480, 395), 21, CYAN)
 	else:
-		_center("按 R / J 返回主城", Vector2(480, 395), 21, CYAN)
+		_center("按 R / J 返回小镇", Vector2(480, 395), 21, CYAN)
 
 func _draw_pause() -> void:
 	_overlay()
@@ -2010,7 +2017,7 @@ func _draw_pause() -> void:
 	if pause_confirm_action != "":
 		var to_city := pause_confirm_action == "city"
 		var accent := GOLD if to_city else Color("#f0a0a6")
-		_center("确认返回主城" if to_city else "确认结束游戏", Vector2(480, 234), 30, accent)
+		_center("确认返回蔓芭小镇" if to_city else "确认结束游戏", Vector2(480, 234), 30, accent)
 		_center("中途结束无法保留本局获取的奖励", Vector2(480, 286), 17, Color("#f0a0a6"))
 		var has_progress: bool = run.ember_gained > 0 or run.player.level > 1 or not run.player.inventory.is_empty()
 		var sub := "当前余烬 %d · Lv.%d · 道具 %d 件 将全部放弃" % [run.ember_gained, run.player.level, run.player.inventory.size()] \
@@ -2027,7 +2034,7 @@ func _draw_pause() -> void:
 	_center("暂停", Vector2(480, 234), 40, TEXT)
 	_center("轻触面板外继续" if touch != null else "按 P / Esc 继续  ·  Tab 角色主界面", Vector2(480, 270), 16, CYAN)
 	_panel(PAUSE_CITY_BUTTON, GOLD)
-	_center("返回主城" if touch != null else "返回主城（按 T）",
+	_center("返回小镇" if touch != null else "返回小镇（按 T）",
 		Vector2(480, PAUSE_CITY_BUTTON.position.y + 27), 19, GOLD)
 	_panel(PAUSE_END_BUTTON, Color("#e4828b"))
 	_center("结束游戏" if touch != null else "结束游戏（按 R）",
@@ -2051,9 +2058,10 @@ func _label(label: String, position: Vector2, size: int, color: Color) -> void:
 
 func _enter_city(tab: int) -> void:
 	if city == null:
-		city = (load("res://hub_city.tscn") as PackedScene).instantiate()
+		city = (load(CITY_SCENE) as PackedScene).instantiate()
 		city.set(&"ui_font", font)
 		city.point_activated.connect(_on_city_point)
+		city.panel_requested.connect(_on_city_panel)
 		add_child(city)
 	battlefield.visible = false
 	pc_hub.city_mode = true
@@ -2111,6 +2119,13 @@ func _on_city_point(id: String, tab: int) -> void:
 		run.start(randi())
 		return
 	city.focus_point(id)
+	pc_hub.open(false, tab)
+	pc_hub.visible = true
+
+
+## 主城里没有对应建筑的功能（传承、招式、区域），主角留在原地打开
+func _on_city_panel(tab: int) -> void:
+	city.focus_tab(maxi(tab, 0))
 	pc_hub.open(false, tab)
 	pc_hub.visible = true
 

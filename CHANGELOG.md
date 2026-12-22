@@ -1,5 +1,199 @@
 # 开发记录
 
+## 2026-12-22 蔓芭小镇接入正式主城
+
+- **主城换成蔓芭小镇**：标题进入、局后返回都到小镇；`Main.CITY_SCENE` 一处常量决定用哪个场景，旧主城 `hub_city.tscn` 保留。
+- **搬家**：`tests/town` → `town/`，植物与喷泉水的脚本、着色器、贴图 → `town/flora/`（PC 导出会排除 `tests/`）；植物样板场景仍在 `tests/flora2d`。
+- **回廊之门**：先打开「区域」页，选好再出发；传承、招式、区域从按钮或 Tab 打开，主角留在原地。
+- **小镇地图**：M 或按钮打开，Esc / 返回键只收起地图；纸上加了镇名。进镇时显示地名。
+- **手机**：按钮移到左上角并放大，摇杆、交互键、切换地点沿用。
+- **文字**：界面里的「主城」改为「小镇」；局外「地图」页签改名「区域」，局内仍是「地图」。README 与截图同步。
+- **进镇速度**：草坪位置只算一次，再次进镇的建场时间由约 0.84 秒降到约 0.56 秒。
+- **测试**：`hub_city_p6`、`hub_city_mobile`、`migration_smoke` 改按小镇流程检查；另用 `--export-pack` 导出 PC 资源包，从包里启动进镇正常。
+- **已知问题**：没有真机测试；首次进镇约停顿 1.2 秒（RTX 4080 SUPER 电脑实测）。
+
+## 2026-12-22 小镇手绘地图；测试不再读写玩家存档
+
+- **城镇地图**（`tests/town/town_map.gd`）：按 M 或点右下角「M 城镇地图」打开，是主角自己随手画的一张纸。红箭头是主角的位置和朝向；指着地标会圈出红圈，点一下直接过去；M / Esc 或点纸外收起。原来的「地图」按钮改名「区域」，内容不变。
+- **地图做法**：`art/hub-city/modular/town_map_art.py` 按布局数据画草稿（地名位置在 `map/labels.json`）→ 千问重画（`map/qwen_hand.png`）→ `town_map_finish.py` 收尾并核对对位。改了布局要按这三步重做。
+- **存档隔离**：`meta.gd` 的存档目录改为可替换（`Meta.save_dir`，默认仍是 `user://`）；新增 `tests/test_saves.gd`，`data_system_test.gd` 和 `hub_city_mobile.gd` 改在 `user://test_saves/` 下读写。
+- **`hub_city_mobile.gd`**：跟上标题页的存档槽选择，并检查手机镜头已放大。
+- **检查**：`data_system_test`、`hub_city_mobile`、`hub_city_walk`、`town_ui_test`（电脑和 `--touch`）、`town_capture --walk / --fade` 均 PASS；跑测试前后玩家存档和设置文件的 MD5 一致。
+- **其余 6 个启动主场景的旧测试也已隔离存档**：`armed_combat_scene`、`demon_heavy_shop_test`、`hub_city_p6`、`hub_idle_capture`、`migration_smoke`、`skeleton_soldier_scene`，全部跑通。
+- **顺带修好两个过时的测试**：`hub_city_p6` 的镜头落点按实际画面宽度计算（原来写死 960，16:9 下必失败）；`hub_idle_capture` 跟上标题页的存档槽选择。
+
+## 2026-12-22 手机版主城镜头放大
+
+- **问题**：手机和电脑共用同一视野，手机上主角太小。
+- **改动**：`hub_city.json` 新增 `camera.touch`，手机上视场由 22° 收到 14°，主角约放大 1.6 倍；机位和俯角不变，遮挡关系与电脑一致。`hub_city.gd` 的 `is_phone()` 判断手机（含手机浏览器，`--touch` 供自检），带触摸屏的电脑不受影响。正式主城和小镇预览都生效。
+- **面板**：开面板时主角大小与原来一致，不再二次推近。
+- **验证**：`data_system_test.gd`、`hub_city_walk.gd`、`town_capture.gd --walk`、`town_ui_test.gd` PASS；手机流程用跳过标题页的临时脚本检查通过。未在真机测试。
+- **已知问题**：`tests/hub_city_mobile.gd` 仍按旧标题流程编写，标题加入存档槽选择后第一步就失败（与本次改动无关）。
+
+## 2026-12-22 小镇预览：主角拨开草地
+
+- **新增**：主角脚下的草往左右两侧倒，走过的地方约 1.5 秒内弹回；`town.gd` 的 `_bend_lawn()` 把当前位置和最近 11 个足迹交给 `lawn.gdshader`，按整格像素倾斜。
+- **范围**：只影响草坪，花丛、灌木和小动物不会拨动草。
+- **验证**：`town_capture.gd --walk`、`--fade --preset=night`、`town_life_test.gd`、`flora2d_capture.gd`、`town_ui_test.gd` 均 PASS；GPU 每帧增加不超过约 0.03 ms（RTX 4080 SUPER，1080p）。
+
+## 2026-12-22 小镇预览：密铺草坪
+
+- **新增**：`tests/town/lawn.gdshader` + `lawn.gdshaderinc`，草坪由平铺贴图改为密铺的像素草簇；`town.gd` 的 `_build_lawn()` 按遮罩和地形铺草，避开房屋，每 8 米一块，不投影。
+- **做法来源**：参考 3DPixelArt_Tutorial_Vegetation（MIT，Copyright (c) 2026 Eduardo Schildt）的草地：草叶取地面色、按根部受光、滚动噪声风。贴图未使用，草叶图集由 `art/hub-city/modular/lawn_blades.py` 生成。
+- **改动**：地面草色改由 `lawn.gdshaderinc` 统一计算；移除原来零散的 `tuft_*` 草丛。
+- **验证**：`town_capture.gd --walk`、`--fade --preset=night`、`town_life_test.gd`、`flora2d_capture.gd`、`town_ui_test.gd` 均 PASS；1080p GPU 每帧增加约 0.03～0.12 ms（RTX 4080 SUPER）。
+
+## 2026-12-22 小镇预览：功能面板
+
+- **决定**：余烬祭坛、门前石碑、演武场暂不做模型，对应的传承、地图、招式改从界面打开。
+- **新增**：`tests/town/town_ui.gd` 复用 `pc_hub_ui.gd` 的六个页签；按 Tab 或点右下角按钮随处打开，主角留在原地。工坊、告示板、藏经阁走近按 J 打开对应页签，回廊之门打开地图页。
+- **存档**：预览只读真实存档，点亮传承不写回文件；「进入回廊」在预览里只给提示，不开局。
+- **Q / E**：只在四处有建筑的地标间移动。
+- **验证**：新增 `tests/town_ui_test.gd`；与 `town_capture.gd --walk`、`--fade --preset=night`、`town_life_test.gd`、`flora2d_capture.gd` 均 PASS。
+
+## 2026-12-22 小镇预览：减面
+
+- **看不见的面**：新增 `slim.py`，导出时从俯视镜头可能的方向试射，删掉一条都射不出去的面（木梁贴墙的背面、石块侧面等）；高层房屋每栋约减三成。
+- **影子简模**：房屋和较大部件另导出 `<名字>__sh`，只含墙芯、屋面底板和伸出墙面的构件，约为原面数的一成，只投影不显示；半透明淡出时沿用它。河岸仍用原模型投影。
+- **石缝**：房屋灰浆调暗，补回石块不再投下的细影。
+- **结果**（夜晚、1080p、关闭垂直同步、RTX 4080 SUPER）：广场 516 万 → 244 万三角面，绘制 8404 → 6026 次，GPU 4.31 → 4.01 ms；其余六处 GPU 减少 0.05～0.27 ms。
+- **验证**：`town_capture.gd --walk`、`--fade --preset=night`、`town_life_test.gd`、`flora2d_capture.gd` 均 PASS；同机位截图对比。
+- **已知问题**：白天受光的房屋石缝比原来略亮；手机和低端显卡未测。
+
+## 2026-12-22 小镇预览：桥头火盆
+
+- **新增**：12 只火盆，三座桥每头两只，立在路的两侧，给行人照路；黄昏和夜晚点燃，白天只有木炭。盆身为 Qwen 出图的 2D 面片，火焰为 12 帧像素序列帧（`fire_frames.py` 生成 `fx_fire.png`，`tests/town/fire.gdshader` 播放）。
+- **灯光**：火盆带会跳动的暖光和碰撞，并计入河面火光。
+- **摆放规则**（`town_river.py`）：桥头成对；主要街道离最近灯火超过 8 米且路边放得下时才补。目前街道补了 0 只。
+- **未改**：主角的水中倒影，试改后按要求恢复原样。
+- **验证**：`town_capture.gd --walk`、`--fade --preset=night`、`town_life_test.gd`、`flora2d_capture.gd` 均 PASS；夜晚 1080p 关闭垂直同步，GPU 每帧 2.9～4.3 ms（RTX 4080 SUPER）。
+- **已知问题**：夜晚广场约 516 万三角面，接入正式主城前需减面。
+
+## 2026-12-22 · 小镇预览：水面倒影、灯火粼粼、窗玻璃反光
+
+- **涉及文件**：`Godot/tests/town/river.gdshader`、`solid.gdshader`、`town.gd`、`occlusion_fade.gd`。
+- **行为变化**：水面用屏幕空间追踪倒映岸上景物；黄昏和夜晚，靠河且没被房子挡住的路灯在水上拉出碎金光带并随波明灭；窗玻璃映天色，斜光条随镜头滑动，三个时段各有配色（`GLASS`）。
+- **验证**：三时段截图目检；`town_capture.gd --walk`、`--fade`（夜晚）PASS，`town_life_test.gd`、`flora2d_capture.gd` PASS。
+- **性能**：1080p、RTX 4080 SUPER、关闭垂直同步，河边整帧白天 2.28 ms（最早的旧水面 2.20）、夜晚 3.54 ms（旧 3.45）。
+- **已知问题**：倒影只能映出画面里看得到的东西，画面外的房屋和屋檐底面映不出来；窗玻璃是按天色计算的效果，不映对面房屋；手机和低端显卡未测。正式主城未改。
+
+## 2026-12-22 · 小镇预览：河水重做（单着色器、沿河流动）
+
+- **涉及文件**：新增 `Godot/tests/town/river.gdshader`、`town_river.json`、`tests/town/tex/river_ctrl.png`、`water_noise.png`、`riverbed.png`，`tests/flora2d/tex/` 的 `rock_*`、`lily_*`；修改 `tests/town/town.gd`、`town.json`（小船抬高 0.1 米）、`tests/flora2d/flora2d_test.gd`。仓库外：新增 `art/hub-city/modular/town_river.py`，修改 `town_layout.py`、`flora2d/gen.py`、`pixelize.py`、`fix_import.py`。
+- **行为变化**：按 `2D高性能水面制作方法总结.md` 实现深度水色、河床折射、焦散、沿河流动（9 档流速、相邻档交叉淡化）、天空倒影、波光、岸线白边；三个时段各有水色（`WATER_LOOK`）；喷泉水盘用同一着色器的静水模式。河里新增 26 块石头、20 丛睡莲。修正小船舱底被水面盖住。
+- **验证**：`town_capture.gd` 三时段截图目检，`--walk`、`--fade` PASS；`town_life_test.gd`、`flora2d_capture.gd` PASS。
+- **性能**：1080p、RTX 4080 SUPER、关闭垂直同步：新水面整帧 2.44 ms，旧水面 2.42 ms，隐藏水面 2.36 ms。因此没有做文档里的 0.35 倍分辨率和隔帧复用。
+- **已知问题**：船和鸭子没有尾迹；手机和低端显卡未测。正式主城的水面未改。
+
+## 2026-12-22 · 小镇预览：生活气息（彩旗、长幡、雕像、摆件、小动物、炊烟）
+
+- **涉及文件**：新增 `Godot/tests/town/town_life.gd`、`town_life.json`、`town_life.glb`、`Godot/tests/town_life_test.gd`；修改 `tests/town/town.gd`、`tests/flora2d/flora2d_test.gd`、`tests/town_capture.gd`、`tests/flora2d/tex/`。仓库外：`art/hub-city/modular/town_life.py`（摆放）、`town_life_kit.py`（3D 部件）、`flora2d/gen.py`、`pixelize.py`。
+- **行为变化**：旗杆、幡架、石狮矮座为 3D；旗布、长幡、炊烟、鸽子、鸡、鸭、猫、蝴蝶为 8 帧 2D 序列；雕像、花瓮、花桶、果篮、粮袋为 Qwen 出图后像素化的 2D 面片。主角走近 2.3 米内整群鸽子飞走，约 9 秒后且主角离开 5 米外才落回。
+- **摆放规则**：石狮只守回廊之门，学者像立在藏经阁门前轴线上，石花瓮只成对放在地标门口和中央喷泉四角；民居门口只有粮袋、果篮和猫；彩旗只挂广场、主街和东西集市口。
+- **验证**：`town_life_test.gd` PASS（鸽群飞走并落回、鸭子不离开水面）；`town_capture.gd --walk`、`--fade` PASS。
+- **性能**：夜晚 `--bench`（1080p、RTX 4080 SUPER）GPU 每帧 5.4～6.3 ms，最多约 437 万三角；会移动的小动物不投影，否则所有路灯每帧重画阴影。
+- **已知问题**：骑士像、少女像贴图已生成但未摆放（骑士留给演武场）；草垛仍是棱角明显的 3D；手机和低端显卡未测。
+
+## 2026-12-22 · 小镇预览：阔叶树树冠改为下宽上窄
+
+- **原因**：叶团按前、中、后三排随机摆放，高处的大叶团会盖在低处叶团前面，不符合树的生长结构。
+- **涉及文件**：`Godot/tests/flora2d/flora2d_test.gd`（`broadleaf`）。
+- **行为变化**：树冠由下往上一圈圈搭，每层更窄、更靠里，下层叶团压住上层底边；顶层只用小叶团，扁长叶团只垫在底层后面。同一编号仍长成同一棵，但所有阔叶树的外形都变了；树干位置和碰撞不变，垂柳不变。
+- **验证**：三个时段截图目检；`town_capture.gd --fade` PASS，`flora2d_capture.gd` PASS；面片总数 15326 → 14634。
+
+## 2026-12-22 · 小镇预览：树的受光方向统一，保留叶团层次
+
+- **原因**：叶团贴图自带画死的左上高光，又被随机左右翻转，还互相投硬影，同一棵树上受光方向互相矛盾。
+- **涉及文件**：`Godot/tests/flora2d/flora_card.gdshader`、`flora2d_test.gd`、`tex/clump_*`；`art/hub-city/flora2d/pixelize.py`（仓库外）。
+- **行为变化**：叶团贴图去掉大块明暗，只留叶子细节，三种叶团笔触统一；非草丛植物不再左右翻转。树冠明暗由着色器按主光方向实时算：每个叶团按球体受光并分 4 档色阶，再叠加整棵树冠的明暗；后排叶团更暗；阴影在迎光一侧取样，避免叶团互投硬影；黄昏逆光时叶子透亮。阔叶树和垂柳都适用。
+- **验证**：白天、黄昏、夜晚截图目检；`town_capture.gd --fade` PASS，`flora2d_capture.gd` PASS；夜晚 `--bench` GPU 每帧 5.2～6.3 ms（1080p、RTX 4080 SUPER）。
+- **已知问题**：相邻的树仍会互相投影，树冠上可能出现大片影子；柏树、灌木和花仍用贴图自带的左上受光，黄昏时与主光不完全一致。
+
+## 2026-12-22 · 小镇预览：提亮夜晚
+
+- **原因**：夜晚月光从画面深处朝镜头照，主角和朝镜头的墙面都在背光里，环境光又弱，路灯以外几乎全黑。
+- **涉及文件**：`Godot/tests/town/town.gd`（`NIGHT`、`HERO_LIGHT`）；未改 `data/hub_city.json`。
+- **行为变化**：正式主城无变化。小镇夜晚的月光改从镜头左后方照来，环境光提亮为深蓝，暗角减弱；主角在夜晚和黄昏带一圈很弱的随身光（不投影）。小镇花箱面片在斜墙上向箱子中间对正。
+- **验证**：同机位六处对比，画面近黑像素占比由 13%～37% 降到 1%～9%，主角亮度由 8～57 升到 57～93（0～255，第 75 百分位）；`town_capture.gd` 夜晚 `--fade` PASS，`--bench` GPU 每帧 2.5～5.7 ms（1080p、RTX 4080 SUPER）。
+- **已知问题**：未在手机渲染器和低端显卡上测试；夜晚最多仍约 318 万三角。
+
+## 2026-12-22 · 小镇预览：窗台花、藤蔓、石缝草改为 2D 序列帧
+
+- **原因**：窗台花箱、墙上常春藤、河岸石缝藤草和摊位卷心菜仍是 3D 叶片，与地面的 2D 花草画风不一致。
+- **涉及文件**：`Godot/tests/town/`（`town_flora.json`、`bank_flora.json` 新增；`town_kit.glb`、`town_banks.glb` 重新导出；`town.gd`、`occlusion_fade.gd`）、`Godot/tests/flora2d/`（`box_*`、`ivy_*`、`creep_*`、`veg` 贴图新增；`flora_card.gdshader` 支持横排序列帧；`flora2d_test.gd`）；仓库外 `art/hub-city/modular/`（`houses_sample.py`、`town_props.py`、`town_kit.py`、`town_banks.py`）、`art/hub-city/flora2d/`（`pixelize.py`、`fix_import.py`）。
+- **行为变化**：正式主城无变化。模型只输出种植点，花草由 Godot 摆 8 帧循环的像素面片；花箱有红、粉、白三种花色，一户一种；房子淡出时花草一起淡。地面花草和树沿用原来的 2D 面片加逐帧整像素摆动。
+- **验证**：导出文件中不再有叶片和花瓣网格（`petal_*` 只剩摊位水果、告示板图钉和酒馆招牌）；`town_capture.gd` 的 `--fade`、`--walk`（20 条）PASS；`flora2d_capture.gd` PASS；GPU 每帧白天 2.1～5.5 ms、夜晚 2.5～8.0 ms（1080p、RTX 4080 SUPER）。
+- **已知问题**：`h_gable3_tall` 去掉藤叶后模型平移约 9 厘米，`town.json` 中的占地要到下次重跑布局才更新；常春藤仍保留细的 3D 藤茎。
+
+## 2026-12-22 · 修正披屋和老虎窗的瓦片贴图方向
+
+- **原因**：这两种屋面在部件内转了 90°，贴图横向仍按部件 x 轴计算，瓦片被拉成长条。
+- **涉及文件**：`Godot/tests/town/town_kit.glb`（重新导出）；仓库外 `art/hub-city/modular/houses_sample.py`。
+- **行为变化**：正式主城无变化。预览小镇的披屋、老虎窗瓦片与主屋顶一致；尺寸和碰撞不变。
+- **验证**：`town_kit.py` 导出退出码 0；`town_capture.gd` 截图目检，`--fade` PASS。
+- **已知问题**：`out/` 中较早的 Blender 出图仍是旧瓦片。
+
+## 2026-12-22 · 小镇预览：遮挡主角的建筑和树整体半透明
+
+- **原因**：原来在遮挡物上开圆洞露出主角，切断建筑轮廓，观感粗糙。
+- **涉及文件**：`Godot/tests/town/occlusion_fade.gd`、`ghost.gdshaderinc`（新增）；`town.gd`、`solid.gdshader`、`Godot/tests/flora2d/flora_card.gdshader`、`Godot/tests/town_capture.gd`（新增 `--fade` 检查）。
+- **行为变化**：正式主城无变化。镜头到主角的视线被哪栋房、哪棵树或摊位等大部件挡住，就整体 0.22 秒淡到 12% 不透明度，同时抹平贴图细节（免得瓦缝叠在后面的路和墙上），离开后 0.4 秒恢复；影子保留，不露出屋内结构，窗光同步变暗，透出的主角不受近景景深模糊。
+- **验证**：`town_capture.gd --fade` 八处位置淡出到位，离开后材质和节点全部复原；`--walk` 20 条路线全部走通；`flora2d_capture.gd` PASS；白天、夜晚截图目检。
+- **已知问题**：夜晚无路灯处主角仍偏暗；未在手机渲染器和低端显卡上测试。
+
+## 2026-12-22 · 小镇预览：连续驳岸与草坪补景
+
+- **原因**：驳岸用 4 米直段拼弯道，接缝错口、桥头露缝；草坪只有随机撒花，显得空旷。
+- **涉及文件**：`Godot/tests/town/`（`town_banks.glb` 新增；`town.json`、`mask.png`、`town_kit.glb`、`town.gd`、`solid.gdshader`）、`Godot/tests/flora2d/`（新增芦苇、卷心菜、向日葵、野草、虞美人和三种草丛贴图；`flora2d_test.gd`）；仓库外 `art/hub-city/modular/`（`town_banks.py` 新增；`town_layout.py`、`town_kit.py`）、`art/hub-city/flora2d/`（`gen.py`、`pixelize.py`、`fix_import.py`）。
+- **行为变化**：正式主城无变化。驳岸、水面遮罩、空气墙共用同一条岸线，石墙连续砌筑，只在桥头断开；新增河边土路、菜园、果树、后院、小花园、草垛、长椅和沿路沿岸野花；房屋由 66 栋变为 72 栋；遮挡镂空不再作用于河岸和离地 0.9 米以下的部分。改河道后须先跑 `town_layout.py` 再跑 `town_banks.py`。
+- **验证**：`town_capture.gd --walk` 20 条路线全部走通（含新增土路）；白天、黄昏、夜晚截图 PASS。可走范围内最大空地半径由 10.9 米降到 1.4 米（脚本按布局计算，不含小草丛）。1080p、RTX 4080 SUPER：GPU 每帧白天 2.1～4.8 ms，夜晚 2.5～8.1 ms；夜晚最多约 323 万三角、4361 次绘制。
+- **已知问题**：夜晚无路灯处偏暗；夜晚面数和绘制次数比上一版更高，低端显卡和手机未测；南侧部分街道仍会被前排房屋挡住，靠镂空显示主角。
+
+## 2026-12-22 · 河湾小镇预览场景
+
+- **原因**：主城要做成欧洲古典小镇，街道和房屋不能横平竖直；第一版单街加直河的布局仍像一条线，改为河湾老城加网状街道。
+- **涉及文件**：`Godot/tests/town/`（新增：`town.tscn/.gd`、`town.json`、`mask.png`、`town_kit.glb`、`ground.gdshader`、`solid.gdshader`、`tex/`）、`Godot/tests/town_capture.gd`（新增）；`Godot/tests/flora2d/`（随机组树、新树干 / 叶团 / 柏树 / 灌木贴图、遮挡镂空）；生成脚本在仓库外 `art/hub-city/modular/`（`town_kit.py`、`town_layout.py`）。
+- **行为变化**：正式主城无变化。预览场景可走范围约 156 × 92 米：66 栋房子（19 种房型节点 × 6 套配色）、13 条街、3 座桥、3 个广场和一处小天井；阔叶树和垂柳按种子随机组合；房屋和树挡住主角时，主角周围镂空。1 / 2 / 3 切换时段，Q / E 在地标间移动。
+- **验证**：`town_capture.gd --walk` 13 条街全部走通（含三座桥）；三个时段截图 PASS。1080p、RTX 4080 SUPER（同时有其他显卡任务）：GPU 每帧白天约 3.0～5.5 ms，夜晚约 3.6～7.7 ms（夜晚路灯投影，最多约 260 万三角面、3500 次绘制）。未测手机和低端显卡。
+- **已知问题**：未接入正式主城的交互和面板；祭坛、石碑、演武场只有位置没有模型；部分模型面朝向反了，暂用双面显示；66 栋里 37 栋是单层矮屋。
+
+## 2026-12-21 · 2D 植物与喷泉水序列帧测试场景
+
+- **原因**：3D 建模的花草树木观感差、面数高；按 HD-2D 常见做法改用 2D 面片，水流改用序列帧，先做小样看实机效果。
+- **涉及文件**：`Godot/tests/flora2d/`（新增：`flora2d_test.tscn/.gd`、`flora_card.gdshader`、`water_fx.gdshader`、`set.glb`、`tex/`）、`Godot/tests/flora2d_capture.gd`（新增）；素材脚本在仓库外 `art/hub-city/flora2d/`（`gen.py`、`pixelize.py`、`water_frames.py`、`bake_tint.py`、`export_scene.py`、`fix_import.py`）。
+- **行为变化**：正式主城无变化。测试场景继承 `hub_city.gd`，光照、镜头、主角与主城一致；含阔叶树、垂柳、薰衣草、绣球、雏菊和喷泉水柱 / 水花 / 涟漪（8 帧循环），32 纹素/米；植物按整纹素逐行摆动，花草按种类合批。1 / 2 / 3 切换时段，H 显示 / 隐藏 2D 层。
+- **验证**：`flora2d_capture.gd` 三个时段均 PASS，按键切换、行走碰撞实测正常。耗时（`--bench`，1080p、RTX 4080 SUPER）：各场景 GPU 每帧 1.8～4.7 ms，三轮之间波动大于 2D / 3D 树的差别，不能判定谁更快；未测手机和低端显卡。
+- **已知问题**：小样模型部分面朝向反了，测试场景暂时关闭背面剔除，正式入库前需统一；该目录会被未排除 `tests/*` 的导出预设打包。
+
+## 2026-12-21 · 去掉石块、木板上的假直缝（仅 Blender 出图）
+
+- **原因**：`ashlar`、`planks` 贴图自带砖缝和板缝，喷泉台面、路牌等单块构件直接铺用，表面出现多余直线；喷泉各层为十六边形，边缘过于平直。
+- **涉及文件**：`art/hub-city/modular/plain_tex.py`（新增）、`tex/stone_plain*.png`、`tex/wood_plain*.png`（新增）、`houses_sample.py`、`town_props.py`（均在仓库外美术目录）；`out/plaza.png`、`props.png`、`close.png` 重出。
+- **行为变化**：游戏无变化。单块石料、木料改用无缝贴图，缝只由几何体产生；喷泉和水井改为宽窄、高低略有差异的弧形石料；路牌改为边缘起伏的倒角木牌；每根木头取不同木纹。
+- **验证**：两个脚本经 `run_blender.ps1` 运行并目检出图。`riverside.png`、`town.png`、`street.png` 等其余图和 `town_props.blend` 尚未重出，仍是旧贴图。
+
+## 2026-12-21 · 河畔小镇部件与扩大布局预览（仅 Blender 出图）
+
+- **原因**：小样 v2 的花草是低面球团，显粗糙；主城只有一个街区，需要喷泉、路灯、桥等部件，并评估扩大后的布局。
+- **涉及文件**：`art/hub-city/modular/town_props.py`（新增）、`art/hub-city/modular/houses_sample.py`（均在仓库外美术目录）；`out/` 新增 `riverside.png`、`plaza.png`、`plants.png`、`props.png`、`town.png`、`props_stats.json`、`town_props.blend`。
+- **行为变化**：游戏无变化。花箱、常春藤改为带中脉折痕的叶片和五瓣花；新增喷泉、单双臂木柱路灯、石拱桥、驳岸、码头、水井、市集摊位、货车、告示板、路牌、长椅、栏杆、挂牌、花坛、盆花、绣球、薰衣草、草丛、芦苇、睡莲、阔叶树、垂柳等；布局预览为约 132 米宽、临河街加北侧 4 米高台地，共 20 栋房子。
+- **修复**：山墙灰泥为大三角面，整栋变形后盖住阁楼窗和斜撑，改为细分底面；`mathutils.noise` 每次启动 Blender 结果不同，改用固定公式 `drift()`，同一脚本可复现同一模型。
+- **验证**：两个脚本经 `run_blender.ps1` 退出码均为 0，目检出图。待办：垂柳约 2.4 万、阔叶树约 0.7 万三角，植物入库前需改叶片面片或减面；未做 Godot 实机、碰撞和三时段光影检查。
+
+## 2026-12-21 · 民居小样 v2：砖缝、塔楼嵌合、烟囱与接缝收口（仅 Blender 出图）
+
+- **原因**：小样 v1 的凸石与贴图砖缝错位，塔楼直接插进主楼像穿模，烟囱是方盒子，屋面与墙的相交处没有收口。
+- **涉及文件**：`art/hub-city/modular/houses_sample.py`（仓库外美术目录）；`out/` 新增 `detail_tower.png`、`detail_roof.png`。
+- **行为变化**：游戏无变化。石墙改为逐块几何石，墙、转角、塔楼统一 0.4 米一皮并错缝；塔心放在主楼墙角，主楼落在塔内的几何用 `carve()` 切除，圈梁与主楼楼板同高；烟囱改为八角收分石砌加陶管；屋面天沟、烟囱和老虎窗根部、披屋靠墙处增加铅皮收口条，侧翼降低一皮使屋脊收在主屋檐或屋脊以下。
+- **验证**：`run_blender.ps1` 退出码 0，目检街景、近景和两张接缝特写。待办：每栋约 1.6～2.2 万三角，入库前需减面；未做 Godot 实机、碰撞和三时段光影检查。
+
+## 2026-12-21 · 主城半木民居模块化小样（仅 Blender 出图，未接入游戏）
+
+- **原因**：现有 `kit.py` 建筑只有单个长方体墙芯加简单屋顶，观感像方盒子；验证能否用一套 3D 部件拼出结构相似、轮廓不同的欧式木屋。
+- **涉及文件**：`art/hub-city/modular/houses_sample.py`（新增，位于仓库外的美术目录），输出在 `art/hub-city/modular/out/`。
+- **行为变化**：游戏无变化。脚本按 2 米开间拼出 3 栋民居（山墙朝街加披屋、L 形加老虎窗、三层加矮翼和八角塔），拼好后整栋做连续变形（屋脊下垂、墙体微斜）；贴图复用 `hdtex/d80` 并按 P8/P9 色板重新着色。
+- **验证**：`run_blender.ps1` 退出码 0，目检街景、近景、部件表三张图。待办：面数为每栋约 1.2～1.9 万三角，入库前需减面；未做 Godot 实机、碰撞和三时段光影检查。
+
 ## 2026-12-21 · 修复主城主角紧贴灯杆/墙柱时头脸穿模被遮挡
 
 - **原因**：主城主角此前使用全向公告板（`BILLBOARD_ENABLED`）且 `hub_sprite_rim.gdshader` 沿全向镜头矩阵旋转；在 `24°` 俯角下角色绕脚底向画面深处（`-Z`）仰倒，身高 2 米的角色胸口后退约 `0.41m`、脸部后退约 `0.57m`、头顶后退约 `0.73m`，均大于主角胶囊碰撞半径 `0.35m`。因此主角紧贴路灯杆、石柱或墙面正前方时，虽然脚在前面，头和脸却穿进了身后垂直物件内部，导致灯杆劈脸、门柱断头。
