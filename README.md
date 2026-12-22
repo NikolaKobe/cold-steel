@@ -2,13 +2,13 @@
 
 [English](README.en.md) · [Godot 工程](Godot/project.godot) · [开发记录](CHANGELOG.md) · [MIT 许可](LICENSE)
 
-一款俯视角像素动作肉鸽。带着霜月太刀深入随机地牢，在战斗房、宝藏房和商店之间选择路线，挑战各层首领。鼠标出刀跟鼠标瞄准、键盘攻击（J / 空格 / K）朝角色当前面向出刀，在移动中衔接月斩、横抹和大劈剑气。PC 端新增 HD-2D 3D 主城，可自由行走并在工坊、祭坛、石碑、演武场与藏经阁间整备后踏入回廊。桌面用键鼠，手机用虚拟摇杆和「斩」「闪」两个按钮（靠近商品时「斩」会变成「购买」按钮），同一套工程还能导出 Android APK。
+一款俯视角像素动作肉鸽。带着霜月太刀深入随机地牢，在战斗房、宝藏房和商店之间选择路线，挑战各层首领。鼠标出刀跟鼠标瞄准、键盘攻击（J / 空格 / K）朝角色当前面向出刀，在移动中衔接月斩、横抹和大劈剑气。主城是 HD-2D 的蔓芭小镇，可自由行走，在工坊、告示板与藏经阁间整备，再从回廊之门选区域出发。桌面用键鼠，手机用虚拟摇杆和「斩」「闪」两个按钮（靠近商品时「斩」会变成「购买」按钮），同一套工程还能导出 Android APK。
 
 ## 游戏截图
 
-PC 端 HD-2D 3D 主城与六页签整备界面：
+蔓芭小镇（HD-2D 主城）与六页签整备界面：
 
-![HD-2D 主城黄昏广场](screenshots/hub-city.png)
+![蔓芭小镇黄昏广场](screenshots/hub-city.png)
 
 ![主城交互与六页签整备界面](screenshots/hub-city-ui.png)
 
@@ -58,7 +58,7 @@ godot --headless --path Godot --export-debug "Android" path/to/coldsteel.apk
 | 魔族重击四连 | 觉醒魔族后普攻变为重斩→横扫→突刺→坠月（跃起下砸），每段独立判定与命中帧；第四段落地收招刀不插地 | 同左，点击「斩」逐段衔接四连 |
 | 闪避与奔跑 | Shift 或 L（闪避）；Shift 长按转奔跑 | 右下「闪」按钮，按下冲刺，按住转奔跑 |
 | 蓄力剑气 | 按住 K 或鼠标右键（1 级解锁，蓄力期间锁方向禁移动） | 按住「蓄」按钮，满一秒松手放出加宽剑气 |
-| 主城整备（PC） | WASD 移动，Shift 奔跑，J/空格/回车交互，Q/E 切换交互点或页签，Esc 返回，T 直达传承，F 直接入廊 | — |
+| 主城整备（PC） | WASD 移动，Shift 奔跑，J/空格/回车交互，Q/E 切换地标或页签，M 小镇地图，Tab 整备面板，Esc 返回，标题页 T 直达传承，面板内 F 直接入廊 | — |
 | 选择奖励 | A / D 或左右方向键 | 左右轻触 |
 | 购买 | 靠近商品按 J | 靠近商品后右下角的「斩」变为「购买」按钮，按下购买（不再轻触商品购买） |
 | 暂停与恢复 | P 或 Esc | 右上角暂停键 |
@@ -79,7 +79,8 @@ godot --headless --path Godot --export-debug "Android" path/to/coldsteel.apk
 | 位置 | 当前职责 |
 | --- | --- |
 | [Main.gd](Godot/Main.gd) | 输入、界面、场景接线及 60 Hz 模拟调度。渲染上限为 60 FPS |
-| [hub_city.gd](Godot/hub_city.gd) / [pc_hub_ui.gd](Godot/pc_hub_ui.gd) | PC 端 HD-2D 3D 主城场景、交互镜头与六页签整备界面 |
+| [town/](Godot/town/) | 主城「蔓芭小镇」：场景、草坪、河水、植物、小动物、按钮与手绘地图 |
+| [hub_city.gd](Godot/hub_city.gd) / [pc_hub_ui.gd](Godot/pc_hub_ui.gd) | 主城基类（光照、镜头、行走、交互；旧主城仍可用）与六页签整备界面 |
 | [data_registry.gd](Godot/data_registry.gd) | 统一读取与校验 `Godot/data/*.json`（道具、怪物、招式、地牢主题、材质与主城配置） |
 | [run.gd](Godot/run.gd) / [dungeon.gd](Godot/dungeon.gd) | 战斗、敌人、房间生成、层主题、障碍物和门的连接 |
 | [battlefield.gd](Godot/battlefield.gd) | 房间整图、主题阻挡物、角色、武器和特效绘制 |

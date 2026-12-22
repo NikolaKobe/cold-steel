@@ -186,6 +186,11 @@ func _process(dt: float) -> void:
 	queue_redraw()
 
 
+## 局外这一页是选出发区域，局内是当前地牢的地图
+func _tab_name(i: int) -> String:
+	return "区域" if i == 3 and not in_run else TABS[i]
+
+
 func handle_wheel(dir: int) -> void:
 	if not visible:
 		return
@@ -1430,7 +1435,7 @@ func _draw_bottom_right_hints() -> void:
 	if in_run:
 		btns = [
 			[ACTION_RUN_PRIMARY_RECT, "J / 点击 确认", C_CYAN],
-			[ACTION_RUN_CITY_RECT, "T 返回主城", C_GOLD],
+			[ACTION_RUN_CITY_RECT, "T 返回小镇", C_GOLD],
 			[ACTION_RUN_END_RECT, "R 结束游戏", C_DEMON],
 			[ACTION_RUN_BACK_RECT, "ESC 返回战斗", C_MUTED],
 		]
@@ -1438,7 +1443,7 @@ func _draw_bottom_right_hints() -> void:
 		btns = [
 			[ACTION_PRIMARY_RECT, "J / 点击 确认", C_CYAN],
 			[ACTION_SECONDARY_RECT, "F 进入回廊", C_GOLD],
-			[ACTION_TERTIARY_RECT, ("返回主城" if touch_mode else "ESC 返回主城") if city_mode else "ESC 返回标题", C_MUTED],
+			[ACTION_TERTIARY_RECT, ("返回小镇" if touch_mode else "ESC 返回小镇") if city_mode else "ESC 返回标题", C_MUTED],
 		]
 	for b: Array in btns:
 		var r: Rect2 = b[0]
@@ -1464,11 +1469,11 @@ func _draw_bottom_tab_bar() -> void:
 			_draw_sheen_bar(r, C_GOLD, true)
 			draw_line(Vector2(r.position.x + 8, r.position.y + 1), Vector2(r.end.x - 8, r.position.y + 1), C_SHEEN_HI, 2.0)
 			draw_line(Vector2(r.position.x + 8, r.end.y - 1), Vector2(r.end.x - 8, r.end.y - 1), C_SHEEN_HI, 2.0)
-			_text_center(TABS[i], r.get_center() + Vector2(0, 6), 17, C_SHEEN_DARK)
+			_text_center(_tab_name(i), r.get_center() + Vector2(0, 6), 17, C_SHEEN_DARK)
 		else:
 			if hovered:
 				draw_rect(r, Color(0.14, 0.145, 0.19, 0.55))
-			_text_center(TABS[i], r.get_center() + Vector2(0, 6), 16, C_TEXT if hovered else C_MUTED)
+			_text_center(_tab_name(i), r.get_center() + Vector2(0, 6), 16, C_TEXT if hovered else C_MUTED)
 			if i < TABS.size() - 1:
 				draw_line(Vector2(r.end.x, r.position.y + 11), Vector2(r.end.x, r.end.y - 11),
 					Color(0.32, 0.34, 0.42, 0.55), 1.0)

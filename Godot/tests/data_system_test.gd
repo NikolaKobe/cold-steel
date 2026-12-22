@@ -53,6 +53,7 @@ func _test_soldier() -> void:
 		_check(hits == (0 if dodge else 1), "Soldier hits with dodge=%s: %d" % [dodge, hits])
 
 func _test() -> void:
+	preload("res://tests/test_saves.gd").isolate("data_system")
 	Data.reload()
 	var errors := Data.validate()
 	_check(errors.is_empty(), "DataRegistry validation failed: %s" % ", ".join(errors))

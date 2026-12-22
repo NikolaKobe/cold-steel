@@ -862,6 +862,12 @@ static func _load_hub_city() -> void:
 	camera["bounds_z"] = Vector2(cbz[0], cbz[1]) if cbz.size() == 2 else Vector2(camera.target_z, camera.target_z)
 	if camera.bounds_z.x > camera.bounds_z.y:
 		_errors.append("hub_city camera.bounds_z min > max")
+	var tc: Dictionary = cam.get("touch", {})      # 手机 / 触屏版的镜头改动
+	var tbz := _hub_vec(tc.get("bounds_z_add"), 2, "camera.touch.bounds_z_add")
+	camera["touch"] = {"fov": float(tc.get("fov", camera.fov)), "focus_distance": float(tc.get("focus_distance", camera.distance)),
+		"bounds_z_add": Vector2(tbz[0], tbz[1]) if tbz.size() == 2 else Vector2.ZERO}
+	if camera.touch.fov <= 0.0 or camera.touch.fov >= 90.0 or camera.touch.focus_distance <= 0.0:
+		_errors.append("hub_city camera.touch fov/focus_distance out of range")
 	var spawn := _hub_vec(root.get("spawn"), 2, "spawn")
 	var wb: Dictionary = root.get("walk_bounds", {})
 	var bx := _hub_vec(wb.get("x"), 2, "walk_bounds.x")

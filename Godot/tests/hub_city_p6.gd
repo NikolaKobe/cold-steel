@@ -1,7 +1,7 @@
 extends SceneTree
 ## P6 主城交互接入自检：从 Main 进入局外主城，全程用真实按键事件驱动。
 ## 逐个交互点：站到点上 → J 打开对应页签（面板可见、页签正确、镜头推近并把交互点放到 focus_screen 附近）→ Esc 收回；
-## 面板打开时 E 切页签，镜头跟到对应交互点；自由行走时 Q / E 快速移动；回廊之门 J 开局并释放主城；Esc 回标题。
+## 面板打开时 E 切页签，主角留在原地；自由行走时 Q / E 快速移动；Tab / 按钮原地开面板；M 小镇地图；回廊之门 J 选区域、F 开局并释放主城；Esc 回标题。
 ## 用法：Godot_v4.8-stable_win64_console.exe --path Godot --resolution 960x600 --script res://tests/hub_city_p6.gd -- [截图目录]
 ## （--headless 下只做逻辑检查，不截图）
 
@@ -51,6 +51,7 @@ func _cam_dist(city: Node3D) -> float:
 
 
 func _run() -> void:
+	preload("res://tests/test_saves.gd").isolate("hub_city_p6")
 	var args := OS.get_cmdline_user_args()
 	out = args[0] if args.size() > 0 else ""
 	if not out.is_empty():
@@ -85,7 +86,7 @@ func _run() -> void:
 		_check(absf(_cam_dist(city) - float(ir.focus_distance)) < 0.05, "%s camera pushed in" % pt.id)
 		var sp := cam.unproject_position(city.player.position + Vector3(0, 0.9, 0))
 		_check(absf(city.player.position.y - (city._ground_y(pos.x, pos.y))) < 0.15, "%s hero stands on the ground (y %.2f)" % [pt.id, city.player.position.y])
-		var fs: Vector2 = ir.focus_screen
+		var fs: Vector2 = ir.focus_screen + Vector2((root.get_visible_rect().size.x - 960.0) * 0.5, 0.0)   # 16:9 等更宽的画面里主角跟着右移
 		_check(sp.distance_to(fs) < 40.0, "%s lands near focus_screen (%s vs %s)" % [pt.id, sp.round(), fs])
 		print("point=%s tab=%d screen=%s" % [pt.id, pt.tab, sp.round()])
 		await _shot("p6_" + str(pt.id))
@@ -96,36 +97,59 @@ func _run() -> void:
 		_check(absf(_cam_dist(city) - float(layout.camera.distance)) < 0.05, "%s camera back to default" % pt.id)
 		_check(main.city != null and main.run.mode == Run.Mode.META, "%s Esc stays in city" % pt.id)
 
-	# 面板打开时 E 切到下一个页签，镜头跟到该页签的交互点
+	# 面板打开时 E 切到下一个页签，主角和镜头留在原地
 	var forge: Dictionary = city._point("forge")
 	city.place_player(forge.pos.x, forge.pos.y)
 	await _frames(3)
 	await _key(KEY_J)
-	await _frames(4)
-	await _key(KEY_E)
 	await _frames(int(ceil(float(ir.glide) * 60.0)) + 6)
+	var stay: Vector3 = city.player.position
+	await _key(KEY_E)
+	await _frames(10)
 	var want := posmod(int(forge.tab) + 1, 6)
 	_check(main.pc_hub.tab_index == want, "E switches tab to %d" % want)
-	var target := ""
-	for pt: Dictionary in layout.points:
-		if int(pt.tab) == want:
-			target = pt.id
-	_check(city.focused == target, "camera follows tab to %s (got %s)" % [target, city.focused])
+	_check(city.player.position.distance_to(stay) < 0.05, "hero stays while switching tabs")
 	await _key(KEY_ESCAPE)
 	await _frames(int(ceil(float(ir.glide) * 60.0)) + 6)
 
-	# 自由行走时 Q / E 按 order 快速移动
-	var order: Array = ir.order
-	var first: Dictionary = city._point(str(order[0]))
-	city.place_player(first.pos.x, first.pos.y)
-	await _frames(3)
-	for i in range(1, order.size()):
+	# Tab 在原地打开、再按关闭且不会立刻重开；右下角按钮打开指定页签
+	await _key(KEY_TAB)
+	await _frames(30)
+	_check(main.pc_hub.visible and city.focused == "ui" and not city.ui.bar.visible, "Tab opens panel in place")
+	await _key(KEY_TAB)
+	await _frames(30)
+	_check(not main.pc_hub.visible and city.focused == "" and city.ui.bar.visible, "Tab closes panel")
+	for i in city.ui.MENU.size():
+		(city.ui.bar.get_child(i + 1) as Button).pressed.emit()
+		await _frames(30)
+		_check(main.pc_hub.visible and main.pc_hub.tab_index == int(city.ui.MENU[i][1]), "button opens %s" % city.ui.MENU[i][0])
+		_check(city.player.position.distance_to(stay) < 0.3, "button keeps hero in place")
+		await _shot("p6_tab%d" % int(city.ui.MENU[i][1]))
+		await _key(KEY_ESCAPE)
+		await _frames(30)
+
+	# 小镇地图：M 打开，Esc 只收起地图、不回标题；开着时不能走动
+	await _key(KEY_M)
+	await _frames(4)
+	_check(city.overlay_open() and not main.pc_hub.visible, "M opens town map")
+	await _shot("p6_map")
+	await _key(KEY_J)
+	await _key(KEY_T)
+	_check(city.overlay_open() and not main.pc_hub.visible and main.run.mode == Run.Mode.META, "J and T do nothing under the map")
+	await _key(KEY_ESCAPE)
+	await _frames(20)
+	_check(not city.overlay_open() and main.city == city and main.run.mode == Run.Mode.META, "Esc closes the map and stays in town")
+	city.ui._travel_to("library")
+	await _frames(24)
+	_check(city.near_point.get("id", "") == "library", "map travels to library")
+
+	# 自由行走时 Q / E 在地标间移动
+	var seen := {}
+	for i in layout.points.size():
 		await _key(KEY_E)
-		var here := Vector2(city.player.position.x, city.player.position.z)
-		_check(here.distance_to(city._point(str(order[i])).pos) < 0.3, "E travels to %s" % order[i])
-	await _key(KEY_Q)
-	var back := Vector2(city.player.position.x, city.player.position.z)
-	_check(back.distance_to(city._point(str(order[order.size() - 2])).pos) < 0.3, "Q travels back")
+		await _frames(3)
+		seen[city.near_point.get("id", "")] = true
+	_check(seen.size() == layout.points.size() and not seen.has(""), "E visits every landmark (%s)" % [seen.keys()])
 	await _frames(40)
 	await _shot("p6_travel")
 
@@ -137,16 +161,21 @@ func _run() -> void:
 	main._enter_city(1)
 	await _frames(int(ceil(float(ir.glide) * 60.0)) + 6)
 	city = main.city
-	_check(city != null and city.focused == "altar" and main.pc_hub.visible and main.pc_hub.tab_index == 1, "title T enters city at altar")
+	_check(city != null and city.focused == "ui" and main.pc_hub.visible and main.pc_hub.tab_index == 1, "title T enters city with legacy open")
 	await _key(KEY_ESCAPE)
 	await _frames(int(ceil(float(ir.glide) * 60.0)) + 6)
 
-	# 回廊之门：J 直接开局，主城释放
+	# 回廊之门：J 打开区域页，F 开局，主城释放
 	var gate: Dictionary = city._point("gate")
 	city.place_player(gate.pos.x, gate.pos.y)
 	await _frames(3)
 	var depart_pos: Vector3 = city.player.position
 	await _key(KEY_J)
+	await _frames(30)
+	_check(main.pc_hub.visible and main.pc_hub.tab_index == 3, "gate opens region tab")
+	await _shot("p6_gate")
+	depart_pos = city.player.position
+	await _key(KEY_F)
 	await _frames(4)
 	_check(main.city == null, "gate frees city")
 	_check(main.run.mode == Run.Mode.PLAY, "gate starts run (mode %d)" % main.run.mode)
@@ -189,7 +218,7 @@ func _run() -> void:
 
 	# 中途暂停：取消返回主城保留本局进度；确认返回主城放弃本局奖励并回到出发前位置
 	if city != null:
-		var altar2: Dictionary = city._point("altar")
+		var altar2: Dictionary = city._point("board")
 		city.place_player(altar2.pos.x, altar2.pos.y)
 		await _frames(3)
 		var altar_depart: Vector3 = city.player.position

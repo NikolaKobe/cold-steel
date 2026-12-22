@@ -5,8 +5,9 @@ extends RefCounted
 
 const Data = preload("res://data_registry.gd")
 const MAX_SLOTS := 3
-const LEGACY_SAVE_PATH := "user://coldsteel_meta.json"
-const SAVE_PATH := "user://coldsteel_slot_1.json"
+const LEGACY_SAVE_NAME := "coldsteel_meta.json"
+
+static var save_dir := "user://"  ## 存档目录；自动测试会先换成专用目录（tests/test_saves.gd）
 
 var slot := 0
 var ember := 0
@@ -107,14 +108,17 @@ func _init(p_slot := 0) -> void:
 	load_meta()
 
 static func slot_path(slot_idx: int) -> String:
-	return "user://coldsteel_slot_%d.json" % (clampi(slot_idx, 0, MAX_SLOTS - 1) + 1)
+	return save_dir.path_join("coldsteel_slot_%d.json" % (clampi(slot_idx, 0, MAX_SLOTS - 1) + 1))
+
+static func legacy_path() -> String:
+	return save_dir.path_join(LEGACY_SAVE_NAME)
 
 static func _read_slot_file(slot_idx: int) -> Dictionary:
 	flush_writes()
 	var path := slot_path(slot_idx)
 	if not FileAccess.file_exists(path):
-		if slot_idx == 0 and FileAccess.file_exists(LEGACY_SAVE_PATH):
-			path = LEGACY_SAVE_PATH
+		if slot_idx == 0 and FileAccess.file_exists(legacy_path()):
+			path = legacy_path()
 		else:
 			return {}
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -214,8 +218,8 @@ static func delete_slot(slot_idx: int) -> void:
 	var path := slot_path(idx)
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
-	if idx == 0 and FileAccess.file_exists(LEGACY_SAVE_PATH):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(LEGACY_SAVE_PATH))
+	if idx == 0 and FileAccess.file_exists(legacy_path()):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(legacy_path()))
 
 func current_path() -> String:
 	return slot_path(slot)
