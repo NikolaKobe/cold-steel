@@ -71,6 +71,21 @@ func clear_frame() -> void:
 	travel_step = 0
 	tap_pos = Vector2(-1.0, -1.0)
 
+## 血脉觉醒全屏动画期间清空所有手指状态，防止隐藏前的按住在动画结束后残留
+func reset_all() -> void:
+	_move_finger = -1
+	_aim_finger = -1
+	_dash_finger = -1
+	_charge_finger = -1
+	_knob = Vector2.ZERO
+	move_vec = Vector2.ZERO
+	aim_vec = Vector2.ZERO
+	charge_aim_vec = Vector2.ZERO
+	attack_held = false
+	dash_held = false
+	charge_held = false
+	clear_frame()
+
 
 func _process(_dt: float) -> void:
 	_knob = move_vec * PAD_RADIUS * 0.55

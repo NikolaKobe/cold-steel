@@ -1,5 +1,33 @@
 # 开发记录
 
+## 2026-12-22 修复血脉觉醒动画背景穿帮（v1.79，versionCode 80）
+
+- **问题**：v1.78 的两段觉醒动画把旧游戏截图 `screenshots/bloodstone-combat.png` 连同 HUD 一起烘焙进了整屏视频，播放时背景不是实时游戏画面，和当前房间/界面明显对不上。
+- **修复**：把每段动画拆成两层播放，背景不再进入视频：
+  - `assets/banner/awaken_{dragon,demon}_band.ogv`：只保留不透明横幅主体（黑底）；`Main.gd` 用 `ShaderMaterial` 按与视频一致的时间轴（`BRANCH_BANNER_TIMELINES`）把视频裁成动态横幅矩形（含横向展开、纵向开合）。
+  - `assets/banner/awaken_{dragon,demon}_fx.ogv`：只保留金色/猩红光边、飘浮火星、开场/退场斜斩与闪白，以 `blend_add` 加色叠加在实时画面上。
+  - 全屏压暗与暗角改由游戏内 `ColorRect` + 着色器实时完成（按血脉给暗红/暗金色调），所以背后始终是当前关卡画面、HUD 和实时渲染结果。
+  - 时间轴、画面风格与 v1.78 一致：魔族红眼特写→脸部定格，龙族左上龙首→闭眼脸部定格；两段同步播放，5.3 秒超时兜底，期间仍冻结游戏逻辑并屏蔽输入。
+- **验证**：`data_system_test`、`migration_smoke` PASS；实机检查脚本在桌面与 `--touch` 下均 PASS（两层视频同时播放、游戏时间冻结、播完恢复、触屏隐藏/恢复）；截图确认龙族/魔族横幅背后均为当前种子对应的实时房间画面与 HUD，而不是旧截图。
+- **构建 v1.79**：
+  - `apk/冷刃回廊.apk`：110,147,058 B，md5 `4dbac51d6a899b3e64d8f4f4f6698a37`，aapt2 确认 versionCode 80 / versionName 1.79；内含 `assets/assets/banner/awaken_{dragon,demon}_{band,fx}.ogv`，已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：185,864,256 B，md5 `516b8663867550cb73d92b2f2dcce63c`。
+
+## 2026-12-22 血脉觉醒全屏动画接入（v1.78，versionCode 79）
+
+- **龙族 / 魔族觉醒动画**：血脉气息达到阈值自动觉醒，或十级手动选择血脉时，全屏播放对应动画；播完自动恢复战斗。播放期间不推进游戏时间、锁住键盘与触屏输入，并暂时隐藏触屏按键。
+- **资源**：初版为 `assets/banner/awaken_dragon.ogv`、`awaken_demon.ogv`（960×600 / 60fps / 5.2 秒，Theora，无音频）；v1.79 已拆分为 `_band` / `_fx` 四个文件，见上。
+- **实现**：`run.gd` 新增 `branch_awakened(branch)` 信号；`Main.gd` 在独立 `CanvasLayer`（layer 40）上用 `VideoStreamPlayer` 播放，5.3 秒超时兜底，期间清掉旧的「血脉觉醒」文字横幅，结束后恢复触屏并吞掉按住的攻击输入；`touch_controls.gd` 新增 `reset_all()`。
+- **验证**：`data_system_test`、`migration_smoke` PASS；临时实机检查脚本（桌面与 `--touch`）确认两段动画均能播放、游戏时间冻结、播完恢复。
+- **构建 v1.78**：
+  - `apk/冷刃回廊.apk`：111,678,779 B，md5 `ae819daa8d507d85c818abec3dae4c5c`，aapt2 确认 versionCode 79 / versionName 1.78，已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：186,041,472 B，md5 `54fe206fbc0d3c385e465ac11518bcca`。
+
+## 2026-12-22 骷髅兵加入刷怪池 + 剑气绘制与命中判定统一（随 v1.79 一并提交）
+
+- **骷髅兵刷怪池**：`data/enemies.json` 的 `spawn_pool` 新增 `skeleton`（10 → 11 项），各层刷怪池上限改为 `[4, 5, 8, 9, 11]`；`tests/data_system_test.gd` 同步断言。
+- **剑气判定**：`run.gd` 与 `battlefield.gd` 共用同一套 12 段刀弧几何（`WAVE_ARC_STEPS`、`_wave_metrics`、刀弧多边形与扫掠采样），命中敌人/卵/弹幕改为新月形刀弧多边形与目标圆求交，并按飞行轨迹每 4 像素采样防止穿透；剑气视觉同步改为更亮的电光蓝多层刀弧（残弧、外辉光、白亮刀芯、碎光与出鞘爆点），使“看着打到了”和实际判定一致。
+
 ## 2026-12-22 蔓芭小镇接入正式主城
 
 - **主城换成蔓芭小镇**：标题进入、局后返回都到小镇；`Main.CITY_SCENE` 一处常量决定用哪个场景，旧主城 `hub_city.tscn` 保留。
