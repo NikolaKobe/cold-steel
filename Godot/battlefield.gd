@@ -269,11 +269,16 @@ func _refresh_armed_motion(dt: float) -> void:
 
 func _refresh_skeletons(dt: float) -> void:
 	if skeleton_squad == null:
-		if DisplayServer.get_name() == "headless" \
-			or not run.enemies.any(func(enemy: Run.Enemy) -> bool: return enemy.ai == "soldier"):
+		if DisplayServer.get_name() == "headless":
+			return
+		# 一出发就按刷怪池准备好，不等第一只骷髅出场
+		var expected := run.mode == Run.Mode.PLAY \
+			and Data.spawn_pool().any(func(type: int) -> bool: return Data.enemy(type).ai == "soldier")
+		if not expected and not run.enemies.any(func(enemy: Run.Enemy) -> bool: return enemy.ai == "soldier"):
 			return
 		skeleton_squad = SkeletonSquad.new()
 		add_child(skeleton_squad)
+		skeleton_squad.warm()
 	skeleton_squad.refresh(run, dt if run.mode == Run.Mode.PLAY else 0.0)
 
 func _refresh_side_run() -> void:

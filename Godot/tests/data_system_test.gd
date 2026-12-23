@@ -72,6 +72,7 @@ func _test() -> void:
 	_check(float(hub_city.post.get("max_radius_px", 0.0)) > 0.0 and hub_city.emit_energy.has("lantern"), "hub_city post / emit_energy params should load")
 	_check(str(hub_city.boxes[int(hub_city.box_ids.terrace)].top) == "cobble", "hub_city terrace top texture should be cobble")
 	_check(not hub_city.boxes[int(hub_city.box_ids.forge)].kit.is_empty(), "hub_city forge should be built from the P3 kit")
+	_check(Data.town_sky().looks.size() == 5 and Data.town_sky().preset_hours.has("dawn"), "town_sky looks / preset_hours should load")
 	var ps: Dictionary = hub_city.player_sprite
 	_check(ps.anims.has("idle") and ps.anims.has("walk") and ps.anims.has("run"), "hub_city player_sprite needs idle/walk/run anims")
 	_check(float(ps.run_speed) > float(ps.walk_speed) and float(ps.walk_speed) > 0.0, "hub_city run_speed should exceed walk_speed")
