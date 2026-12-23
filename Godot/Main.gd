@@ -94,6 +94,65 @@ var _hub_return_facing := "front"
 var pause_confirm_action := "" # ""=常规暂停, "city"=确认返回小镇, "title"=确认结束游戏
 var touch: Control = null
 var _touch_buy_hold := false   ## 手机买完东西后仍按住攻击键时，等松手再允许出刀
+## 血脉觉醒横幅（龙族 / 魔族）：band 只含不透明横幅主体（按时间轴用 shader 裁成动态矩形），
+## fx 只含叠加光效/火星/斜斩/闪白（加色混合），背景由游戏实时画面 + 本层暗角叠出，
+## 不再把游戏截图烘焙进视频。
+const BRANCH_BANNER_VIDEOS := {
+	1: {
+		"band": "res://assets/banner/awaken_dragon_band.ogv",
+		"fx": "res://assets/banner/awaken_dragon_fx.ogv",
+	},
+	2: {
+		"band": "res://assets/banner/awaken_demon_band.ogv",
+		"fx": "res://assets/banner/awaken_demon_fx.ogv",
+	},
+}
+## 与 tmp_demon_portrait/make_banner_layers.py 的时间轴一一对应（画面基准 1280x800）
+const BRANCH_BANNER_TIMELINES := {
+	1: {
+		"t_slit": 0.16, "t_w": 0.42, "t_open": 0.70, "t_hold": 1.02,
+		"t_face": 1.98, "t_out0": 4.36, "t_out1": 4.86,
+		"eh": 230.0, "fh": 420.0, "center": 400.0,
+		"tint": Color(0.16, 0.09, 0.02),
+	},
+	2: {
+		"t_slit": 0.16, "t_w": 0.42, "t_open": 0.68, "t_hold": 0.98,
+		"t_face": 1.84, "t_out0": 4.30, "t_out1": 4.78,
+		"eh": 150.0, "fh": 360.0, "center": 400.0,
+		"tint": Color(0.18, 0.03, 0.05),
+	},
+}
+const BRANCH_BANNER_TIMEOUT := 5.3
+const BRANCH_BANNER_DESIGN_H := 800.0
+const BRANCH_BANNER_MASK_SHADER := """shader_type canvas_item;
+uniform float active = 0.0;
+uniform vec4 band_rect = vec4(0.5, 0.5, 0.5, 0.5);
+void fragment() {
+	vec4 c = texture(TEXTURE, UV);
+	float e = 0.0016;
+	float mx = smoothstep(band_rect.x, band_rect.x + e, UV.x) * (1.0 - smoothstep(band_rect.z - e, band_rect.z, UV.x));
+	float my = smoothstep(band_rect.y, band_rect.y + e, UV.y) * (1.0 - smoothstep(band_rect.w - e, band_rect.w, UV.y));
+	c.a *= mx * my * active;
+	COLOR = c;
+}
+"""
+const BRANCH_BANNER_DIM_SHADER := """shader_type canvas_item;
+uniform float strength = 0.0;
+uniform vec4 tint : source_color = vec4(0.16, 0.04, 0.05, 1.0);
+void fragment() {
+	vec2 p = (UV - vec2(0.5)) * vec2(1.28, 0.92);
+	float d = length(p);
+	float k = mix(0.36, 1.0, smoothstep(0.24, 0.72, d));
+	COLOR = vec4(tint.rgb, clamp(k * strength, 0.0, 1.0));
+}
+"""
+var _branch_banner_layer: CanvasLayer = null
+var _branch_banner_dim: ColorRect = null
+var _branch_banner_dim_mat: ShaderMaterial = null
+var _branch_banners := {}
+var _branch_banner_active := false
+var _branch_banner_branch := 0
+var _branch_banner_time := 0.0
 var meta_msg := ""
 var boot_guard := 0.3
 ## 安卓系统返回键（project.godot 关了 quit_on_go_back）：标题页退出游戏，其余当作暂停 / 返回
@@ -171,6 +230,7 @@ func _ready() -> void:
 	battlefield.combat_feedback = combat_feedback
 	run.knockback_scale = combat_feedback.knockback_scale
 	run.material_hit.connect(combat_feedback.on_material_hit)
+	run.branch_awakened.connect(_on_run_branch_awakened)
 	add_child(battlefield)
 	pc_title_art.show_behind_parent = true
 	pc_title_art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -195,6 +255,7 @@ func _ready() -> void:
 		add_child(layer)
 		touch = TouchControls.new()
 		layer.add_child(touch)
+	_setup_branch_banners()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -236,6 +297,9 @@ func _register_keys(action: StringName, keys: Array) -> void:
 func _physics_process(dt: float) -> void:
 	if loading:
 		_back_requested = false
+		return
+	if _branch_banner_active:
+		_step_branch_banner(dt)
 		return
 	if Input.is_action_just_pressed(&"toggle_armed_motion"):
 		battlefield.armed_motion_enabled = not battlefield.armed_motion_enabled
@@ -524,6 +588,208 @@ func _physics_process(dt: float) -> void:
 		battlefield.update_walk_animation(previous_room_revision)
 
 
+func _on_run_branch_awakened(branch: int) -> void:
+	_start_branch_banner(branch)
+
+func _setup_branch_banners() -> void:
+	# 单独一层盖过 HUD 与触屏按键；视频期间 Main 暂停游戏逻辑并屏蔽输入。
+	# 子节点顺序：暗角/暗化层 -> 横幅主体层 -> 加色光效层，背后始终是游戏实时画面。
+	_branch_banner_layer = CanvasLayer.new()
+	_branch_banner_layer.layer = 40
+	add_child(_branch_banner_layer)
+	_branch_banner_dim = ColorRect.new()
+	_branch_banner_dim.position = Vector2.ZERO
+	_branch_banner_dim.size = SIZE
+	_branch_banner_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_branch_banner_dim.visible = false
+	var dim_shader := Shader.new()
+	dim_shader.code = BRANCH_BANNER_DIM_SHADER
+	_branch_banner_dim_mat = ShaderMaterial.new()
+	_branch_banner_dim_mat.shader = dim_shader
+	_branch_banner_dim.material = _branch_banner_dim_mat
+	_branch_banner_layer.add_child(_branch_banner_dim)
+	for branch in BRANCH_BANNER_VIDEOS:
+		var entry: Dictionary = BRANCH_BANNER_VIDEOS[branch]
+		var band_path: String = entry["band"]
+		var fx_path: String = entry["fx"]
+		if not ResourceLoader.exists(band_path) or not ResourceLoader.exists(fx_path):
+			push_warning("血脉觉醒动画缺失：" + band_path + " / " + fx_path)
+			continue
+		var band_stream := load(band_path)
+		var fx_stream := load(fx_path)
+		if band_stream == null or fx_stream == null:
+			continue
+		var band_player := VideoStreamPlayer.new()
+		band_player.stream = band_stream
+		band_player.expand = true
+		band_player.position = Vector2.ZERO
+		band_player.size = SIZE
+		band_player.visible = false
+		band_player.loop = false
+		band_player.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		band_player.finished.connect(_on_branch_banner_finished.bind(int(branch)))
+		var mask_shader := Shader.new()
+		mask_shader.code = BRANCH_BANNER_MASK_SHADER
+		var mask_mat := ShaderMaterial.new()
+		mask_mat.shader = mask_shader
+		mask_mat.set_shader_parameter("active", 0.0)
+		mask_mat.set_shader_parameter("band_rect", Vector4(0.5, 0.5, 0.5, 0.5))
+		band_player.material = mask_mat
+		_branch_banner_layer.add_child(band_player)
+		var fx_player := VideoStreamPlayer.new()
+		fx_player.stream = fx_stream
+		fx_player.expand = true
+		fx_player.position = Vector2.ZERO
+		fx_player.size = SIZE
+		fx_player.visible = false
+		fx_player.loop = false
+		fx_player.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var fx_shader := Shader.new()
+		fx_shader.code = "shader_type canvas_item;\nrender_mode blend_add;\nvoid fragment() { COLOR = texture(TEXTURE, UV); }\n"
+		var fx_mat := ShaderMaterial.new()
+		fx_mat.shader = fx_shader
+		fx_player.material = fx_mat
+		_branch_banner_layer.add_child(fx_player)
+		_branch_banners[int(branch)] = {
+			"band": band_player,
+			"fx": fx_player,
+			"mask": mask_mat,
+		}
+
+func _start_branch_banner(branch: int) -> void:
+	var state: Dictionary = _branch_banners.get(branch)
+	if state == null:
+		return
+	_branch_banner_active = true
+	_branch_banner_branch = branch
+	_branch_banner_time = 0.0
+	run.banner = ""
+	run.banner_time = 0.0
+	if touch != null:
+		touch.reset_all()
+		touch.visible = false
+	_touch_buy_hold = true
+	for b in _branch_banners:
+		var st: Dictionary = _branch_banners[b]
+		var on: bool = int(b) == branch
+		var bp: VideoStreamPlayer = st["band"]
+		var fp: VideoStreamPlayer = st["fx"]
+		bp.stop()
+		fp.stop()
+		bp.visible = on
+		fp.visible = on
+	var band_player: VideoStreamPlayer = state["band"]
+	var fx_player: VideoStreamPlayer = state["fx"]
+	_branch_banner_dim.visible = true
+	_update_branch_banner_layers()
+	band_player.play()
+	fx_player.play()
+	_update_branch_banner_layers()
+
+func _banner_ease_out_cubic(x: float) -> float:
+	x = clampf(x, 0.0, 1.0)
+	return 1.0 - pow(1.0 - x, 3.0)
+
+func _banner_ease_in_cubic(x: float) -> float:
+	x = clampf(x, 0.0, 1.0)
+	return x * x * x
+
+func _banner_ease_in_out_cubic(x: float) -> float:
+	x = clampf(x, 0.0, 1.0)
+	return 4.0 * x * x * x if x < 0.5 else 1.0 - pow(-2.0 * x + 2.0, 3.0) * 0.5
+
+func _banner_smoothstep(a: float, b: float, x: float) -> float:
+	if b == a:
+		return 1.0 if x >= b else 0.0
+	x = clampf((x - a) / (b - a), 0.0, 1.0)
+	return x * x * (3.0 - 2.0 * x)
+
+func _update_branch_banner_layers() -> void:
+	if not _branch_banner_active:
+		return
+	var state: Dictionary = _branch_banners.get(_branch_banner_branch)
+	var cfg: Dictionary = BRANCH_BANNER_TIMELINES.get(_branch_banner_branch)
+	if state == null or cfg == null:
+		return
+	var band_player: VideoStreamPlayer = state["band"]
+	var mask_mat: ShaderMaterial = state["mask"]
+	var t: float = maxf(0.0, band_player.get_stream_position())
+	var t_slit: float = cfg["t_slit"]
+	var t_w: float = cfg["t_w"]
+	var t_open: float = cfg["t_open"]
+	var t_hold: float = cfg["t_hold"]
+	var t_face: float = cfg["t_face"]
+	var t_out0: float = cfg["t_out0"]
+	var t_out1: float = cfg["t_out1"]
+	var pre: float = _banner_smoothstep(0.0, t_slit, t) if t < t_slit else 0.0
+	var wrel: float = _banner_ease_out_cubic((t - t_slit) / (t_w - t_slit))
+	var open_k: float = _banner_ease_out_cubic((t - t_slit) / (t_open - t_slit))
+	var h: float = 0.0
+	if t >= t_slit:
+		if t < t_hold:
+			h = float(cfg["eh"]) * open_k
+		elif t < t_face:
+			var zoom_k: float = _banner_ease_in_out_cubic((t - t_hold) / (t_face - t_hold))
+			h = float(cfg["eh"]) + (float(cfg["fh"]) - float(cfg["eh"])) * zoom_k
+		else:
+			h = float(cfg["fh"])
+		var close_k: float = _banner_ease_in_cubic((t - t_out0) / (t_out1 - t_out0))
+		h *= (1.0 - close_k)
+	var close_final: float = _banner_ease_in_cubic((t - t_out0) / (t_out1 - t_out0))
+	var presence: float = 0.0
+	if t >= t_slit:
+		presence = clampf(open_k * (1.0 - close_final), 0.0, 1.0)
+	var visible_band: bool = t >= t_slit and h >= 1.5
+	if visible_band:
+		var center_y: float = float(cfg["center"])
+		var top: float = (center_y - h * 0.5) / BRANCH_BANNER_DESIGN_H
+		var bottom: float = (center_y + h * 0.5) / BRANCH_BANNER_DESIGN_H
+		var half_w: float = 0.5 * wrel
+		mask_mat.set_shader_parameter("band_rect", Vector4(0.5 - half_w, top, 0.5 + half_w, bottom))
+		mask_mat.set_shader_parameter("active", 1.0)
+	else:
+		mask_mat.set_shader_parameter("active", 0.0)
+	var strength: float = clampf(presence * 0.78 + (pre if t < t_slit else 0.0) * 0.10, 0.0, 1.0)
+	_branch_banner_dim_mat.set_shader_parameter("tint", cfg["tint"])
+	_branch_banner_dim_mat.set_shader_parameter("strength", strength)
+
+func _step_branch_banner(dt: float) -> void:
+	_branch_banner_time += dt
+	_back_requested = false
+	if touch != null:
+		touch.clear_frame()
+	if _branch_banner_time >= BRANCH_BANNER_TIMEOUT:
+		_end_branch_banner()
+
+func _on_branch_banner_finished(branch: int) -> void:
+	if _branch_banner_active and branch == _branch_banner_branch:
+		_end_branch_banner()
+
+func _end_branch_banner() -> void:
+	if not _branch_banner_active:
+		return
+	var state: Dictionary = _branch_banners.get(_branch_banner_branch)
+	_branch_banner_active = false
+	_branch_banner_branch = 0
+	_branch_banner_time = 0.0
+	if state != null:
+		for key in ["band", "fx"]:
+			var player: VideoStreamPlayer = state[key]
+			if player != null:
+				player.stop()
+				player.visible = false
+		var mask_mat: ShaderMaterial = state["mask"]
+		mask_mat.set_shader_parameter("active", 0.0)
+	if _branch_banner_dim != null:
+		_branch_banner_dim_mat.set_shader_parameter("strength", 0.0)
+		_branch_banner_dim.visible = false
+	# 结束时如果手还按着攻击键，不让它立刻出刀
+	run.ui_confirm_latch = true
+	_touch_buy_hold = true
+	if touch != null:
+		touch.reset_all()
+		touch.visible = true
+
 func _sync_touch_buy_button() -> void:
 	if touch == null:
 		return
@@ -573,6 +839,10 @@ func _resolve_aim(dir: Vector2) -> Vector2:
 
 func _process(dt: float) -> void:
 	if loading:
+		return
+	if _branch_banner_active:
+		_update_branch_banner_layers()
+		hud.queue_redraw()
 		return
 	if meta_msg_time > 0.0:
 		meta_msg_time -= dt

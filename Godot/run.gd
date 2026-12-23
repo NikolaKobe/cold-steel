@@ -3,6 +3,7 @@ extends RefCounted
 signal notice(position: Vector2, message: String, color: Color)
 signal enemy_hit(enemy: Enemy, position: Vector2, direction: Vector2, armored: bool)
 signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, material_id: String, apply_hit_stop: bool)
+signal branch_awakened(branch: int)
 
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
@@ -38,6 +39,8 @@ const CHARGE_LUNGE_OFFSETS := [
 # 任一侧血脉气息达到该值就立即觉醒对应血脉
 const BREATH_THRESHOLD := 60.0
 const WAVE_RELEASE_PROGRESS := 0.30
+# 剑气刀弧分段数，必须与 battlefield.gd 的 WAVE_ARC_STEPS 一致（绘制与判定共用几何）
+const WAVE_ARC_STEPS := 12
 ## 手机端靠近商品后攻击键变为「购买」按钮；判定半径与地面商品图标大小匹配
 const SHOP_BUY_RADIUS := 46.0
 # 满蓄放出的居合斩沿用 v1.67 的独立判定时长（不跟随普攻第三式 2.03 秒的完整收招节奏）
@@ -1106,7 +1109,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			var count := 3 + dungeon.depth + rng.randi_range(0, 1)
 			var spawn_pool := Data.spawn_pool()
 			for i in count:
-				var pool_size: int = mini(spawn_pool.size(), [4, 5, 7, 8, 10][mini(dungeon.depth, 4)])
+				var pool_size: int = mini(spawn_pool.size(), [4, 5, 8, 9, 11][mini(dungeon.depth, 4)])
 				var type: EnemyType = spawn_pool[rng.randi_range(0, pool_size - 1)] as EnemyType
 				spawn_enemy(type, _spawn_position(player.pos, 170.0))
 		Dungeon.Kind.BOSS:
@@ -1644,10 +1647,92 @@ func _update_bullets(dt: float) -> void:
 			hurt_player(bullet.damage)
 			bullets.remove_at(i)
 
+func _wave_metrics(wave: Shot, pos_override: Variant = null) -> Dictionary:
+	# 与 battlefield._wave_metrics 相同的刀弧参数：中心、半径、张角、厚度
+	var speed := wave.velocity.length()
+	if speed < 1.0:
+		return {}
+	var dir := wave.velocity / speed
+	var age := 1.0 - clampf(wave.life / maxf(wave.max_life, 0.001), 0.0, 1.0)
+	var grow := lerpf(0.72, 1.0, ease(clampf(age * 2.6, 0.0, 1.0), 0.4))
+	var radius := 44.0 * grow * wave.width
+	var span := 1.12 + 0.10 * grow
+	var girth := clampf(0.80 + 0.20 * wave.width, 0.8, 1.5)
+	var thickness := 19.0 * girth
+	var pos: Vector2 = wave.pos
+	if pos_override != null:
+		pos = pos_override
+	return {
+		"angle": dir.angle(),
+		"radius": radius,
+		"span": span,
+		"thickness": thickness,
+		"center": pos - dir * radius * 0.84,
+	}
+
+
+func _wave_polygon(metrics: Dictionary) -> PackedVector2Array:
+	# 新月形刀弧的闭合轮廓：外弧半径 R、内弧 R - 厚度×收尖系数，和主刀弧的可见范围一致
+	var outer := PackedVector2Array()
+	var inner := PackedVector2Array()
+	var angle: float = metrics.angle
+	var radius: float = metrics.radius
+	var span: float = metrics.span
+	var thickness: float = metrics.thickness
+	var center: Vector2 = metrics.center
+	for i in range(WAVE_ARC_STEPS + 1):
+		var k := float(i) / float(WAVE_ARC_STEPS)
+		var theta := -span + 2.0 * span * k
+		var taper := sin(PI * k)
+		var axis := Vector2.from_angle(angle + theta)
+		outer.append(center + axis * radius)
+		inner.append(center + axis * (radius - thickness * taper))
+	var poly := PackedVector2Array()
+	poly.append_array(outer)
+	for i in range(WAVE_ARC_STEPS - 1, 0, -1):
+		poly.append(inner[i])
+	return poly
+
+
+func _point_segment_dist_sq(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var denom := ab.length_squared()
+	if denom <= 0.000001:
+		return p.distance_squared_to(a)
+	var t := clampf((p - a).dot(ab) / denom, 0.0, 1.0)
+	return p.distance_squared_to(a + ab * t)
+
+
+func _arc_polygon_touches_circle(poly: PackedVector2Array, point: Vector2, circle_radius: float) -> bool:
+	# 圆与刀弧多边形相交：圆心落在弧面内，或刀弧边缘离圆心不超过目标判定半径
+	if Geometry2D.is_point_in_polygon(point, poly):
+		return true
+	var r2 := circle_radius * circle_radius
+	var n := poly.size()
+	for i in n:
+		if _point_segment_dist_sq(point, poly[i], poly[(i + 1) % n]) <= r2:
+			return true
+	return false
+
+
+func _wave_sweep_polygons(wave: Shot, from_pos: Vector2) -> Array[PackedVector2Array]:
+	# 剑气一帧要飞 7~10 像素，按轨迹每 4 像素采样一次，避免薄刀弧从目标身上“跳过去”
+	var polys: Array[PackedVector2Array] = []
+	var travel := from_pos.distance_to(wave.pos)
+	var samples := clampi(ceili(travel / 4.0), 1, 8)
+	for s in range(0, samples + 1):
+		var sample_pos := from_pos.lerp(wave.pos, float(s) / float(samples))
+		var metrics := _wave_metrics(wave, sample_pos)
+		if not metrics.is_empty():
+			polys.append(_wave_polygon(metrics))
+	return polys
+
+
 func update_waves(dt: float) -> void:
 	for i in range(waves.size() - 1, -1, -1):
 		var wave := waves[i]
 		var heading := wave.velocity.normalized()
+		var prev_pos := wave.pos
 		# 剑气出手最快，随后边飞边散，收尾时几乎悬停再消失。
 		wave.velocity = wave.velocity.move_toward(heading * 420.0, 480.0 * dt)
 		if not _step_shot(wave, dt):
@@ -1655,25 +1740,47 @@ func update_waves(dt: float) -> void:
 				material_hit.emit(wave, wave.pos, -heading, Data.theme_wall_material(dungeon.theme), false)
 			waves.remove_at(i)
 			continue
+		var sweep := _wave_sweep_polygons(wave, prev_pos)
+		if sweep.is_empty():
+			continue
 		for bullet in bullets:
-			if bullet.pos.distance_to(wave.pos) < 26.0:
-				bullet.life = 0.0
+			if bullet.life <= 0.0:
+				continue
+			for poly in sweep:
+				if _arc_polygon_touches_circle(poly, bullet.pos, 4.0):
+					bullet.life = 0.0
+					break
 		for enemy in enemies:
-			if enemy.hp > 0.0 and enemy not in wave.hits \
-					and enemy.pos.distance_to(wave.pos) <= 28.0 * sqrt(wave.width) + _hurt_radius(enemy):
-				wave.hits.append(enemy)
-				var allow_stop: bool = not wave.hit_stopped
-				wave.hit_stopped = true
-				damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false, not wave.charged, allow_stop)
-				if wave.charged and not wave.breath_done and wave.hits.size() >= 3:
-					wave.breath_done = true
-					add_breath(2.0, 0.0)
+			if enemy.hp <= 0.0 or enemy in wave.hits:
+				continue
+			var hurt_radius := _hurt_radius(enemy)
+			var touched := false
+			for poly in sweep:
+				if _arc_polygon_touches_circle(poly, enemy.pos, hurt_radius):
+					touched = true
+					break
+			if not touched:
+				continue
+			wave.hits.append(enemy)
+			var allow_stop: bool = not wave.hit_stopped
+			wave.hit_stopped = true
+			damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false, not wave.charged, allow_stop)
+			if wave.charged and not wave.breath_done and wave.hits.size() >= 3:
+				wave.breath_done = true
+				add_breath(2.0, 0.0)
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
-			if egg.broken or egg in wave.egg_hits \
-					or egg.pos.distance_to(wave.pos) > 22.0 * sqrt(wave.width) + egg.radius:
+			if egg.broken or egg in wave.egg_hits:
+				continue
+			var egg_touched := false
+			for poly in sweep:
+				if _arc_polygon_touches_circle(poly, egg.pos, maxf(egg.radius, 2.0)):
+					egg_touched = true
+					break
+			if not egg_touched:
 				continue
 			wave.egg_hits.append(egg)
 			_damage_egg(egg, heading)
+
 
 func hurt_player(damage: float) -> void:
 	if player.invulnerable > 0.0 or player.hp <= 0.0:
@@ -1822,6 +1929,7 @@ func _take_branch(choice: int, auto := false) -> void:
 	else:
 		_set_banner("血脉觉醒 · " + name_text, 2.6)
 	notice.emit(player.pos, "血脉觉醒", Color(1.0, 0.86, 0.52))
+	branch_awakened.emit(choice)
 
 # 十级之后每升一级按血脉长一点：龙族蓄力更快、剑气更宽；魔族更快（攻速成长靠局外「狂血」）
 func _apply_branch_growth() -> void:

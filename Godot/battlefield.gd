@@ -126,6 +126,8 @@ const SPIDER_WINDUP_TIME := 4.0 / 12.0
 const SPIDER_ATTACK_TIME := 6.0 / 12.0
 # 剑气整体不透明度（恢复 100%）
 const WAVE_OPACITY := 1.0
+# 剑气刀弧的分段数：绘制与判定共用同一组折线顶点，保证“看到哪里打到哪里”
+const WAVE_ARC_STEPS := 12
 # 剑气离刃后的渐入时长（秒）
 const WAVE_FADE_IN := 0.14
 const FLOOR_COLORS := [Color("#201a2d"), Color("#172421"), Color("#27231e"),
@@ -441,66 +443,104 @@ func _draw() -> void:
 		var position: Vector2 = message.pos - Vector2(0, 22 + message.age * 30)
 		_caption(message.text, position, color, 16)
 
-func _draw_wave(wave: Run.Shot) -> void:
+func _wave_metrics(wave: Run.Shot, pos_override: Variant = null) -> Dictionary:
+	# 剑气绘制与命中判定共用的几何参数：改这里两边一起变，避免视觉和判定脱节
 	var speed := wave.velocity.length()
 	if speed < 1.0:
-		return
+		return {}
 	var dir := wave.velocity / speed
-	var angle := dir.angle()
 	var age := 1.0 - clampf(wave.life / maxf(wave.max_life, 0.001), 0.0, 1.0)
-	var fade_in := smoothstep(0.0, WAVE_FADE_IN, age)
-	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * fade_in * WAVE_OPACITY
-	if fade <= 0.01:
-		return
-	var blood: bool = run.player.branch != 0
-	var tint: Color = wave.color if blood else wave.color.lerp(Color("#4fd7ff"), 0.55)
 	var grow := lerpf(0.72, 1.0, ease(clampf(age * 2.6, 0.0, 1.0), 0.4))
 	var radius := 44.0 * grow * wave.width
 	var span := 1.12 + 0.10 * grow
 	var girth := clampf(0.80 + 0.20 * wave.width, 0.8, 1.5)
-	var center := wave.pos - dir * radius * 0.84
-	# 拖尾只留一片，靠透明度做残影
-	_blade_petal(center - dir * 13.0, radius * 0.95, angle, span * 0.88, tint,
-		fade * 0.13, 12.0)
-	# 外层辉光
-	_blade_petal(center, radius + 4.0, angle, span * 1.04, tint, fade * 0.22, 30.0 * girth)
-	# 主体：内缘、亮脊、外缘三层羽化，边缘透明度平滑收至 0
-	_blade_petal(center, radius, angle, span, tint, fade, 19.0 * girth)
-	# 飞散碎光
-	for i in 4:
-		var spark_angle := angle + (float(i) - 1.5) * span * 0.46 + sin(age * 11.0 + float(i)) * 0.10
-		var out := radius + sin(age * 13.0 + float(i) * 1.7) * 6.0
-		var dot := center + Vector2.from_angle(spark_angle) * out
-		draw_circle(dot, 1.4 + 0.6 * absf(sin(age * 9.0 + float(i))),
-			Color(1.0, 1.0, 1.0, 0.45 * fade), true, -1.0, true)
-	# 出鞘瞬间的爆点
-	if age < 0.10:
+	var thickness := 19.0 * girth
+	var pos: Vector2 = wave.pos
+	if pos_override != null:
+		pos = pos_override
+	var center := pos - dir * radius * 0.84
+	return {
+		"speed": speed,
+		"dir": dir,
+		"angle": dir.angle(),
+		"age": age,
+		"fade_in": smoothstep(0.0, WAVE_FADE_IN, age),
+		"radius": radius,
+		"span": span,
+		"girth": girth,
+		"thickness": thickness,
+		"center": center,
+	}
+
+
+func _draw_wave(wave: Run.Shot) -> void:
+	var m := _wave_metrics(wave)
+	if m.is_empty():
+		return
+	var age: float = m.age
+	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * float(m.fade_in) * WAVE_OPACITY
+	if fade <= 0.01:
+		return
+	var blood: bool = run.player.branch != 0
+	var tint: Color = wave.color if blood else wave.color.lerp(Color("#2aa8ff"), 0.78)
+	var dir: Vector2 = m.dir
+	var side := dir.orthogonal()
+	var angle: float = m.angle
+	var radius: float = m.radius
+	var span: float = m.span
+	var thickness: float = m.thickness
+	var center: Vector2 = m.center
+	# 外层柔光：加色感靠低透明度亮色叠出来，不画硬描边
+	_blade_petal(center, radius + 5.0, angle, span * 1.04, tint, fade * 0.15, thickness * 1.85, 0.30)
+	_blade_petal(center, radius + 2.0, angle, span * 1.01, tint, fade * 0.22, thickness * 1.35, 0.42)
+	# 主弧后方的两道断续残弧：不参与判定，只做甩尾和层次
+	_blade_petal(center - dir * 13.0 + side * 2.0, radius * 0.86, angle + 0.035,
+		span * 0.68, tint, fade * 0.25, thickness * 0.48, 0.50)
+	_blade_petal(center - dir * 24.0 - side * 3.0, radius * 0.67, angle - 0.04,
+		span * 0.52, tint, fade * 0.17, thickness * 0.34, 0.55)
+	# 主体：电光蓝刀弧，内缘深、外缘亮
+	_blade_petal(center, radius, angle, span, tint, fade * 0.92, thickness, 0.16)
+	# 高亮刀芯：贴着外缘的一道窄白亮弧，对应判定区域的最前缘
+	_blade_petal(center, radius - 0.5, angle, span * 0.90, tint.lerp(Color.WHITE, 0.48),
+		fade * 0.86, thickness * 0.38, 0.72)
+	# 脱离刀弧的碎光：每颗有独立生命周期，边外飘边淡出
+	for i in 5:
+		var cyc := fposmod(age * 1.55 + float(i) * 0.19, 1.0)
+		var t := -span * 0.88 + 1.76 * span * float(i) / 4.0
+		var out := radius + 2.0 + cyc * 24.0
+		var dot := center + Vector2.from_angle(angle + t) * out - dir * (cyc * 6.0)
+		var a := sin(PI * cyc) * fade * 0.62
+		if a > 0.03:
+			draw_circle(dot, 1.2 + 0.8 * sin(PI * cyc), Color(1.0, 1.0, 1.0, a), true, -1.0, true)
+	# 出鞘瞬间的柔边爆点
+	if age < 0.12:
 		var burst := center + dir * radius
-		var strength := 1.0 - age / 0.10
-		draw_circle(burst, 7.0 * strength + 3.0, Color(tint, 0.30 * strength * WAVE_OPACITY), true, -1.0, true)
-		draw_circle(burst, 3.0 * strength + 1.0, Color(1.0, 1.0, 1.0, 0.75 * strength * WAVE_OPACITY), true, -1.0, true)
+		var strength := 1.0 - age / 0.12
+		draw_circle(burst, 7.0 * strength + 3.0, Color(tint, 0.28 * strength * WAVE_OPACITY), true, -1.0, true)
+		draw_circle(burst, 3.0 * strength + 1.0, Color(1.0, 1.0, 1.0, 0.72 * strength * WAVE_OPACITY), true, -1.0, true)
+
 
 func _blade_petal(center: Vector2, radius: float, angle: float, span: float,
-		tint: Color, strength: float, thickness: float) -> void:
+		tint: Color, strength: float, thickness: float, ridge_light := 0.45) -> void:
 	# 沿弧拆成三层三角带：内缘透明 → 亮脊 → 外缘透明，两侧边缘羽化收尖
-	const STEPS := 10
 	var inner := PackedVector2Array()
 	var ridge := PackedVector2Array()
 	var outer := PackedVector2Array()
 	var shade := PackedFloat32Array()
-	for i in STEPS + 1:
-		var t := -span + 2.0 * span * float(i) / float(STEPS)
-		var taper := sin(PI * float(i) / float(STEPS))
+	for i in WAVE_ARC_STEPS + 1:
+		var k := float(i) / float(WAVE_ARC_STEPS)
+		var t := -span + 2.0 * span * k
+		var taper := sin(PI * k)
 		var axis := Vector2.from_angle(angle + t)
 		var half := thickness * taper * 0.5
 		inner.append(center + axis * (radius - half * 2.0))
 		ridge.append(center + axis * (radius - half))
 		outer.append(center + axis * radius)
-		shade.append(0.28 + 0.72 * sin(PI * float(i) / float(STEPS)))
-	var core := tint.lightened(0.45)
+		shade.append(0.28 + 0.72 * sin(PI * k))
+	var core := tint.lightened(ridge_light)
 	var clear_in := Color(tint, 0.0)
 	var clear_out := Color(tint, 0.0)
-	for i in STEPS:
+	for i in WAVE_ARC_STEPS:
 		var a0 := strength * shade[i]
 		var a1 := strength * shade[i + 1]
 		var r0 := Color(core, a0)
@@ -512,10 +552,12 @@ func _blade_petal(center: Vector2, radius: float, angle: float, span: float,
 		_draw_grad_tri(ridge[i], outer[i], outer[i + 1], r0, clear_out, clear_out)
 		_draw_grad_tri(ridge[i], outer[i + 1], ridge[i + 1], r0, clear_out, r1)
 
+
 func _draw_grad_tri(a: Vector2, b: Vector2, c: Vector2, ca: Color, cb: Color, cc: Color) -> void:
 	draw_primitive(PackedVector2Array([a, b, c]),
 		PackedColorArray([ca, cb, cc]),
 		PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]))
+
 
 func _draw_charge_bar() -> void:
 	# 蓄力条：画在人物脚下（影子和血怒条的位置），按住蓄力就出现，按 charge_time / CHARGE_TIME 填充，

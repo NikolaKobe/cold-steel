@@ -159,8 +159,8 @@
   ],
   "spawn_pool": [
     "corpse", "wisp", "corpse", "wisp",
-    "caster", "charger", "splitter", "guardian",
-    "charger", "guardian"
+    "caster", "charger", "skeleton", "splitter",
+    "guardian", "charger", "guardian"
   ],
   "boss_variants": [
     {
