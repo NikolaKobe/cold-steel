@@ -110,19 +110,19 @@ const BRANCH_BANNER_VIDEOS := {
 ## 与 tmp_demon_portrait/make_banner_layers.py 的时间轴一一对应（画面基准 1280x800）
 const BRANCH_BANNER_TIMELINES := {
 	1: {
-		"t_slit": 0.16, "t_w": 0.42, "t_open": 0.70, "t_hold": 1.02,
-		"t_face": 1.98, "t_out0": 4.36, "t_out1": 4.86,
+		"t_slit": 0.12, "t_w": 0.36, "t_open": 0.56, "t_hold": 0.82,
+		"t_face": 1.30, "t_out0": 3.24, "t_out1": 3.78,
 		"eh": 230.0, "fh": 420.0, "center": 400.0,
 		"tint": Color(0.16, 0.09, 0.02),
 	},
 	2: {
-		"t_slit": 0.16, "t_w": 0.42, "t_open": 0.68, "t_hold": 0.98,
-		"t_face": 1.84, "t_out0": 4.30, "t_out1": 4.78,
+		"t_slit": 0.12, "t_w": 0.36, "t_open": 0.56, "t_hold": 0.82,
+		"t_face": 1.30, "t_out0": 3.24, "t_out1": 3.78,
 		"eh": 150.0, "fh": 360.0, "center": 400.0,
 		"tint": Color(0.18, 0.03, 0.05),
 	},
 }
-const BRANCH_BANNER_TIMEOUT := 5.3
+const BRANCH_BANNER_TIMEOUT := 4.25
 const BRANCH_BANNER_DESIGN_H := 800.0
 const BRANCH_BANNER_MASK_SHADER := """shader_type canvas_item;
 uniform float active = 0.0;

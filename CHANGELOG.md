@@ -1,5 +1,30 @@
 # 开发记录
 
+## 2026-12-24 龙族血脉觉醒横幅睁眼与长睫毛精修并接入构建（v1.81，versionCode 82）
+
+- **龙族觉醒横幅（4.0 秒 / 60fps / 240 帧）**：
+  - 睁眼提前到横幅放大前的 0.40 秒开始，上眼睑从原闭眼睫毛线连续抬起；起势加入短交叉淡化，避免旧闭眼睫毛（左眼外尾）在切入净底板的第一帧突然变短；上一轮接入 v1.80 的素材仍是旧的 1.36 秒起势版本，本次已替换。
+  - 双眼完全睁开（约 1.70 秒）后虹膜周围才逐渐浮现淡金色微光；定格段沿用原垂眸视角。
+  - 睫毛采用原画风目标图 + 独立透明叠加层加长：右眼单条自然睫毛翼、左眼外眼角补回并带下挑睫毛尾；只露出眼裂范围内睫毛，不覆盖眉毛，修复右眼多黑线与左眼角缺角。
+- **游戏内同步**：重新生成 `Godot/assets/banner/awaken_{dragon,demon}_{band,fx}.ogv`（960×600 Theora 60fps；魔族内容不变）；`Main.gd` 的 4 秒时间轴与 `BRANCH_BANNER_TIMEOUT` 无需改动；导出预设版本升到 1.81。
+- **验证**：`data_system_test`、`migration_smoke`、`town_sky_test` 均 PASS；`tools/tmp_awaken_banner_check.gd` 在桌面与 `--touch` 下均 PASS，实机截图确认龙族横幅闭眼起势→睁眼→脸部定格与金光渐显正常；逐帧扫描 240 帧未见孤立跳帧。APK 解包核对四个 ogv 与工程资源 MD5 一致；EXE 内嵌 PCK 含最新横幅资源。
+- **构建 v1.81**：
+  - `apk/冷刃回廊.apk`：107,968,498 B，md5 `de668aa46006a2668f3a3881e31e5ef7`，aapt2 确认 versionCode 82 / versionName 1.81；使用既有 `--export-debug` + debug keystore 签名（环境无 release keystore），已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,372,216 B，md5 `5554c8cd77abe55c6737fa6dac092bf8`，文件版本 1.81.0.0，内嵌 PCK 已替换为新版龙族横幅。
+
+## 2026-12-23 血脉觉醒横幅改为 4 秒版并拉近龙族脸部特写 + 合并 GitHub PR #10（v1.80，versionCode 81）
+
+- **合并 GitHub 最新代码**：快进到 `origin/master` 的 `21202e6`（PR #10 `feature/town-polish-and-lore`，作者 Maxiia / MaxiiaSun），并入小镇昼夜、移轴虚焦、地形投影、黑场过渡与加载圈、骷髅/遮挡淡出预热、血石山剧情设定稿等更新；合并时仅 `CHANGELOG.md` 顶部条目冲突（保留双方记录），`Main.gd` 自动合并后同时保留横幅时间轴与场景过渡逻辑。
+- **龙族觉醒横幅（4.0 秒 / 60fps / 240 帧）**：
+  - 开场删除原左上角金龙首特写，改为与魔族一致的主角双眼特写切入（闭眼、无金色光效），随后镜头拉远到整张脸并定格；闭眼阶段不再叠加金色光。
+  - 定格取景拉近（`cw_f` 1536 → 1060，并重新居中到脸部），脸部在横幅中更突出；脸部定格后仍按垂眸方向上下眼睑分开慢慢睁眼，虹膜周围的淡金微光改为双眼完全睁开（约 2.66 秒）后才开始渐强。
+- **魔族觉醒横幅（4.0 秒 / 60fps / 240 帧）**：沿用原红眼特写 → 邪笑脸部定格 → 斜斩收束内容，时间轴压缩到 4 秒。
+- **游戏内同步**：`Main.gd` 的 `BRANCH_BANNER_TIMELINES` 两段分支改为新时间轴（`t_slit=0.12, t_w=0.36, t_open=0.56, t_hold=0.82, t_face=1.30, t_out0=3.24, t_out1=3.78`），兜底超时 `BRANCH_BANNER_TIMEOUT` 5.3 → 4.25；重新生成 `assets/banner/awaken_{dragon,demon}_{band,fx}.ogv`（960×600 Theora 60fps）。
+- **验证**：`data_system_test`、`migration_smoke`、`town_sky_test` 均 PASS；`tools/tmp_awaken_banner_check.gd` 在桌面与 `--touch` 下均 PASS（两段视频播放、游戏时间冻结、播完恢复、触屏隐藏/恢复），截图确认龙族开场为闭眼双眼特写且无金光、定格为拉近后的脸部，魔族 4 秒版正常，背景仍为实时房间画面与 HUD。
+- **构建 v1.80（合并 PR #10 后重打）**：
+  - `apk/冷刃回廊.apk`：107,948,018 B，md5 `aac4a5f0ae733f4d30912bd36066829f`，aapt2 确认 versionCode 81 / versionName 1.80；内含新的四个 `assets/assets/banner/awaken_{dragon,demon}_{band,fx}.ogv`，以及 `data/town_sky.json`、`transition.gdc` 等合并后的新资源，已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,350,008 B，md5 `50c82fc8e3b2e767894087bd9915d08d`，文件版本 1.80.0.0，内嵌 pck 含新横幅资源与 `town_sky` 等新脚本/数据。
+
 ## 2026-12-23 血石山剧情设定稿
 
 - **新增**：`docs/剧情设定稿-血石山.md`，写明世界规则、教团历史、小镇、主角、灵魂卡牌的剧情含义、六个副本和结局；已确认的设定与提案分别标注，文末列出待确认项。
