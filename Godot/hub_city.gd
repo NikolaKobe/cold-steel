@@ -60,6 +60,22 @@ var _prompt: Label
 var _prompt_box: PanelContainer
 var _dof: CameraAttributesPractical
 var _shadow_mat: ShaderMaterial
+signal built                         ## 场景搭好了
+var staged := false                  ## Main 切场景时置 true：搭建分段进行，每段之间让出一帧，加载圈才转得动
+var is_built := false
+var _breath := 0
+
+
+## 分段搭建时，距上次让帧超过 30 毫秒就再让一帧；平时直接返回
+func _breathe() -> void:
+	if staged and Time.get_ticks_msec() - _breath > 30:
+		await get_tree().process_frame
+		_breath = Time.get_ticks_msec()
+
+
+func _finish_build() -> void:
+	is_built = true
+	built.emit()
 var _rim_mat: ShaderMaterial  # 主角轮廓光材质（rim.strength 为 0 时不建，回退 Sprite3D 自带受光材质）
 var _base_normal: Texture2D  # 伪法线表（与 _base_tex / _fidget_tex 同布局，可为空）
 var _fidget_normal: Texture2D
@@ -103,6 +119,7 @@ func _ready() -> void:
 	_build_fires()
 	_build_prompt()
 	_apply_render_pc()
+	_finish_build()
 
 
 ## PC 抗锯齿（render.pc）：只在 Forward+ 下生效；记下原值，离开主城时恢复
@@ -196,8 +213,11 @@ func _apply_camera() -> void:
 	camera.position = Vector3(_cam.x, float(cam.target_y) + _cam.z * sin(p), _cam.y + _cam.z * cos(p))
 	if _dof != null:
 		var dof: Dictionary = layout.lighting.dof
-		_dof.dof_blur_far_distance = _cam.z + float(dof.far_offset)
-		_dof.dof_blur_near_distance = _cam.z - float(dof.near_offset)
+		var focus := _cam.z
+		if follow_camera:                        # 对焦在主角胸口；走到城边、镜头停住时主角也不会虚
+			focus = (player.position + Vector3(0, 0.9, 0) - camera.position).dot(Vector3(0, -sin(p), -cos(p)))
+		_dof.dof_blur_far_distance = focus + float(dof.far_offset)
+		_dof.dof_blur_near_distance = focus - float(dof.near_offset)
 
 
 ## 自由行走：主角胸口保持在屏幕水平中线、竖直位置 = 移轴清晰带中心（post.focus_center），城市整体平移；
@@ -801,13 +821,40 @@ func _build_player_sprite() -> void:
 	_build_player_shadow()
 
 
-## 投影：当前帧剪影铺在地面上，沿主光方向拉长。剪影按「人物正对太阳」处理（HD-2D 常用做法）：
+## 投影：当前帧剪影沿主光方向投到场景表面上（见 hub_shadow.gdshader）。剪影按「人物正对太阳」处理（HD-2D 常用做法）：
 ## 宽度轴垂直于光线水平方向，身高轴沿光线水平方向，长度 = 身高 × 光线水平分量 / 竖直分量（上限 max_len 倍）。
 ## 若按正对镜头的面片严格投影，侧光下影子会压成一条线。夜里主光是月光，影子淡一些
 func _build_player_shadow() -> void:
 	var spec: Dictionary = layout.player_sprite
 	if float(spec.shadow_alpha) <= 0.0 or key_light == null:
 		return
+	var mi := MeshInstance3D.new()
+	mi.name = "SpriteShadow"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shadow_mat = ShaderMaterial.new()
+	_shadow_mat.shader = SHADOW
+	_shadow_mat.set_shader_parameter("sheet", sprite.texture)
+	_shadow_mat.set_shader_parameter("alpha", _player_shadow_alpha(float(lit.key.energy)))
+	mi.material_override = _shadow_mat
+	mi.mesh = _player_shadow_mesh()
+	player.add_child(mi)
+	_apply_frame()  # _set_facing("front") 在 _shadow_mat 创建前调用过，需补一次同步当前帧 region
+
+
+func _player_shadow_alpha(energy: float) -> float:
+	return float(layout.player_sprite.shadow_alpha) * clampf(energy / 2.0, 0.5, 1.0)
+
+
+## 主光转向后重新摆主角投影；主光接近熄灭时影子淡掉
+func aim_player_shadow(energy: float) -> void:
+	if _shadow_mat == null:
+		return
+	(player.get_node("SpriteShadow") as MeshInstance3D).mesh = _player_shadow_mesh()
+	_shadow_mat.set_shader_parameter("alpha", _player_shadow_alpha(energy) * smoothstep(0.0, 0.5, energy))
+
+
+func _player_shadow_mesh() -> ArrayMesh:
+	var spec: Dictionary = layout.player_sprite
 	var frame: Vector2i = spec.frame
 	var w := frame.x * float(spec.pixel_size)
 	var h := frame.y * float(spec.pixel_size)
@@ -815,30 +862,16 @@ func _build_player_shadow() -> void:
 	var flat := Vector2(light_dir.x, light_dir.z)
 	var along := flat.normalized() if flat.length() > 0.01 else Vector2(0, 1)
 	var length := minf(flat.length() / maxf(-light_dir.y, 0.05), float(spec.shadow_max_len)) * h
-	var side := Vector2(-along.y, along.x) * (w * 0.5)
-	var y := 0.07  # 高于石板路面（路面厚 0.03 米）
-	var bl := Vector3(-side.x, y, -side.y)
-	var br := Vector3(side.x, y, side.y)
-	var top := Vector3(along.x * length, 0.0, along.y * length)
+	var stretch := maxf(length / h, 0.05)
+	_shadow_mat.set_shader_parameter("along", along)
+	_shadow_mat.set_shader_parameter("size", Vector2(w, h))
+	_shadow_mat.set_shader_parameter("stretch", stretch)
+	var box := BoxMesh.new()                      # 只用来圈出要处理的像素，高度留出往下的台阶和桥坡
+	box.size = Vector3(w + 0.1, h + 0.9, length + 0.2)
+	var xf := Transform3D(Basis(Vector3.UP, atan2(along.x, along.y)), Vector3(along.x * length * 0.5, (h - 0.9) * 0.5, along.y * length * 0.5))
 	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var corners := [[bl, Vector2(0, 1)], [br, Vector2(1, 1)], [br + top, Vector2(1, 0)], [bl + top, Vector2(0, 0)]]
-	for idx: int in [0, 1, 2, 0, 2, 3]:
-		st.set_uv(corners[idx][1])
-		st.set_normal(Vector3.UP)
-		st.add_vertex(corners[idx][0])
-	var mi := MeshInstance3D.new()
-	mi.name = "SpriteShadow"
-	mi.mesh = st.commit()
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_shadow_mat = ShaderMaterial.new()
-	_shadow_mat.shader = SHADOW
-	_shadow_mat.set_shader_parameter("sheet", sprite.texture)
-	var energy := float(lit.key.energy)
-	_shadow_mat.set_shader_parameter("alpha", float(spec.shadow_alpha) * clampf(energy / 2.0, 0.5, 1.0))
-	mi.material_override = _shadow_mat
-	player.add_child(mi)
-	_apply_frame()  # _set_facing("front") 在 _shadow_mat 创建前调用过，需补一次同步当前帧 region
+	st.append_from(box, 0, xf)
+	return st.commit()
 
 
 func _set_facing(dir_name: String) -> void:
@@ -1006,7 +1039,7 @@ func _build_camera() -> void:
 	camera.far = 200.0
 	camera.rotation_degrees.x = -float(cam.pitch)
 	if fplus:
-		# 按深度的景深：以镜头对焦距离为准，远处的门、崖壁和近处石栏变糊，高光散成圆形光斑
+		# 按深度的景深：以镜头对焦距离为准，远处的门、崖壁和近处石栏变糊，高光散成六边形光斑
 		var dof: Dictionary = layout.lighting.dof
 		var focus := float(cam.distance)
 		var attr := CameraAttributesPractical.new()

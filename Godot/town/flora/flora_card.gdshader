@@ -2,6 +2,12 @@
 // INSTANCE_CUSTOM = (相位 0..1, 明暗倍率, 左右翻转 0/1；crown 开启时为面片在树冠里的位置, 摆动倍率)
 shader_type spatial;
 render_mode cull_disabled;
+// TREE_FOCUS：树的附加阶段（town_flora.gd 用同一份代码加宏编译）。最后画，不出颜色，只把看得见的树的深度改写到树根处，
+// 让景深把整棵树当成一个距离，不会一半叶团糊、一半清晰。不透明阶段的前后遮挡已经算完，不受影响
+#ifdef TREE_FOCUS
+render_mode depth_draw_always, depth_test_inverted, shadows_disabled;
+varying flat float root_z;
+#endif
 #include "res://town/ghost.gdshaderinc"
 
 uniform sampler2D tex : source_color, filter_nearest, repeat_disable;
@@ -25,7 +31,7 @@ uniform vec3 hero = vec3(0.0, -99.0, 0.0);  // 主角胸口（世界坐标）
 uniform float fade_r = 0.0;                 // > 0：挡在主角前面时，主角周围这么多米内镂空成网点
 
 varying flat vec4 inst;
-varying flat vec4 tint;
+varying flat vec4 tint;           // rgb = 每棵树自己的叶色；a：负数 = 正由半透明副本代替，只留影子；大于 2 时减 4 = 树根比面片原点远多少（米）
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -33,11 +39,14 @@ float hash(vec2 p) {
 
 void vertex() {
 	inst = INSTANCE_CUSTOM;
-	tint = COLOR;  // 每棵树自己的叶色；a = 0 表示正由半透明副本代替，只留影子
+	tint = COLOR;
+#ifdef TREE_FOCUS
+	root_z = (VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz, 1.0)).z - (COLOR.a > 2.0 ? COLOR.a - 4.0 : 0.0);
+#endif
 }
 
 void fragment() {
-	if (tint.a < 0.5 && !IN_SHADOW_PASS) {
+	if (tint.a < 0.0 && !IN_SHADOW_PASS) {
 		discard;
 	}
 	vec2 sz = vec2(textureSize(tex, 0)) / vec2(frames, 1.0);
@@ -97,4 +106,11 @@ void fragment() {
 	ROUGHNESS = 0.95;
 	SPECULAR = 0.1;
 	GHOST_OUT
+#ifdef TREE_FOCUS
+	if (VERTEX.z < seen_z(SCREEN_UV, INV_PROJECTION_MATRIX) - 0.08) {     // 这里被别的东西挡住了
+		discard;
+	}
+	ALPHA = 0.0;
+	DEPTH = depth_at(root_z, PROJECTION_MATRIX);
+#endif
 }

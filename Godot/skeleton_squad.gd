@@ -48,6 +48,7 @@ var _rect: ColorRect
 var _rows := 0
 var _materials: Dictionary = {}
 var _ink: ShaderMaterial
+var _warming := false
 
 func _ready() -> void:
 	_model_view = _make_view()
@@ -85,7 +86,7 @@ func refresh(run: Run, dt: float) -> void:
 		if slot == null:
 			slot = _claim(enemy)
 		_pose(slot, dt)
-	var mode := SubViewport.UPDATE_DISABLED if _by_enemy.is_empty() else SubViewport.UPDATE_ALWAYS
+	var mode := SubViewport.UPDATE_DISABLED if _by_enemy.is_empty() and not _warming else SubViewport.UPDATE_ALWAYS
 	_model_view.render_target_update_mode = mode
 	_pixel_view.render_target_update_mode = mode
 
@@ -96,17 +97,7 @@ func _claim(enemy: Run.Enemy) -> Slot:
 			slot = free
 			break
 	if slot == null:
-		slot = Slot.new()
-		slot.root = MODEL.instantiate()
-		slot.root.scale = Vector3.ONE * MODEL_SCALE
-		_paint(slot.root)
-		_model_view.add_child(slot.root)
-		slot.player = slot.root.find_children("*", "AnimationPlayer", true, false)[0]
-		slot.player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-		for clip: StringName in [&"idle", &"walk"]:
-			slot.player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
-		_slots.append(slot)
-		_layout()
+		slot = _add_slot()
 	slot.enemy = enemy
 	slot.clip = &""
 	slot.beat = &""
@@ -120,6 +111,32 @@ func _claim(enemy: Run.Enemy) -> Slot:
 			node.visible = id in weapons
 	_by_enemy[enemy.get_instance_id()] = slot
 	return slot
+
+func _add_slot() -> Slot:
+	var slot := Slot.new()
+	slot.root = MODEL.instantiate()
+	slot.root.scale = Vector3.ONE * MODEL_SCALE
+	_paint(slot.root)
+	_model_view.add_child(slot.root)
+	slot.player = slot.root.find_children("*", "AnimationPlayer", true, false)[0]
+	slot.player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	for clip: StringName in [&"idle", &"walk"]:
+		slot.player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+	_slots.append(slot)
+	_layout()
+	return slot
+
+## 出发时调用：建好一个空格子并画几帧，免得第一只骷髅出场时才加载模型、编译着色器
+func warm() -> void:
+	var slot := _add_slot()
+	_warming = true
+	_model_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_pixel_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	for i in 3:
+		await RenderingServer.frame_post_draw
+	_warming = false
+	if slot.enemy == null:
+		slot.root.visible = false
 
 ## 导入的材质换成块面着色；同一材质所有骷髅共用一份，武器另加墨线外壳
 func _paint(root: Node3D) -> void:

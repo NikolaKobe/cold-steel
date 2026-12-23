@@ -45,6 +45,8 @@ var card_mats: Array[ShaderMaterial] = []
 const CROWN := {"clump_a": Vector2(0.5, 0.5), "clump_b": Vector2(0.65, 0.42), "clump_c": Vector2(0.45, 0.38), "willow_a": Vector2(0.6, 0.75), "willow_b": Vector2(0.45, 0.6)}
 var _crown := Vector2.ZERO                       ## 登记树冠面片时，它的中心在树冠里的位置（左右、上下 -1..1）
 var _tint := Color.WHITE                         ## 登记面片时的叶色
+var _root := Vector3.INF                         ## 正在登记的这棵树的树根；INF = 不是拼出来的树
+var _focus_shader: Shader
 var _hud: Label
 var _r := RandomNumberGenerator.new()
 
@@ -91,7 +93,11 @@ func _card(kind: String, pos: Vector3, shade := 1.0, phase := -1.0, sway := 1.0,
 		z = floorf((clampf(_crown.x, -1.0, 1.0) * 0.5 + 0.5) * 63.0) + (clampf(_crown.y, -1.0, 1.0) * 0.5 + 0.5) * 0.98
 	elif not kind.begins_with("tuft"):
 		z = 0.0                                  # 贴图都是左上受光，翻转后受光面会反过来
-	cards[kind].append([pos, _r.randf() if phase < 0.0 else phase, shade, z, sway, _tint])
+	var tint := _tint
+	if _root.is_finite():                        # 树根比这张面片远多少米（沿镜头方向），给景深用
+		var pitch := deg_to_rad(float(layout.camera.pitch))
+		tint.a = 4.0 + (pos.y - _root.y) * sin(pitch) + (pos.z - _root.z) * cos(pitch)
+	cards[kind].append([pos, _r.randf() if phase < 0.0 else phase, shade, z, sway, tint])
 
 
 ## 阔叶树：随机挑树干、树形，再用叶团一层层拼出树冠；同一个 seed 永远长成同一棵。
@@ -101,6 +107,7 @@ func broadleaf(at: Vector3, tree_seed := -1) -> void:
 	r.seed = tree_seed if tree_seed >= 0 else _r.randi()
 	var ph := r.randf()
 	_tint = _leaf_tint(r)
+	_root = at
 	var kind: String = ["trunk", "trunk_b", "trunk_c"][r.randi() % 3]
 	# 树形：[下层半宽, 层数, 层高, 树冠底]
 	var forms: Array = {"trunk": [[1.5, 2, 1.0, 2.5], [1.8, 2, 0.8, 2.6], [1.15, 3, 0.95, 2.4]],
@@ -127,6 +134,7 @@ func broadleaf(at: Vector3, tree_seed := -1) -> void:
 				_card(c, at + Vector3(x + lean * (1.0 + t), y, z + r.randf_range(-0.04, 0.04)),
 					(1.04 if row == 1 else 0.74) * r.randf_range(0.96, 1.04), fposmod(ph + x * 0.06 + z * 0.08, 1.0), 1.0)
 	_tint = Color.WHITE
+	_root = Vector3.INF
 
 
 ## 垂柳：没有圆形叶冠，整棵树由一簇簇先拱起再垂下的枝条组成；中间高、两侧低，前排中间短一些露出树干
@@ -135,6 +143,7 @@ func willow(at: Vector3, tree_seed := -1) -> void:
 	r.seed = tree_seed if tree_seed >= 0 else _r.randi()
 	var ph := r.randf()
 	_tint = _leaf_tint(r)
+	_root = at
 	var wide := r.randf_range(1.45, 2.1)
 	var tall := r.randf_range(5.2, 6.1)
 	_card("trunk", at, 0.95, 0.0, 0.0, r.randi() % 2)
@@ -148,6 +157,7 @@ func willow(at: Vector3, tree_seed := -1) -> void:
 			_card(c, at + Vector3(u * wide * layer[3], y - (128.0 if c == "willow_a" else 96.0) / TEXEL, layer[0]), layer[1],
 				fposmod(ph + u * 0.12 + layer[0] * 0.08, 1.0), 1.0, r.randi() % 2)
 	_tint = Color.WHITE
+	_root = Vector3.INF
 
 
 func _leaf_tint(r: RandomNumberGenerator) -> Color:
@@ -203,11 +213,29 @@ func _commit_cards() -> void:
 		mi.name = kind
 		mi.multimesh = mm
 		mi.material_override = mat
+		if fplus and (CROWN.has(kind) or kind.begins_with("trunk") or kind == "cypress"):
+			mat.next_pass = _focus_pass(mat)
 		if kind.begins_with("tuft"):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		flora.add_child(mi)
 		card_count += mm.instance_count
 	cards = {}
+
+
+## 树的附加阶段：整棵树按树根的距离虚焦（见 flora_card.gdshader 的 TREE_FOCUS）。只有 Forward+ 按深度虚焦，其余渲染器不需要
+func _focus_pass(mat: ShaderMaterial) -> ShaderMaterial:
+	if _focus_shader == null:
+		_focus_shader = Shader.new()
+		_focus_shader.code = CARD.code.replace("shader_type spatial;", "shader_type spatial;\n#define TREE_FOCUS")
+	var m := ShaderMaterial.new()
+	m.shader = _focus_shader
+	for u: Dictionary in CARD.get_shader_uniform_list():
+		var v: Variant = mat.get_shader_parameter(u.name)
+		if v != null:
+			m.set_shader_parameter(u.name, v)
+	m.set_shader_parameter("fade_r", 0.0)
+	m.render_priority = 127                      # 排在所有半透明物体之后，免得它们拿改过的深度去比前后
+	return m
 
 
 # ---------------------------------------------------------------- 喷泉水

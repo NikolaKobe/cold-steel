@@ -11,7 +11,7 @@ const PROBES := [Vector3(0, 0.35, 0), Vector3(0, 0.95, 0), Vector3(0, 1.55, 0), 
 
 var items: Array[Dictionary] = []
 var _tri := {}                                   ## 网格 → 射线检测用的三角网
-var _shaders := {}
+static var _shaders := {}                        ## 着色器变体跨场景保留：打完一局回城不用重新编译
 var _ghosts := {}                                ## 原材质 → 半透明材质链
 
 
@@ -40,9 +40,45 @@ func add_cards(cards: Array) -> void:
 	items.append({"cards": cards, "box": box, "a": 1.0, "hold": 0.0, "on": false})
 
 
+## 进镇时把所有淡出材质缩成一个小点在镜头前画几帧，让着色器和渲染管线提前编译，免得第一次遮挡时卡顿
+func warm(cam: Camera3D) -> void:
+	var root := Node3D.new()
+	root.position = Vector3(0, 0, -2)
+	root.scale = Vector3.ONE * 0.0001
+	cam.add_child(root)
+	var done := {}
+	for it in items:
+		if it.has("mesh") and not done.has(it.mesh.mesh):
+			var src: MeshInstance3D = it.mesh
+			done[src.mesh] = true
+			var mi := MeshInstance3D.new()
+			mi.mesh = src.mesh
+			for i in src.mesh.get_surface_count():
+				mi.set_surface_override_material(i, _ghost(src.get_surface_override_material(i)))
+			_warm_add(root, mi)
+		for c: Array in it.get("cards", []):
+			if done.has(c[0]):
+				continue
+			done[c[0]] = true
+			var mm := _card_multimesh(c[0], [c[1]])
+			mm.set_instance_transform(0, Transform3D.IDENTITY)
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.material_override = _ghost(c[0].material_override)
+			_warm_add(root, mmi)
+	for i in 3:
+		await RenderingServer.frame_post_draw
+	root.queue_free()
+
+
+func _warm_add(root: Node3D, n: GeometryInstance3D) -> void:
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(n)
+	n.set_instance_shader_parameter("ghost", ALPHA)
+
+
 func update(dt: float, cam: Camera3D, hero: Vector3) -> void:
 	var from := cam.global_position
-	var hero_z := (cam.global_transform.affine_inverse() * (hero + Vector3(0, 0.9, 0))).z
 	var sweep := AABB(from, Vector3.ZERO)          # 先用视线的包围盒粗筛，绝大多数物体到此为止
 	for p: Vector3 in PROBES:
 		sweep = sweep.expand(hero + p)
@@ -63,7 +99,7 @@ func update(dt: float, cam: Camera3D, hero: Vector3) -> void:
 			_stop(it)
 		if it.on:
 			for n: GeometryInstance3D in it.nodes:
-				n.set_instance_shader_parameter("ghost", Vector2(it.a, hero_z))
+				n.set_instance_shader_parameter("ghost", it.a)
 
 
 func _blocks(it: Dictionary, from: Vector3, hero: Vector3) -> bool:
@@ -120,17 +156,7 @@ func _start(it: Dictionary) -> void:
 			by[c[0]] = []
 		by[c[0]].append(c[1])
 	for src: MultiMeshInstance3D in by:
-		var ids: Array = by[src]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_custom_data = true
-		mm.use_colors = true
-		mm.mesh = src.multimesh.mesh
-		mm.instance_count = ids.size()
-		for i in ids.size():
-			mm.set_instance_transform(i, src.multimesh.get_instance_transform(ids[i]))
-			mm.set_instance_custom_data(i, src.multimesh.get_instance_custom_data(ids[i]))
-			mm.set_instance_color(i, src.multimesh.get_instance_color(ids[i]))
+		var mm := _card_multimesh(src, by[src])
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
 		mi.material_override = _ghost(src.material_override)
@@ -138,6 +164,20 @@ func _start(it: Dictionary) -> void:
 		src.get_parent().add_child(mi)
 		it.nodes.append(mi)
 	_hide_cards(it, true)
+
+
+func _card_multimesh(src: MultiMeshInstance3D, ids: Array) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.use_colors = true
+	mm.mesh = src.multimesh.mesh
+	mm.instance_count = ids.size()
+	for i in ids.size():
+		mm.set_instance_transform(i, src.multimesh.get_instance_transform(ids[i]))
+		mm.set_instance_custom_data(i, src.multimesh.get_instance_custom_data(ids[i]))
+		mm.set_instance_color(i, src.multimesh.get_instance_color(ids[i]))
+	return mm
 
 
 func _stop(it: Dictionary) -> void:
@@ -157,13 +197,22 @@ func _stop(it: Dictionary) -> void:
 	it.nodes = []
 
 
-## 实例色 alpha = 0：原面片只剩影子
+## 实例色 alpha 取负：原面片只剩影子
 func _hide_cards(it: Dictionary, hide: bool) -> void:
 	for c: Array in it.cards:
 		var mm: MultiMesh = c[0].multimesh
 		var col := mm.get_instance_color(c[1])
-		col.a = 0.0 if hide else 1.0
+		col.a = -absf(col.a) if hide else absf(col.a)
 		mm.set_instance_color(c[1], col)
+
+
+## 改材质参数；已经生成的半透明副本一起改
+func set_param(m: ShaderMaterial, param: StringName, value: Variant) -> void:
+	m.set_shader_parameter(param, value)
+	var g: ShaderMaterial = _ghosts.get(m)
+	while g != null:
+		g.set_shader_parameter(param, value)
+		g = g.next_pass
 
 
 func _ghost(m: ShaderMaterial) -> ShaderMaterial:

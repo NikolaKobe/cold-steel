@@ -1,6 +1,6 @@
 extends "res://town/town_flora.gd"
 ## 蔓芭小镇：正式主城，由 Main 进入；也可以单独运行来看效果（只读存档）。欧洲河畔小镇（可走范围约 156 × 92 米）。布局全部来自 town.json（art/hub-city/modular/town_layout.py 生成），房屋和部件来自 town_kit.glb。
-## 运行：Godot --path Godot res://town/town.tscn（WASD 走动，Shift 跑；1 白天 2 黄昏 3 夜晚；Q / E 在地标间移动；J 进入地标；Tab 打开功能面板；H 显示 / 隐藏 2D 层）
+## 运行：Godot --path Godot res://town/town.tscn（WASD 走动，Shift 跑；时间跟随设备：1 白天 2 黄昏 3 夜晚 4 清晨，按住 , . 拨快拨慢，0 回到设备时间；也可用 -- --hour=17.5；Q / E 在地标间移动；J 进入地标；Tab 打开功能面板；H 显示 / 隐藏 2D 层）
 
 const NAME := "蔓芭小镇"
 const TOWN := "res://town/"
@@ -14,19 +14,9 @@ const COLORS := {"petal_w": "#efe8dc", "petal_v": "#8169ad", "rope": "#a58a5c", 
 ## 需要跟随调色的贴图：[贴图, 贴图平均亮度（线性）]
 const TINTED := {"plaster": ["plaster_w", 0.75], "slate": ["slate_w", 0.3], "shutter": ["wood_w", 0.35], "cloth_r": ["plaster_w", 0.75], "cloth_w": ["plaster_w", 0.75]}
 
-## 夜晚光照（覆盖 hub_city.json 的 night，只用于小镇）：月光改从镜头左后方照来，主角和朝镜头的墙面才受光；暗部抬成深蓝，留住灯光的冷暖对比
-const NIGHT := {"ambient": ["#5a72b0", 2.1], "grade": [1.0, 1.03, 0.95], "exposure": 1.15, "background": "#0c1228",
-	"key": {"color": "#a9bff0", "energy": 1.5, "pitch": 48.0, "yaw": 42.0, "angular": 1.2, "volumetric": 0.6}}
-## 三个时段的水色：深水、浅水染色、天空倒影、波光；glow 是波光和白边的自发光，夜里仍看得见
-const WATER_LOOK := {
-	"day": {"deep": "#0f4152", "shallow": "#a2cdb8", "sky": "#5fa5bd", "glint": "#dff6fa", "sky_mix": 0.26, "caustic": 0.75, "glow": 0.0, "mirror": 0.3},
-	"dusk": {"deep": "#1f6a92", "shallow": "#a8cfc4", "sky": "#c79a94", "glint": "#ffe9c8", "sky_mix": 0.2, "caustic": 0.5, "glow": 0.08, "mirror": 0.5},
-	"night": {"deep": "#27474f", "shallow": "#a3b8a4", "sky": "#8fa6a8", "glint": "#d4e6ff", "sky_mix": 0.26, "caustic": 0.5, "glow": 0.1, "mirror": 0.6}}
 const FIRE_Y := 0.86                             ## 火焰底边高度（盆口）
-## 窗玻璃反光：[强度, 天色, 光条]
-const GLASS := {"day": [0.55, "#86b4cc", "#f4fbff"], "dusk": [0.3, "#b0708a", "#ffc890"], "night": [0.22, "#4a6aa8", "#c4d8ff"]}
-## 主角随身光：[颜色, 亮度, 半径]；放在主角身前上方，不投影、不照亮雾
-const HERO_LIGHT := {"night": ["#ffe6c4", 0.9, 4.2], "dusk": ["#ffe6c4", 0.6, 3.6]}
+## 主角随身光：[颜色, 半径]；放在主角身前上方，不投影、不照亮雾；亮度随时段变
+const HERO_LIGHT := ["#ffe6c4", 4.2]
 
 var town: Dictionary
 var life_data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://town/town_life.json"))
@@ -45,6 +35,13 @@ var _trail: Array[Vector4] = []                 ## 主角走过的位置和草�
 var ui: CanvasLayer                              ## 右下角按钮、小镇地图；单独运行时还带功能面板
 var hosted := false                              ## 由 Main 接管（正式游戏）
 var fader: Node
+var sky: RefCounted = preload("res://town/town_sky.gd").new()   ## 随设备时间变化的光照
+var hero_light: OmniLight3D
+var river_mat: ShaderMaterial
+var river_lamps: PackedVector4Array              ## 倒影会落在河里的灯（满亮度）
+var water_mats: Array[ShaderMaterial] = []       ## 河和喷泉
+var crown_mats: Array[ShaderMaterial] = []       ## 树冠
+var fire_cards: Array[MeshInstance3D] = []       ## 火盆里的火
 var _placed: Array = []                          ## [节点, 布局数据]：建好后给它们挂花草
 var _group: Array = []                           ## 正在登记的这棵树的面片：[种类, 序号]
 var _mats := {}
@@ -53,6 +50,10 @@ var _spot := 0
 
 
 func _ready() -> void:
+	if staged:                                    # 没搭完之前不跑逐帧逻辑
+		set_process(false)
+		set_physics_process(false)
+		set_process_unhandled_key_input(false)
 	hosted = not point_activated.get_connections().is_empty()
 	town = JSON.parse_string(FileAccess.get_file_as_string(TOWN + "town.json"))
 	layout = Data.hub_city().duplicate(true)
@@ -81,21 +82,24 @@ func _ready() -> void:
 			FOUNTAIN = Vector3(p.x, 0, p.z)
 	fplus = RenderingServer.get_current_rendering_method() == "forward_plus"
 	mobile_r = RenderingServer.get_current_rendering_method() == "mobile"
-	preset = want_preset if want_preset != "" else str(layout.lighting.preset)
-	for arg in OS.get_cmdline_user_args():
-		if want_preset == "" and arg.begins_with("--preset="):
+	preset = "clock"
+	for arg in OS.get_cmdline_user_args():      # 截图和测试用：停在某个钟点
+		if arg.begins_with("--preset="):
 			preset = arg.trim_prefix("--preset=")
-	lit = layout.lighting.presets[preset]
-	if preset == "night":
-		lit.merge(NIGHT, true)
-		layout.post.vignette = 0.45             # 夜里四角本来就暗，暗角减弱
+			sky.fixed = Data.town_sky().preset_hours[preset]
+		elif arg.begins_with("--hour="):
+			preset = "h" + arg.trim_prefix("--hour=")
+			sky.fixed = fposmod(float(arg.trim_prefix("--hour=")), 24.0)
+	lit = layout.lighting.presets.night         # 按夜晚把灯全部建好，实际亮度由 sky 按钟点给
+	lit.lamp_scale = 1.0
 	if not hosted:                              # 正式游戏里由 Main 管
 		get_window().content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	_ensure_actions()
 	fader = preload("res://town/occlusion_fade.gd").new()
 	add_child(fader)
-	_build_town()
-	_build_ground()
+	await _breathe()
+	await _build_town()
+	await _build_ground()
 	_build_environment()
 	_build_post()
 	_build_lights()
@@ -105,32 +109,41 @@ func _ready() -> void:
 		o.distance_fade_shadow = 46.0
 		o.distance_fade_length = 8.0
 	_build_collision()
+	await _breathe()
 	_build_player()
-	if HERO_LIGHT.has(preset):
-		var hl := OmniLight3D.new()
-		hl.name = "HeroLight"
-		hl.position = Vector3(0, 1.7, 1.6)
-		hl.light_color = Color(HERO_LIGHT[preset][0])
-		hl.light_energy = HERO_LIGHT[preset][1]
-		hl.omni_range = HERO_LIGHT[preset][2]
-		hl.light_volumetric_fog_energy = 0.0
-		hl.light_specular = 0.0
-		player.add_child(hl)
+	await _breathe()
+	hero_light = OmniLight3D.new()
+	hero_light.name = "HeroLight"
+	hero_light.position = Vector3(0, 1.7, 1.6)
+	hero_light.light_color = Color(HERO_LIGHT[0])
+	hero_light.omni_range = HERO_LIGHT[1]
+	hero_light.light_volumetric_fog_energy = 0.0
+	hero_light.light_specular = 0.0
+	player.add_child(hero_light)
 	_build_camera()
 	flora = Node3D.new()
 	flora.name = "Flora2D"
 	add_child(flora)
 	_r.seed = 20
 	_build_plants()
+	await _breathe()
 	_build_fountain_water()
 	_build_fires()
 	_build_prompt()
+	sky.setup(self)
 	_apply_render_pc()
 	if not hosted:
 		_build_hud()
 	ui = preload("res://town/town_ui.gd").new()
 	add_child(ui)
 	ui.setup(self)
+	if DisplayServer.get_name() != "headless":
+		fader.warm(camera)
+	if staged:
+		set_process(true)
+		set_physics_process(true)
+		set_process_unhandled_key_input(true)
+	_finish_build()
 
 
 func hud_shown() -> bool:
@@ -172,8 +185,22 @@ func close_overlay() -> void:
 
 
 func _unhandled_key_input(e: InputEvent) -> void:
-	if not hosted and focused == "" and input_enabled:   # 切时段只用于单独预览；面板或地图打开时，数字键归面板，不切时段
-		super(e)
+	var k := e as InputEventKey
+	if hosted or focused != "" or not input_enabled or k == null or not k.pressed:   # 拨时间只用于单独预览；面板或地图打开时，数字键归面板
+		return
+	var at: String = {KEY_1: "day", KEY_2: "dusk", KEY_3: "night", KEY_4: "dawn"}.get(k.physical_keycode, "")
+	var step: float = {KEY_COMMA: -0.1, KEY_PERIOD: 0.1}.get(k.physical_keycode, 0.0)
+	if at != "":
+		sky.fixed = Data.town_sky().preset_hours[at]
+	elif step != 0.0:
+		sky.fixed = fposmod(sky.hour + step, 24.0)
+	elif k.physical_keycode == KEY_0:
+		sky.fixed = -1.0
+	else:
+		if k.physical_keycode == KEY_H and not k.echo:
+			flora.visible = not flora.visible
+		return
+	sky.refresh()
 
 
 # ---------------------------------------------------------------- 房屋与部件
@@ -189,6 +216,7 @@ func _build_town() -> void:
 	add_child(root)
 	for h: Dictionary in town.houses:
 		_place(root, meshes[h.kind], h, int(h.look) if h.look != null else 0, meshes.get(h.kind + "__sh"))
+		await _breathe()
 	var banks: Node3D = (load(TOWN + "town_banks.glb") as PackedScene).instantiate()   # 连续驳岸，坐标已是世界坐标
 	for mi: MeshInstance3D in banks.find_children("*", "MeshInstance3D", true, false):
 		if String(mi.name).ends_with("__sh"):
@@ -200,6 +228,7 @@ func _build_town() -> void:
 	root.add_child(banks)
 	for p: Dictionary in town.props:
 		_place(root, meshes[p.kind], p, 0, meshes.get(p.kind + "__sh"))
+		await _breathe()
 	var lk: Node3D = (load(TOWN + "town_life.glb") as PackedScene).instantiate()       # 旗杆、幡架、石座
 	for mi: MeshInstance3D in lk.find_children("*", "MeshInstance3D", true, false):
 		meshes[String(mi.name)] = mi.mesh
@@ -255,6 +284,10 @@ func _process(dt: float) -> void:
 	_bend_lawn(dt)
 	fader.update(dt, camera, player.position)
 	life.update(dt, player.position)
+	sky.update(dt)
+	if _hud != null:
+		_hud.text = "WASD 走动 · Shift 跑 · 1 白天 2 黄昏 3 夜晚 4 清晨 · 按住 , . 拨时间 · 0 设备时间 · H 显示/隐藏 2D 层\n%02d:%02d%s · %d FPS · 面片 %d 张" % [
+			int(sky.hour), int(fposmod(sky.hour, 1.0) * 60.0), "" if sky.fixed < 0.0 else "（手动）", Engine.get_frames_per_second(), card_count]
 
 
 ## 草被主角拨开：脚下一直压着，走过的地方约 1.5 秒弹回来
@@ -300,10 +333,6 @@ func _town_material(base: String, look: int) -> ShaderMaterial:
 		if s.emission_enabled:
 			var e := s.emission.srgb_to_linear() * s.emission_energy_multiplier
 			m.set_shader_parameter("emit", Vector3(e.r, e.g, e.b))
-	if base == "glass":
-		m.set_shader_parameter("glass", GLASS[preset][0])
-		m.set_shader_parameter("glass_sky", Color(GLASS[preset][1]))
-		m.set_shader_parameter("glass_hi", Color(GLASS[preset][2]))
 	m.set_shader_parameter("tint", Vector3(c.r, c.g, c.b))
 	_mats[key] = m
 	return m
@@ -338,7 +367,8 @@ func _build_ground() -> void:
 	g.material_override = mat
 	g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(g)
-	_build_lawn()
+	await _breathe()
+	await _build_lawn()
 	_build_river()
 
 
@@ -376,6 +406,7 @@ func _build_lawn() -> void:
 			var key := Vector2i(bx, bz)
 			if not _lawn_cache.has(key):
 				_lawn_cache[key] = _lawn_block(bx, bz, img, per, blocked, rng)
+				await _breathe()
 			var buf: PackedFloat32Array = _lawn_cache[key][0]
 			var top: float = _lawn_cache[key][1]
 			if buf.is_empty():
@@ -450,9 +481,8 @@ func _build_river() -> void:
 	wm.set_shader_parameter("ctrl", load(TOWN + "tex/river_ctrl.png"))
 	wm.set_shader_parameter("area", Vector4(a[0], a[1], a[2] - a[0], a[3] - a[1]))
 	wm.set_shader_parameter("speed", Vector2(river.speed[0], river.speed[1]))
-	var near := _river_lamps()
-	wm.set_shader_parameter("lamps", near)
-	wm.set_shader_parameter("lamp_count", near.size())
+	river_mat = wm
+	river_lamps = _river_lamps()
 	var water := MeshInstance3D.new()
 	water.name = "River"
 	water.mesh = st.commit()
@@ -461,11 +491,9 @@ func _build_river() -> void:
 	add_child(water)
 
 
-## 倒影会落在河里、且没被房子挡住的灯（白天路灯不亮，返回空）
+## 倒影会落在河里、且没被房子挡住的灯
 func _river_lamps() -> PackedVector4Array:
 	var out := PackedVector4Array()
-	if float(lit.lamp_scale) <= 0.0:
-		return out
 	var mask := (load(TOWN + "mask.png") as Texture2D).get_image()
 	var a: Array = town.area
 	var c: Dictionary = layout.camera
@@ -485,10 +513,8 @@ func _river_lamps() -> PackedVector4Array:
 	return out
 
 
-## 火盆里的火（黄昏和夜晚点着，白天只有木炭）
+## 火盆里的火（天黑点着，白天只有木炭）
 func _build_fires() -> void:
-	if float(lit.lamp_scale) <= 0.0:
-		return
 	var m := ShaderMaterial.new()
 	m.shader = preload("res://town/fire.gdshader")
 	m.set_shader_parameter("sheet", load(DIR + "tex/fx_fire.png"))
@@ -502,6 +528,7 @@ func _build_fires() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.position = Vector3(f[0], FIRE_Y + q.size.y * 0.5, f[1] + 0.03)
 		flora.add_child(mi)
+		fire_cards.append(mi)
 		mi.set_instance_shader_parameter("phase", fposmod(i * 0.37, 1.0))
 
 
@@ -511,9 +538,7 @@ func _water_material() -> ShaderMaterial:
 	wm.shader = RIVER
 	wm.set_shader_parameter("noise", load(TOWN + "tex/water_noise.png"))
 	wm.set_shader_parameter("bed", load(TOWN + "tex/riverbed.png"))
-	for k: String in WATER_LOOK[preset]:
-		var v: Variant = WATER_LOOK[preset][k]
-		wm.set_shader_parameter(k, Color(v) if v is String else v)
+	water_mats.append(wm)
 	return wm
 
 
@@ -602,6 +627,8 @@ func _build_plants() -> void:
 	life.start(flora)
 	for m in card_mats:
 		m.set_shader_parameter("fade_r", 0.0)     # 不用圆形镂空，改由 fader 整棵淡出
+		if m.get_shader_parameter("crown") != null:
+			crown_mats.append(m)
 	for g: Array in trees + big:
 		fader.add_cards(_card_refs(g))
 	for h: Array in hung:

@@ -36,6 +36,7 @@ static var _meta_nodes_by_id: Dictionary = {}
 static var _meta_settle: Dictionary = {}
 
 static var _hub_city: Dictionary = {}
+static var _town_sky: Dictionary = {}
 
 
 static func reload() -> void:
@@ -270,6 +271,12 @@ static func hub_city() -> Dictionary:
 	return _hub_city
 
 
+## 小镇一天的光照（town_sky.json），原样返回，只做校验
+static func town_sky() -> Dictionary:
+	_ensure_loaded()
+	return _town_sky
+
+
 static func _ensure_loaded() -> void:
 	if _loaded:
 		return
@@ -284,6 +291,7 @@ static func _ensure_loaded() -> void:
 	_load_events()
 	_load_meta()
 	_load_hub_city()
+	_load_town_sky()
 	for err in _errors:
 		push_error("DataRegistry: " + err)
 
@@ -845,6 +853,57 @@ static func _hub_check_normal_sheet(color_path: String, normal_path: String, whe
 	var n := load(normal_path) as Texture2D
 	if c != null and n != null and c.get_size() != n.get_size():
 		_errors.append("hub_city %s size %s differs from color sheet %s" % [where, n.get_size(), c.get_size()])
+
+
+## 每行以钟点开头、严格递增；first / last 为首尾钟点（-1 不限），width 为列数
+static func _check_hours(label: String, rows: Variant, first: float, last: float, width: int) -> bool:
+	if not rows is Array or (rows as Array).size() < 2:
+		_errors.append("town_sky %s needs at least 2 rows" % label)
+		return false
+	var prev := -1.0
+	for r: Variant in rows:
+		if not r is Array or (r as Array).size() != width or not r[0] is float or r[0] <= prev:
+			_errors.append("town_sky %s rows need %d columns and increasing hours: %s" % [label, width, r])
+			return false
+		prev = r[0]
+	if (first >= 0.0 and rows[0][0] != first) or (last >= 0.0 and rows[-1][0] != last):
+		_errors.append("town_sky %s must run from %s to %s" % [label, first, last])
+		return false
+	return true
+
+
+static func _load_town_sky() -> void:
+	_town_sky = _read_json("town_sky.json")
+	if _town_sky.is_empty():
+		return
+	if _check_hours("sun", _town_sky.get("sun"), -1.0, -1.0, 6):
+		var sun: Array = _town_sky.sun
+		_check_hours("moon", _town_sky.get("moon"), sun[-1][0], sun[0][0] + 24.0, 6)   # 日落接月升，月落接次日日出
+	for body: String in ["sun", "moon"]:
+		var rows: Array = _town_sky.get(body, [])
+		for r: Array in rows:
+			if r.size() == 6 and (r[2] <= 0.0 or r[2] >= 90.0 or r[4] < 0.0 or not Color.html_is_valid(str(r[3]))):
+				_errors.append("town_sky %s row %s has bad pitch, color or energy" % [body, r])
+		if not rows.is_empty() and rows[0].size() == 6 and rows[-1].size() == 6 and (rows[0][4] != 0.0 or rows[-1][4] != 0.0):
+			_errors.append("town_sky %s must start and end at energy 0" % body)
+	for curve: String in ["lamps", "windows", "timeline"]:
+		if _check_hours(curve, _town_sky.get(curve), 0.0, 24.0, 2) and _town_sky[curve][0][1] != _town_sky[curve][-1][1]:
+			_errors.append("town_sky %s must end the day as it starts" % curve)
+	var looks: Dictionary = _town_sky.get("looks", {})
+	for row: Array in _town_sky.get("timeline", []):
+		if not looks.has(str(row[-1])):
+			_errors.append("town_sky timeline uses unknown look %s" % row[-1])
+	for name: String in looks:
+		var l: Dictionary = looks[name]
+		if not (_hub_city.get("lighting", {}) as Dictionary).get("presets", {}).has(str(l.get("base", ""))):
+			_errors.append("town_sky look %s has unknown base %s" % [name, l.get("base")])
+		for k: String in ["vignette", "hero", "water", "glass"]:
+			if not l.has(k):
+				_errors.append("town_sky look %s needs %s" % [name, k])
+	for name: String in _town_sky.get("preset_hours", {}):
+		var h := float(_town_sky.preset_hours[name])
+		if h < 0.0 or h >= 24.0:
+			_errors.append("town_sky preset_hours %s must be 0..<24" % name)
 
 
 static func _load_hub_city() -> void:

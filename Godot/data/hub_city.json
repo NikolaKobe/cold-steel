@@ -327,11 +327,12 @@
       "intensity": 0.8
     },
     "dof": {
-      "far_offset": 3.0,
-      "far_transition": 6.0,
-      "near_offset": 6.0,
-      "near_transition": 5.0,
-      "amount": 0.15
+      "_doc": "焦平面在主角身上，向前后连续变虚：offset 是完全清楚的半宽（只够盖住主角自己），transition 是从清楚到最虚的距离（米）",
+      "far_offset": 0.5,
+      "far_transition": 11.0,
+      "near_offset": 0.8,
+      "near_transition": 13.0,
+      "amount": 0.17
     },
     "surface": {
       "_default": [

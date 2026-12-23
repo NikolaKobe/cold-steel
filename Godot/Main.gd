@@ -85,6 +85,7 @@ var pc_title_art := Node2D.new()
 var pc_hub := PcHubUi.new()
 ## 主城场景：蔓芭小镇。旧主城仍在，换回 "res://hub_city.tscn" 即可
 const CITY_SCENE := "res://town/town.tscn"
+const Transition = preload("res://transition.gd")
 var city: Node3D = null   ## P6：局外 HD-2D 主城，进入局外时实例化，开局时释放
 var hub_in_run := false
 var _hub_return_valid := false
@@ -156,6 +157,8 @@ var meta_msg := ""
 var boot_guard := 0.3
 ## 安卓系统返回键（project.godot 关了 quit_on_go_back）：标题页退出游戏，其余当作暂停 / 返回
 var _back_requested := false
+var transition: CanvasLayer          ## 切场景的黑场过渡；测试脚本直接挂 Main 时为空，切换照旧同步完成
+var loading := false                 ## 过渡进行中：Main 停止处理输入和刷新画面
 var meta_msg_time := 0.0
 var pc_menu_index := 0
 var pc_option_open := false
@@ -193,7 +196,14 @@ var title_pose := ShaderMaterial.new()
 var title_anim_time := 0.0
 @onready var combat_feedback: CombatFeedback = $CombatFeedback
 
+func enable_transitions() -> void:
+	transition = Transition.new()
+	add_child(transition)
+
+
 func _ready() -> void:
+	if get_tree().current_scene == self and DisplayServer.get_name() != "headless":
+		enable_transitions()
 	pc_language = _detect_default_language()
 	_load_display_settings()
 	TranslationServer.set_locale("zh_CN" if pc_language == "zh" else "en")
@@ -285,6 +295,9 @@ func _register_keys(action: StringName, keys: Array) -> void:
 		InputMap.action_add_event(action, event)
 
 func _physics_process(dt: float) -> void:
+	if loading:
+		_back_requested = false
+		return
 	if _branch_banner_active:
 		_step_branch_banner(dt)
 		return
@@ -825,6 +838,8 @@ func _resolve_aim(dir: Vector2) -> Vector2:
 	return run.player.pos + Vector2.from_angle(run.player.aim) * 240.0
 
 func _process(dt: float) -> void:
+	if loading:
+		return
 	if _branch_banner_active:
 		_update_branch_banner_layers()
 		hud.queue_redraw()
@@ -2326,13 +2341,51 @@ func _draw_atlas_icon(cell: Vector2i, center: Vector2, size: float) -> void:
 func _label(label: String, position: Vector2, size: int, color: Color) -> void:
 	hud.draw_string(font, position, label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 
-func _enter_city(tab: int) -> void:
+## after：小镇可用之后要做的事（有过渡时小镇是分几帧搭出来的）
+func _enter_city(tab: int, after := Callable()) -> void:
+	if city == null and transition != null:
+		_load_city(tab, after)
+		return
 	if city == null:
-		city = (load(CITY_SCENE) as PackedScene).instantiate()
-		city.set(&"ui_font", font)
-		city.point_activated.connect(_on_city_point)
-		city.panel_requested.connect(_on_city_panel)
-		add_child(city)
+		_add_city(false)
+	_show_city(tab)
+	if after.is_valid():
+		after.call()
+
+
+func _load_city(tab: int, after: Callable) -> void:
+	loading = true
+	ResourceLoader.load_threaded_request(CITY_SCENE)      # 淡入的同时在后台读资源
+	await transition.cover()
+	transition.spin(true)
+	while ResourceLoader.load_threaded_get_status(CITY_SCENE) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		await get_tree().process_frame
+	var scene: PackedScene = ResourceLoader.load_threaded_get(CITY_SCENE)
+	battlefield.visible = false
+	pc_title_art.visible = false
+	_add_city(true, scene)
+	if not city.is_built:
+		await city.built
+	_show_city(tab)
+	if after.is_valid():
+		after.call()
+	hud.queue_redraw()
+	for i in 4:                                           # 首次画到画面上的长帧留在黑场里
+		await get_tree().process_frame
+	await transition.reveal()
+	loading = false
+
+
+func _add_city(staged: bool, scene: PackedScene = null) -> void:
+	city = (scene if scene != null else load(CITY_SCENE) as PackedScene).instantiate()
+	city.set(&"ui_font", font)
+	city.set(&"staged", staged)
+	city.point_activated.connect(_on_city_point)
+	city.panel_requested.connect(_on_city_panel)
+	add_child(city)
+
+
+func _show_city(tab: int) -> void:
 	battlefield.visible = false
 	pc_hub.city_mode = true
 	pc_hub.touch_mode = touch != null
@@ -2373,20 +2426,20 @@ func _return_to_city() -> void:
 	run.ui_confirm_latch = false
 	combat_feedback.clear()
 	run.mode = Run.Mode.META
-	_enter_city(0)
-	if city != null:
+	_enter_city(0, func() -> void:
 		if _hub_return_valid:
 			city.restore_pose(_hub_return_pos, _hub_return_facing)
-		city.set_return_guard(0.25)
+		city.set_return_guard(0.25))
 
 
 ## 主城交互点：回廊之门直接开局，其余推近并打开对应页签
 func _on_city_point(id: String, tab: int) -> void:
 	if tab < 0:
-		_save_hub_return_state()
-		_exit_city()
-		hub_in_run = false
-		run.start(randi())
+		_depart(func() -> void:
+			_save_hub_return_state()
+			_exit_city()
+			hub_in_run = false
+			run.start(randi()))
 		return
 	city.focus_point(id)
 	pc_hub.open(false, tab)
@@ -2405,21 +2458,37 @@ func _on_hub_tab_selected(idx: int) -> void:
 		city.focus_tab(idx)
 
 
+## 从小镇出发：有过渡时先淡到黑场，再执行切换，然后淡回
+func _depart(go: Callable) -> void:
+	if transition == null:
+		go.call()
+		return
+	loading = true
+	if city != null:
+		city.input_enabled = false
+	await transition.cover()
+	go.call()
+	loading = false
+	await transition.reveal()
+
+
 func _on_hub_start_run() -> void:
-	_save_hub_return_state()
-	_exit_city()
-	hub_in_run = false
-	pc_hub.visible = false
-	run.start(randi())
-	run.ui_confirm_latch = true
+	_depart(func() -> void:
+		_save_hub_return_state()
+		_exit_city()
+		hub_in_run = false
+		pc_hub.visible = false
+		run.start(randi())
+		run.ui_confirm_latch = true)
 
 func _on_hub_start_region(theme_idx: int) -> void:
-	_save_hub_return_state()
-	_exit_city()
-	hub_in_run = false
-	pc_hub.visible = false
-	run.start(randi(), theme_idx)
-	run.ui_confirm_latch = true
+	_depart(func() -> void:
+		_save_hub_return_state()
+		_exit_city()
+		hub_in_run = false
+		pc_hub.visible = false
+		run.start(randi(), theme_idx)
+		run.ui_confirm_latch = true)
 
 func _on_hub_close() -> void:
 	pc_hub.visible = false

@@ -38,7 +38,7 @@ textures/vram_compression/import_etc2_astc=true
 
 renderer/rendering_method="forward_plus"
 renderer/rendering_method.web="gl_compatibility"
-camera/depth_of_field/depth_of_field_bokeh_shape=2
+camera/depth_of_field/depth_of_field_bokeh_shape=1
 camera/depth_of_field/depth_of_field_bokeh_quality=3
 environment/volumetric_fog/volume_size=128
 environment/volumetric_fog/volume_depth=128

@@ -1,0 +1,61 @@
+{
+  "_doc": "小镇一天的光照（town/town_sky.gd 按设备时间读取）。钟点用小数，13.5 = 13:30。sun / moon 每行：[钟点, yaw, pitch, 颜色, 亮度, 雾中亮度]，yaw、pitch 含义同 hub_city.json 的 key；日月共用一盏主光，交接时两边亮度都必须是 0。moon 跨午夜，钟点超过 24 接着写。looks 以 hub_city.json 的时段预设为底（base），只写要改的项；timeline 为 [钟点, look]，两点之间平滑过渡。lamps、windows 为 [钟点, 亮度]。",
+  "preset_hours": {"dawn": 6.3, "day": 14.5, "dusk": 17.8, "night": 21.5},
+  "sun": [
+    [5.0, -120, 16, "#ffa888", 0.0, 0.6],
+    [6.0, -104, 26, "#ffc6a2", 1.9, 0.9],
+    [7.5, -82, 35, "#ffe2c0", 2.6, 0.8],
+    [9.5, -56, 44, "#fff0d4", 2.5, 0.8],
+    [12.0, -6, 57, "#fff6e6", 2.7, 0.6],
+    [15.0, 54, 44, "#fff0d4", 2.6, 0.8],
+    [16.6, 86, 37, "#ffe0b0", 2.6, 1.0],
+    [17.8, 114, 27, "#ffb87e", 1.6, 2.0],
+    [18.5, 124, 19, "#ff8f62", 0.8, 1.8],
+    [19.0, 130, 14, "#e87862", 0.0, 1.0]
+  ],
+  "moon": [
+    [19.0, -48, 34, "#a9bff0", 0.0, 0.6],
+    [20.2, -36, 40, "#a9bff0", 1.4, 0.6],
+    [24.0, 6, 52, "#a9bff0", 1.5, 0.6],
+    [28.0, 46, 42, "#a9bff0", 1.4, 0.6],
+    [29.0, 54, 36, "#a9bff0", 0.0, 0.6]
+  ],
+  "timeline": [
+    [0.0, "night"], [4.2, "night"], [5.1, "blue"], [6.2, "dawn"], [8.0, "day"],
+    [16.6, "day"], [17.8, "dusk"], [19.0, "blue"], [20.3, "night"], [24.0, "night"]
+  ],
+  "lamps": [[0.0, 2.0], [5.4, 1.7], [6.2, 0.0], [17.2, 0.0], [17.7, 1.4], [20.3, 2.0], [24.0, 2.0]],
+  "windows": [[0.0, 0.3], [4.5, 0.3], [5.4, 0.8], [6.6, 0.0], [17.2, 0.0], [18.2, 1.0], [22.5, 1.0], [24.0, 0.3]],
+  "looks": {
+    "day": {
+      "base": "day", "vignette": 0.7, "hero": 0.0,
+      "water": {"deep": "#0f4152", "shallow": "#a2cdb8", "sky": "#5fa5bd", "glint": "#dff6fa", "sky_mix": 0.26, "caustic": 0.75, "glow": 0.0, "mirror": 0.3},
+      "glass": [0.55, "#86b4cc", "#f4fbff"]
+    },
+    "dawn": {
+      "base": "dusk", "vignette": 0.6, "hero": 0.2,
+      "background": "#c9b4c0", "ambient": ["#a3aed8", 1.6], "exposure": 1.1, "grade": [1.02, 1.05, 1.05],
+      "fog": {"density": 0.01, "albedo": "#e8dce6", "emission": "#1a1826", "emission_energy": 0.2},
+      "water": {"deep": "#255f7c", "shallow": "#acd0c8", "sky": "#d8b0b0", "glint": "#fff0dc", "sky_mix": 0.24, "caustic": 0.5, "glow": 0.05, "mirror": 0.45},
+      "glass": [0.35, "#b89aae", "#ffdcc0"]
+    },
+    "dusk": {
+      "base": "dusk", "vignette": 0.7, "hero": 0.6,
+      "water": {"deep": "#1f6a92", "shallow": "#a8cfc4", "sky": "#c79a94", "glint": "#ffe9c8", "sky_mix": 0.2, "caustic": 0.5, "glow": 0.08, "mirror": 0.5},
+      "glass": [0.3, "#b0708a", "#ffc890"]
+    },
+    "blue": {
+      "base": "night", "vignette": 0.5, "hero": 0.8,
+      "background": "#2a2f5c", "ambient": ["#6c78b8", 2.3], "exposure": 1.12, "grade": [1.0, 1.04, 0.98],
+      "fog": {"density": 0.016, "albedo": "#a8a6c4", "emission": "#141630", "emission_energy": 0.5},
+      "water": {"deep": "#264a58", "shallow": "#a0bcb8", "sky": "#8e9cb4", "glint": "#dfe4ff", "sky_mix": 0.26, "caustic": 0.5, "glow": 0.09, "mirror": 0.58},
+      "glass": [0.26, "#6a72ae", "#d8c8f0"]
+    },
+    "night": {
+      "base": "night", "vignette": 0.45, "hero": 0.9,
+      "background": "#0c1228", "ambient": ["#5a72b0", 2.1], "exposure": 1.15, "grade": [1.0, 1.03, 0.95],
+      "water": {"deep": "#27474f", "shallow": "#a3b8a4", "sky": "#8fa6a8", "glint": "#d4e6ff", "sky_mix": 0.26, "caustic": 0.5, "glow": 0.1, "mirror": 0.6},
+      "glass": [0.22, "#4a6aa8", "#c4d8ff"]
+    }
+  }
+}
