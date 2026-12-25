@@ -1,5 +1,16 @@
 # 开发记录
 
+## 2026-12-25 蛛巢深渊的房间形状做得更分明：八种外形，同一层不重复
+
+- **原因**：原来五种外形里，厅、洞穴、十字看着都是一大块空地。外形是在定好外框之后才抽的，挖深了地面就不够大。
+- **外形**（`cavern_layout.gd`，配置在 `dungeon.json` 的 `cavern.shapes`）：先定外形，再按外形放大外框（`grow`）。十字挖深到四臂分明，洞穴改成椭圆，沙漏收腰更窄，折角缺口更大；新增环形（绕着中间石台打）、双厅（两厅错开，窄道相连）、长廊（弯曲的长通道）。地面仍是旧房间的 2～3 倍，Boss 房 3～4 倍；长廊外框最宽约 50 格，走动距离变长。
+- **分配**：像发牌一样分给各房间，用完八种才重复，所以同一层不会撞形状。Boss 房不用双厅和长廊，挡路物四周至少空 3 格。
+- **配套**：房间中心点（宝箱、货摊、休整点）跟着外形走，环形挪到环上；门优先开在离地面近的墙段，不再挖长过道；怪物、Boss 和传送门的落点改为全房间找空地。
+- **画面**：四面都是空地的孤立岩体压低提亮，人能越过它看到对面。
+- **存档**：记录格局版本 `cavern_version`；蛛巢里打到一半的旧存档会按新形状重算地形，陷在岩壁里的主角和怪物挪到空地。
+- **测试**：`cavern_layout_test` 新增外形不重复、挖得够深、环形中间是岩石、每扇门接上地面、旧格局存档不卡人；`treasure_smoke_test` 的站位改用当前房间中心。
+- **验证**：`data_system_test`、`migration_smoke`、`treasure_smoke_test`、`cavern_layout_test`（389 间房）、`cavern_props_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`town_ui_test`、`town_life_test`、`town_sky_test`、`demon_heavy_shop_test`、`skeleton_soldier_scene`、`armed_combat_scene` 通过；`cavern_flow_test` 在 PC 和触屏 + Mobile 渲染器下通过。截图时 60 帧。未在真机手机上测试，未打包。
+
 ## 2026-12-25 蛛巢深渊的荧光菇持续飘散孢子
 
 - **原因**：空中只有白色浮尘，孢子只在人碰到菇时散一小撮，和满洞荧光菇不相称。

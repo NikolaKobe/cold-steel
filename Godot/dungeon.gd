@@ -214,7 +214,10 @@ var map_seed := 0
 var size := SIZE                         ## 当前房间的格数
 var layout: CavernLayout.Layout = null   ## 当前房间的洞窟格局；单屏房间为 null
 var fixtures: Array[Fixture] = []        ## 当前房间能碰能砍的摆件
+var relaid := false                      ## 刚读的存档是旧格局，人和怪可能要挪位
 var _layouts := {}
+var _doors := {}                         ## [房间, 方向] → 门的两格
+var _plans := {}                         ## 房间 → 外形
 var _flow := PackedInt32Array()          ## 每格到玩家的步数，怪物绕路用
 var _flow_goal := Vector2i(-1, -1)
 var _tiles_stamp := 0
@@ -235,6 +238,7 @@ func to_save_dict() -> Dictionary:
 		"theme_order": order_out,
 		"forced_start_theme": forced_start_theme,
 		"map_seed": str(map_seed),
+		"cavern_version": CavernLayout.VERSION,
 		"tiles": Marshalls.raw_to_base64(tiles),
 		"rooms": rooms_out,
 	}
@@ -251,6 +255,8 @@ func from_save_dict(data: Dictionary) -> bool:
 		return false
 	index = clampi(int(data.get("index", 0)), 0, rooms.size() - 1)
 	_layouts.clear()
+	_doors.clear()
+	_plans.clear()
 	size = rooms[index].size
 	depth = maxi(0, int(data.get("depth", 0)))
 	theme = int(data.get("theme", 0))
@@ -269,7 +275,8 @@ func from_save_dict(data: Dictionary) -> bool:
 		tiles = Marshalls.base64_to_raw(raw_tiles)
 	layout = _layout_for(index)
 	_tiles_stamp += 1
-	if tiles.size() != size.x * size.y:
+	relaid = layout != null and int(data.get("cavern_version", 1)) != CavernLayout.VERSION   # 存档之后生成规则改过：地形按新格局重算
+	if relaid or tiles.size() != size.x * size.y:
 		# 兼容异常缺失瓦片：按当前房间重算碰撞（保持已存障碍/卵状态）
 		enter(index)
 	return true
@@ -290,6 +297,8 @@ func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true)
 	theme = theme_at(depth)
 	rooms.clear()
 	_layouts.clear()
+	_doors.clear()
+	_plans.clear()
 	var cell := Vector2i(2, 1)
 	var occupied := {cell: 0}
 	rooms.append(Room.new(cell, Kind.START))
@@ -367,10 +376,34 @@ func _size_rooms() -> void:
 	var cavern := Data.theme_cavern(theme)
 	if cavern.is_empty():
 		return
-	for room in rooms:
+	for i in rooms.size():
+		var room := rooms[i]
 		var rng := RandomNumberGenerator.new()
 		rng.seed = hash([map_seed, depth, room.cell, 311])
-		room.size = CavernLayout.roll_size(rng, cavern.rooms[_room_role(room)])
+		room.size = CavernLayout.roll_size(rng, cavern.rooms[_room_role(room)], cavern.shapes[_plan_for(i).shape].grow)
+
+## 外形像发牌一样分给各房间，一层里用完一轮才会重复；Boss 房先挑，只要够它施展的
+func _plan_for(room_index: int) -> CavernLayout.Plan:
+	if _plans.is_empty():
+		var shapes: Dictionary = Data.theme_cavern(theme).shapes
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([map_seed, depth, 613])
+		var deck: Array[String] = []
+		var order := range(rooms.size())
+		order.sort_custom(func(a: int, b: int) -> bool: return rooms[a].kind == Kind.BOSS and rooms[b].kind != Kind.BOSS or (rooms[a].kind == Kind.BOSS) == (rooms[b].kind == Kind.BOSS) and a < b)
+		for i: int in order:
+			if deck.is_empty():
+				deck.assign(CavernLayout.SHAPES)
+				for k in range(deck.size() - 1, 0, -1):
+					var j := rng.randi_range(0, k)
+					var swap := deck[k]
+					deck[k] = deck[j]
+					deck[j] = swap
+			var pick := 0
+			while rooms[i].kind == Kind.BOSS and pick < deck.size() - 1 and not shapes[deck[pick]].get("boss", false):
+				pick += 1
+			_plans[i] = CavernLayout.make_plan(deck.pop_at(pick), hash([map_seed, depth, rooms[i].cell, 619]))
+	return _plans[room_index]
 
 func _room_role(room: Room) -> String:
 	match room.kind:
@@ -391,11 +424,16 @@ func _layout_for(room_index: int) -> CavernLayout.Layout:
 		var spec: Dictionary = cavern.rooms[_room_role(room)].duplicate()
 		var use: String = {Kind.BOSS: "boss", Kind.TREASURE: "treasure", Kind.SHOP: "shop", Kind.REST: "rest", Kind.EVENT: "event"}.get(room.kind, "")
 		spec.center = cavern.center.get(use, [])
-		_layouts[room_index] = CavernLayout.build(room.size, doors, spec, cavern.props, hash([map_seed, depth, room.cell, 733]))
+		var plan := _plan_for(room_index)
+		spec.merge(cavern.shapes[plan.shape], true)
+		_layouts[room_index] = CavernLayout.build(plan, room.size, doors, spec, cavern.props, hash([map_seed, depth, room.cell, 733]))
 	return _layouts[room_index]
 
 ## 房间中心（像素）；不给序号时为当前房间
 func center(room_index := -1) -> Vector2:
+	var cavern := _layout_for(index if room_index < 0 else room_index) if not rooms.is_empty() else null
+	if cavern != null:
+		return ORIGIN + cavern.heart * TILE_SIZE
 	return ORIGIN + Vector2(size if room_index < 0 else rooms[room_index].size) * TILE_SIZE * 0.5
 
 func start_position() -> Vector2:
@@ -662,16 +700,18 @@ func door_destination(position: Vector2) -> int:
 	return -1
 
 func _door_cells(direction: Vector2i, room_index := -1) -> Array[Vector2i]:
-	var room: Room = rooms[index if room_index < 0 else room_index] if not rooms.is_empty() else null
+	var which := index if room_index < 0 else room_index
+	var room: Room = rooms[which] if not rooms.is_empty() else null
 	var span := room.size if room != null else SIZE
 	var middle := Vector2i((span.x - 1) / 2, span.y / 2)
 	if span != SIZE:
 		# 大房间的门不总在正中：沿墙错开一段，同样由种子决定
-		var rng := RandomNumberGenerator.new()
-		rng.seed = hash([map_seed, depth, room.cell, direction, 97])
-		var reach := float(Data.theme_cavern(theme).get("door_shift", 0.0))
-		middle += Vector2i(rng.randi_range(-int(span.x * reach), int(span.x * reach)),
-			rng.randi_range(-int(span.y * reach), int(span.y * reach)))
+		var key := [which, direction]
+		if not _doors.has(key):
+			var rng := RandomNumberGenerator.new()
+			rng.seed = hash([map_seed, depth, room.cell, direction, 97])
+			_doors[key] = CavernLayout.door_shift(_plan_for(which), span, middle, direction, float(Data.theme_cavern(theme).get("door_shift", 0.0)), rng)
+		middle += Vector2i(absi(direction.y), absi(direction.x)) * int(_doors[key])
 	if direction.x != 0:
 		var x := 0 if direction.x < 0 else span.x - 1
 		return [Vector2i(x, middle.y), Vector2i(x, middle.y + 1)]

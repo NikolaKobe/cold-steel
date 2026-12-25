@@ -846,6 +846,12 @@ func restore_from_crash_save() -> bool:
 		for raw_e in e_raw:
 			if typeof(raw_e) == TYPE_DICTIONARY:
 				enemies.append(Enemy.from_save_dict(raw_e))
+	if dungeon.relaid:                              # 生成规则改过的旧存档：陷在岩壁里的挪到空地
+		if dungeon.blocks_circle(player.pos, 4.0):
+			player.pos = dungeon.start_position()
+		for enemy in enemies:
+			if enemy.hp > 0.0 and dungeon.blocks_circle(enemy.pos, 4.0):
+				enemy.pos = _spawn_position(player.pos, 200.0)
 	var egg_list: Array[Dungeon.Egg] = dungeon.rooms[dungeon.index].eggs
 	bullets.clear()
 	var b_raw = data.get("bullets", [])
@@ -1382,6 +1388,12 @@ func _cavern() -> Dictionary:
 ## 放门和 BOSS 的候选点：中线上三个、四角四个，随房间大小伸缩
 func _open_spots() -> Array[Vector2]:
 	var spots: Array[Vector2] = []
+	if dungeon.layout != null:                      # 大房间外形不一：每隔几格挑一处四周开阔的地方
+		for y in range(3, dungeon.size.y - 3, 3):
+			for x in range(3, dungeon.size.x - 3, 3):
+				if dungeon.layout.open_rect(Rect2i(x - 2, y - 2, 5, 5)):
+					spots.append(Dungeon.ORIGIN + Vector2(x + 0.5, y + 0.5) * Dungeon.TILE_SIZE)
+		return spots
 	var stretch := Vector2(dungeon.size) / Vector2(Dungeon.SIZE)
 	for offset: Vector2 in [Vector2(0, -150), Vector2(0, 0), Vector2(0, 100),
 			Vector2(-270, -130), Vector2(270, -130), Vector2(-270, 100), Vector2(270, 100)]:
@@ -1389,6 +1401,9 @@ func _open_spots() -> Array[Vector2]:
 	return spots
 
 func _random_spot() -> Vector2:
+	if dungeon.layout != null:
+		var area := dungeon.bounds()
+		return area.position + Vector2(rng.randf(), rng.randf()) * area.size
 	var stretch := Vector2(dungeon.size) / Vector2(Dungeon.SIZE)
 	return dungeon.center() + Vector2(rng.randf_range(-300, 300), rng.randf_range(-130, 130)) * stretch
 

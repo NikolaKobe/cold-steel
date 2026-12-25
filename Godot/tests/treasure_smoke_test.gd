@@ -40,7 +40,7 @@ func _fresh_run(seed_value: int) -> Run:
 	run.start(seed_value)
 	run.enemies.clear()
 	run.bullets.clear()
-	run.player.pos = Dungeon.CENTER
+	run.player.pos = run.dungeon.center()
 	run.player.hp = run.player.max_hp
 	run.player.invulnerable = 0.0
 	run.player.dash_cooldown = 0.0

@@ -653,6 +653,22 @@ func _build_cliffs(layout: Dungeon.CavernLayout.Layout, span: Vector2i, margin: 
 		if not sets.has(part):
 			sets[part] = []
 		sets[part].append([Transform3D(basis, at), dim])
+	# 从外框往里灌，灌不到的岩石是孤岛（环形中间那块）：压低、别压黑，人要能越过它看见对面
+	var outer := PackedByteArray()
+	outer.resize(open.size())
+	var queue := PackedInt32Array([0])
+	outer[0] = 1
+	var cursor := 0
+	while cursor < queue.size():
+		var k := queue[cursor]
+		cursor += 1
+		var x := k % span.x
+		for step: int in [-1, 1, -span.x, span.x]:
+			var n := k + step
+			if n < 0 or n >= open.size() or (step == -1 and x == 0) or (step == 1 and x == span.x - 1) or outer[n] == 1 or open[n] == 1:
+				continue
+			outer[n] = 1
+			queue.append(n)
 	for x in span.x:
 		var gap := 99                                       # 往画面上方数，隔几格才是地面
 		for y in span.y:
@@ -684,7 +700,10 @@ func _build_cliffs(layout: Dungeon.CavernLayout.Layout, span: Vector2i, margin: 
 				pull *= 0.16
 			else:
 				pull = Vector2.ZERO
-			var dim := clampf(maxf(dark[k], (ring - 1) * 0.19), 0.0, 0.95)
+			var dim := clampf(maxf(dark[k], (ring - 1) * 0.15), 0.0, 0.95)
+			if outer[k] == 0:
+				high = minf(high, rng.randf_range(1.0, 1.7) + (0.5 if ring == 2 else 0.0))
+				dim = minf(dim, 0.22)
 			if ring > 2:
 				put.call("cap_%d" % rng.randi_range(0, 4), Basis.from_scale(Vector3(rng.randf_range(0.8, 1.0), high, rng.randf_range(0.9, 1.1))),
 					Vector3(cell.x + 0.5, 0.0, (cell.y + 0.5) * stretch), dim)
