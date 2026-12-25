@@ -43,6 +43,7 @@ var _hanging: Array[Dictionary] = []             ## {node, x, distance, span, li
 var _props: Dictionary = {}                      ## 摆件 id → {nodes, rest（原位）, lights, talls, spec, at, pulse, push, cool}
 var _bendable: Array[ShaderMaterial] = []
 var _ripples: Array[MeshInstance3D] = []
+var _ripple_mat := ShaderMaterial.new()
 var _ripple_next := 0
 var _pools: Array[Vector3] = []
 var _wet := {}                                   ## 谁在水里、上次溅起涟漪的位置
@@ -313,6 +314,7 @@ func _build_dust() -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.disable_fog = true                        # 叠加混合吃到雾会露出方片
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = Color("#9fdcea") * 2.2     # 亮过 1 才会泛光，像小镇夜里的萤火
@@ -492,6 +494,8 @@ func _build_pools(layout: Dungeon.CavernLayout.Layout, ground: ShaderMaterial) -
 	var area := Vector4(0, 0, wide / float(PER), deep / float(PER))
 	ground.set_shader_parameter("ctrl", tex)
 	ground.set_shader_parameter("pool_area", area)
+	_ripple_mat.set_shader_parameter("ctrl", tex)
+	_ripple_mat.set_shader_parameter("pool_area", area)
 	if layout.pools.is_empty():
 		return
 	var W: Dictionary = look.water
@@ -1037,10 +1041,9 @@ func _ripple(at: Vector3, size: float) -> void:
 		var mi := MeshInstance3D.new()
 		var plane := PlaneMesh.new()
 		plane.size = Vector2.ONE
-		var mat := ShaderMaterial.new()
-		mat.shader = preload("res://cavern/ripple.gdshader")
+		_ripple_mat.shader = preload("res://cavern/ripple.gdshader")
 		mi.mesh = plane
-		mi.material_override = mat
+		mi.material_override = _ripple_mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.set_meta("age", 1.0)
 		add_child(mi)

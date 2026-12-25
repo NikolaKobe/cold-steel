@@ -9,7 +9,7 @@
 - **素材**：Blender 部件 42 → 101 款（新增晶簇、神像、石碑、石棺、塌落石料、陶瓮、铁笼、兽骨、蜡烛、冒险者遗物等），2D 面片新增 20 款，蛛网和长幡新增 8 款。同一间房优先用出现最少的款式，同一种类摆得越多越不容易再抽中。
 - **互动**（`dungeon.json` 的 `cavern.fixtures`，共 21 种）：陶罐、茧、晶体、骨堆、卵堆、小石笋等可砍碎，挡路的碎了就能走；火盆挨刀窜火星；草、蕨、菌菇被人推弯、可割断；荧光植物有人靠近会亮起散孢子；踩水有涟漪；没割掉的蛛网让移动降到 72%，冲刺不受影响。碎掉的摆件写进存档。陶罐、茧有概率掉 1 枚钱，由地图种子决定，不动用战斗随机数。
 - **材质**：`materials.json` 新增 `clay`、`silk`、`crystal`，暂用已有音效变调。
-- **修复**：主角在画布上的投影身体原先按宝物的隐身透明度判断，始终不出现，导致主角没有投影、踩水无涟漪、草不弯；改为只在隐身时隐藏。Boss 房生成时要求大片空地连通（`roomy`），母蛛不会卡在窄缝里。
+- **修复**：涟漪和浮尘的叠加面片会吃到洞里的雾，露出浅色方块；关掉雾的影响，涟漪改为 32 纹素/米的像素圆环，并裁在水面以内。主角在画布上的投影身体原先按宝物的隐身透明度判断，始终不出现，导致主角没有投影、踩水无涟漪、草不弯；改为只在隐身时隐藏。Boss 房生成时要求大片空地连通（`roomy`），母蛛不会卡在窄缝里。
 - **测试**：新增 `cavern_props_test`；`data_system_test` 的材质数量改为 10。
 - **验证**：`data_system_test`、`migration_smoke`、`treasure_smoke_test`、`cavern_layout_test`（389 间房）、`cavern_props_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`town_ui_test`、`town_life_test`、`town_sky_test`、`demon_heavy_shop_test`、`skeleton_soldier_scene`、`armed_combat_scene` 通过；`cavern_flow_test` 在 PC 和触屏 + Mobile 渲染器下通过。抽查 28 间房，每间平均用到 62 款不同素材。截图时 60 帧，GPU 每帧 2.3～6.1 ms。未在真机手机上测试，未打包。
 
