@@ -1,0 +1,43 @@
+{
+  "_doc": "蛛巢深渊的 HD-2D 场景（cavern/cavern.gd）。长度单位是格（38 像素）。camera：pitch 俯角、fov 竖直视场角。props：height 为图在画面上的高度（格），flat 为平铺在地上，hang 为挂在北墙上（底边离地高度），web 为半透明蛛丝，tall 为会挡住角色的高物，glow 自发光 [强度, 颜色]，light 灯光 [颜色, 强度, 半径, 高度, 闪烁]。",
+  "camera": {"pitch": 50.0, "fov": 22.0, "follow": 7.0, "edge": 2.2},
+  "wall_height": 3.3,
+  "margin": 12,
+  "terrain": {"floor_tint": "#f0ece8", "wall_tint": "#eee9e6", "soil_tint": "#b4bcc4", "water": "#0d3540", "tile_span": 6.0},
+  "environment": {
+    "background": "#04060a", "ambient": ["#7d86a6", 0.55], "exposure": 1.15,
+    "glow": [0.85, 0.05, 1.0], "grade": [1.06, 1.08, 1.05],
+    "fog": {"density": 0.022, "albedo": "#8fb4bd", "emission": "#0a1a20", "emission_energy": 0.5, "anisotropy": 0.45, "height": 6.0},
+    "ssao": {"radius": 1.2, "intensity": 2.4, "power": 1.5},
+    "ssil": {"radius": 4.0, "intensity": 0.8},
+    "dof": {"far_offset": 3.4, "far_transition": 10.0, "near_offset": 3.4, "near_transition": 9.0, "amount": 0.055}
+  },
+  "key": {"color": "#c3cfe6", "energy": 1.1, "pitch": 58.0, "yaw": -38.0, "angular": 1.6, "volumetric": 0.5},
+  "shaft": {"color": "#a8dcec", "energy": 7.0, "angle": 15.0, "height": 11.0, "volumetric": 9.0},
+  "hero_light": ["#ffe6c4", 0.75, 4.6],
+  "entity_ambient": "#c6cad2",
+  "enemy_boost": 1.45,
+  "egg_tint": "#c3bdb4",
+  "post": {"vignette": 0.42, "vignette_start": 0.2},
+  "props": {
+    "column": {"tex": "column", "height": 3.6, "tall": true},
+    "stalag": {"tex": "stalag", "height": 2.5, "tall": true},
+    "stalag2": {"tex": "stalag2", "height": 3.0, "tall": true},
+    "cocoon": {"tex": "cocoon", "height": 2.5, "tall": true},
+    "brazier": {"tex": "brazier", "height": 1.5, "glow": [1.5, "#ffb070"], "fire": true, "light": ["#ff9a4a", 2.6, 6.0, 1.7, 0.16]},
+    "mushroom": {"tex": "mushroom", "height": 1.15, "glow": [0.6, "#a8e8f4"], "light": ["#46cfe8", 1.1, 3.8, 0.8, 0.05]},
+    "mushroom2": {"tex": "mushroom2", "height": 0.85, "glow": [0.6, "#c8bcf4"], "light": ["#7a78ff", 0.8, 2.6, 0.6, 0.05]},
+    "camp": {"tex": "camp", "height": 1.25, "glow": [0.5, "#ffd9a0"], "light": ["#ffc27a", 2.0, 5.0, 1.0, 0.08]},
+    "bones": {"tex": "bones", "height": 0.8},
+    "rocks": {"tex": "rocks", "height": 0.8},
+    "fern": {"tex": "fern", "height": 1.1, "sway": 0.03},
+    "roots": {"tex": "roots", "height": 1.5},
+    "eggs": {"tex": "eggs", "height": 0.85},
+    "altar": {"tex": "altar", "height": 1.7},
+    "web_corner": {"tex": "web_corner", "height": 2.6, "web": 0.8, "hang": 0.7, "corner": true},
+    "web_round": {"tex": "web_round", "height": 2.0, "web": 0.7, "hang": 0.8},
+    "web_sheet": {"tex": "web_sheet", "height": 2.1, "web": 0.8, "hang": 0.9},
+    "web_floor": {"tex": "web_floor", "height": 4.2, "web": 0.34, "flat": true},
+    "web_floor_big": {"tex": "web_floor", "height": 10.5, "web": 0.30, "flat": true}
+  }
+}

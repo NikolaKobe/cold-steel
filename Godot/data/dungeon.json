@@ -16,7 +16,41 @@
       "boss_name": "卵囊母蛛",
       "wall_material": "stone",
       "egg_material": "chitin",
-      "blockers": [[5, 3, 2, 2], [14, 3, 2, 2], [7, 8, 2, 2], [12, 8, 2, 2]]
+      "blockers": [[5, 3, 2, 2], [14, 3, 2, 2], [7, 8, 2, 2], [12, 8, 2, 2]],
+      "cavern": {
+        "_doc": "HD-2D 大房间，格局由种子生成（cavern_layout.gd）。width/height 为房间外框格数；floor 为地面格数范围（旧房间是 190 格，普通房 2～3 倍、Boss 房 3～4 倍）；clear 为房间中心不放挡路物的椭圆半径；mounds 为房间中部的岩丘数量；cells_per_* 为平均多少格地面放一件，越小越密；center 为按房间用途摆在中心附近的摆件 [种类, x, y]。enemy_scale 为怪物数量倍率，wake_distance 为怪物察觉玩家的距离（像素）。",
+        "enemy_scale": {"start": 1.35, "fight": 1.7},
+        "wake_distance": 330,
+        "wake_group": 130,
+        "egg_extra": [1, 3],
+        "door_shift": 0.22,
+        "rooms": {
+          "fight": {"width": [32, 37], "height": [19, 22], "floor": [380, 570], "clear": [4.5, 3.6], "mounds": [2, 4], "cells_per_solid": 52, "cells_per_egg_spot": 95, "cells_per_ground": 26, "pools": [1, 3], "corner_webs": 0.75, "wall_webs": 0.16, "edge_density": 0.42},
+          "small": {"width": [32, 35], "height": [19, 21], "floor": [380, 480], "clear": [5.0, 4.0], "mounds": [1, 2], "cells_per_solid": 58, "cells_per_egg_spot": 130, "cells_per_ground": 24, "pools": [1, 2], "corner_webs": 0.7, "wall_webs": 0.14, "edge_density": 0.45},
+          "boss": {"width": [40, 44], "height": [23, 25], "floor": [570, 760], "clear": [7.0, 5.0], "mounds": [2, 4], "cells_per_solid": 66, "cells_per_egg_spot": 95, "cells_per_ground": 24, "pools": [2, 4], "corner_webs": 0.95, "wall_webs": 0.26, "edge_density": 0.5}
+        },
+        "center": {
+          "boss": [["web_floor_big", 0, 0]],
+          "treasure": [["web_floor_big", 0, 0], ["bones", -2.6, 1.2], ["eggs", 2.7, -0.9]],
+          "shop": [["camp", -3.9, -1.6], ["camp", 3.9, -1.6]],
+          "rest": [["camp", -2.1, -1.0], ["bones", 2.3, 0.9]],
+          "event": [["web_floor_big", 0, 0], ["altar", 0, -2.6]]
+        },
+        "props": {
+          "solid": {
+            "column": {"weight": 3, "size": [2, 1]},
+            "stalag": {"weight": 3, "size": [2, 1]},
+            "stalag2": {"weight": 2, "size": [1, 1]},
+            "cocoon": {"weight": 4, "size": [1, 1]}
+          },
+          "edge": {
+            "rocks": {"weight": 4}, "fern": {"weight": 3}, "roots": {"weight": 2},
+            "mushroom": {"weight": 2}, "mushroom2": {"weight": 2}, "eggs": {"weight": 1}
+          },
+          "wall": {"web_round": {"weight": 2}, "web_sheet": {"weight": 3}},
+          "ground": {"bones": {"weight": 4}, "web_floor": {"weight": 2}, "fern": {"weight": 2}, "rocks": {"weight": 2}, "mushroom2": {"weight": 2}, "eggs": {"weight": 1}}
+        }
+      }
     },
     {
       "id": "ossuary",

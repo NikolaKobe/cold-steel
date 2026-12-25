@@ -402,7 +402,7 @@ func _test() -> void:
 			break
 	_check(event_idx >= 0, "Floor 1 must contain an EVENT room")
 	if event_idx >= 0:
-		run._enter_room(event_idx, Dungeon.CENTER)
+		run._enter_room(event_idx, run.dungeon.center(event_idx))
 		_check(run.mode == Run.Mode.EVENT and run.event_index >= 0, "Entering event room must open EVENT mode")
 		var before_breath := run.player.breath_dragon + run.player.breath_demon
 		run.tick(Run.DT, Vector2.ZERO, Vector2.ZERO, false, true, false, false, false, -1)

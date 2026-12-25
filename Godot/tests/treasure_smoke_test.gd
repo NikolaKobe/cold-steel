@@ -103,7 +103,7 @@ func _test_shop() -> void:
 				run.dungeon.index = i
 				run.dungeon.rooms[i].spawned = false
 				run.dungeon.rooms[i].pickups.clear()
-				run._enter_room(i, Dungeon.CENTER)
+				run._enter_room(i, run.dungeon.center(i))
 				var pickups: Array = run.dungeon.rooms[i].pickups
 				var item_count := 0
 				var treasure_count := 0
@@ -141,7 +141,7 @@ func _test_shop() -> void:
 				_check(run.dungeon.rooms[i].pickups.size() == 4, "Bought treasure should be removed from shop")
 				# 重进商店不会重新刷出已买走的宝物
 				run._enter_room(0, Dungeon.START)
-				run._enter_room(i, Dungeon.CENTER)
+				run._enter_room(i, run.dungeon.center(i))
 				_check(run.dungeon.rooms[i].pickups.size() == 4, "Re-entering shop must keep remaining stock")
 				# 另一间商店仍会刷出 1 件宝物；已拥有时不可重复购买、不扣金币
 				var other_run := Run.new()
@@ -152,7 +152,7 @@ func _test_shop() -> void:
 					other_run.enemies.clear()
 					other_run.dungeon.rooms[shop2].spawned = false
 					other_run.dungeon.rooms[shop2].pickups.clear()
-					other_run._enter_room(shop2, Dungeon.CENTER)
+					other_run._enter_room(shop2, other_run.dungeon.center(shop2))
 					var tp2: Dictionary = {}
 					for pickup: Dictionary in other_run.dungeon.rooms[shop2].pickups:
 						if int(pickup.item) == Run.Pickup.TREASURE and int(pickup.treasure) == Data.treasure_index(TID):
@@ -179,7 +179,7 @@ func _test_shop() -> void:
 		run.enemies.clear()
 		run.dungeon.rooms[shop_idx].spawned = false
 		run.dungeon.rooms[shop_idx].pickups.clear()
-		run._enter_room(shop_idx, Dungeon.CENTER)
+		run._enter_room(shop_idx, run.dungeon.center(shop_idx))
 		var tp: Dictionary = {}
 		for pickup: Dictionary in run.dungeon.rooms[shop_idx].pickups:
 			if int(pickup.item) == Run.Pickup.TREASURE and int(pickup.treasure) == Data.treasure_index(TID):

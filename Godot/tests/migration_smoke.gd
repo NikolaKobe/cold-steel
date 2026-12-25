@@ -97,6 +97,7 @@ func _test() -> void:
 func _test_walk_animation(scene: Node2D, diagonal: bool) -> void:
 	var original_speed: float = scene.run.player.speed
 	scene.run.player.speed = original_speed * (0.6 if diagonal else 1.0)
+	scene.run.dungeon.tiles.fill(Dungeon.Tile.FLOOR)   # 只测招式：铺平场地，不受房间格局影响
 	scene.run.player.pos = Dungeon.CENTER
 	scene.run.swing.active = false
 	scene.run.enemies.clear()
@@ -145,6 +146,7 @@ func _test_swing_handoff(scene: Node2D) -> void:
 		run.start(1337)
 		view.update_walk_animation(previous_revision)
 		run.enemies.clear()
+		run.dungeon.tiles.fill(Dungeon.Tile.FLOOR)   # 只测招式：铺平场地，不受房间格局影响
 		run.player.pos = Dungeon.CENTER
 		var aim := Dungeon.CENTER + (Vector2(240, 0) if scenario == 0 else Vector2(160, -160))
 		var movement := Vector2.RIGHT if scenario == 3 else Vector2.UP
@@ -200,6 +202,7 @@ func _test_hit_feedback(scene: Node2D) -> void:
 	var feedback = scene.combat_feedback
 	run.start(1337)
 	run.enemies.clear()
+	run.dungeon.tiles.fill(Dungeon.Tile.FLOOR)   # 只测招式：铺平场地，不受房间格局影响
 	run.player.pos = Dungeon.CENTER
 	run.player.crit = 0.0
 	feedback.clear()
@@ -272,6 +275,7 @@ func _test_combat() -> void:
 	var run := Run.new()
 	run.start(42)
 	run.enemies.clear()
+	run.dungeon.tiles.fill(Dungeon.Tile.FLOOR)   # 只测招式：铺平场地，不受房间格局影响
 	run.player.pos = Dungeon.CENTER
 	run.player.aim = 0.0
 	run.player.crit = 0.0
@@ -318,7 +322,7 @@ func _test_doors() -> int:
 	for seed_value in range(1, 33):
 		var run := Run.new()
 		run.start(seed_value)
-		_check(not run.dungeon.door_open and run.enemies.size() in [3, 4], "Opening room rules changed")
+		_check(not run.dungeon.door_open and run.enemies.size() in [4, 5], "Opening room rules changed")
 		for enemy in run.enemies:
 			_check(enemy.type in [Run.EnemyType.WISP, Run.EnemyType.CORPSE] and
 				enemy.pos.distance_to(run.player.pos) >= 170.0 and
@@ -334,7 +338,7 @@ func _test_doors() -> int:
 				for direction: Vector2i in Dungeon.DIRECTIONS:
 					var neighbor := dungeon.neighbor_in(direction)
 					var exit_cells := dungeon._door_cells(direction)
-					var entry_cells := dungeon._door_cells(-direction)
+					var entry_cells := dungeon._door_cells(-direction, neighbor)
 					for lane in exit_cells.size():
 						var cell := exit_cells[lane]
 						var approach := Dungeon.ORIGIN + (Vector2(cell - direction) + Vector2.ONE * 0.5) * Dungeon.TILE_SIZE
@@ -385,7 +389,7 @@ func _test_progression() -> void:
 			bloodstone_floors += 1
 		for i in run.dungeon.rooms.size():
 			if run.dungeon.rooms[i].kind == Dungeon.Kind.TREASURE:
-				run._enter_room(i, Dungeon.CENTER)
+				run._enter_room(i, run.dungeon.center(i))
 				_step(run)
 				_check(run.mode == Run.Mode.REWARD and run.offers.size() == 2 and run.offers[0] != run.offers[1],
 					"Treasure should offer two different items")
@@ -396,7 +400,7 @@ func _test_progression() -> void:
 				break
 		for i in run.dungeon.rooms.size():
 			if run.dungeon.rooms[i].kind == Dungeon.Kind.SHOP:
-				run._enter_room(i, Dungeon.CENTER)
+				run._enter_room(i, run.dungeon.center(i))
 				run.player.coins = 100
 				_check(run.dungeon.rooms[i].pickups.size() == 5, "Shop should stock 3 items + 2 treasures")
 				var treasure_slots := 0
@@ -411,7 +415,7 @@ func _test_progression() -> void:
 				_check(run.player.coins == 100 - price and run.dungeon.rooms[i].pickups.size() == 4,
 					"Shop purchase should charge and consume one item")
 				run._enter_room(0, Dungeon.START)
-				run._enter_room(i, Dungeon.CENTER)
+				run._enter_room(i, run.dungeon.center(i))
 				_check(run.dungeon.rooms[i].pickups.size() == 4, "Reentering should keep remaining shop items")
 				break
 		if not run.dungeon.has_boss():
@@ -441,7 +445,7 @@ func _test_progression() -> void:
 		else:
 			for i in run.dungeon.rooms.size():
 				if run.dungeon.rooms[i].kind == Dungeon.Kind.BOSS:
-					run._enter_room(i, Dungeon.CENTER)
+					run._enter_room(i, run.dungeon.center(i))
 					var boss := run.enemies[0]
 					_check(not run.dungeon.blocks_circle(boss.pos, boss.radius), "Boss spawned in a wall")
 					for attempt in 720:

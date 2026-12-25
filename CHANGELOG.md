@@ -1,5 +1,15 @@
 # 开发记录
 
+## 2026-12-25 蛛巢深渊改为 HD-2D 大房间，格局由种子生成
+
+- **原因**：第 1 层蛛巢深渊还是单屏平面房，和 HD-2D 的蔓芭小镇画风脱节。保留过门切换；普通房地面为旧房间（190 格）的 2～3 倍，Boss 房 3～4 倍，用怪物、卵囊和洞窟摆件填满。其余主题不变。
+- **房间格局**（新增 `Godot/cavern_layout.gd`，配置在 `data/dungeon.json` 的 `cavern`）：五种外形（厅、洞穴、十字、沙漏、折角）加房间中部岩丘，门的位置也随种子偏移；石柱、石笋、裹尸茧挡路，水潭、菌菇、骸骨、蛛网只作装饰。格局用独立随机数，只存房间尺寸，读档时按种子重算；没有尺寸的旧存档仍是原来的单屏房。
+- **HD-2D 场景**（新增 `Godot/cavern/`、`data/cavern.json`）：3D 地形、火盆与菌菇灯光、雾、光柱、浮尘；门口蛛网封门，清完怪后消散。战斗仍按 2D 地图像素计算，`entities.gdshader` 给角色做同样的透视，瞄准和点击经 `Battlefield.to_map` 换算。高物挡住角色时半透明显示。素材用本地 Qwen-Image 生成。
+- **战斗**：怪物数量起始房 ×1.35、战斗房 ×1.7（第 1 层经验和金币随之变多）；怪物先沉睡，玩家靠近且无遮挡、或被打中才醒，并叫醒附近同伴；会绕开岩石追人；只剩 3 只以内时屏幕边缘标出方向。洞窟里小怪提亮、卵囊压暗，怪物素材未改。
+- **接入**：`dungeon.gd`、`run.gd`、`battlefield.gd`、`Main.gd`、`data_registry.gd`（校验 `cavern` 引用）；过门时短暂淡入。
+- **测试**：新增 `cavern_layout_test`（格局、连通、刷怪、存档、追击、坐标换算）、`cavern_flow_test`（小镇 → 第 1 层 → 过门 → 第 2 层 → 回小镇）、`cavern_capture`（截图与帧时间）。`migration_smoke`、`treasure_smoke_test`、`data_system_test` 改用当前房间中心和新的开局怪物数，其中 `migration_smoke` 只测招式的几段先铺平场地，断言不变。
+- **验证**：上述测试与 `jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`town_ui_test`、`town_life_test`、`town_sky_test`、`demon_heavy_shop_test`、`skeleton_soldier_scene`、`armed_combat_scene` 全部通过。389 个房间的地面倍率：普通房 2.0～2.92，Boss 房 3.02～3.99。`cavern_flow_test` 在 PC、触屏和 Mobile 渲染器下均通过；RTX 4080 SUPER 上稳定 60 帧，GPU 每帧 2.5～6.6 ms。未在真机手机上测试，未打包。
+
 ## 2026-12-25 「并列」幻影蓄力改用最新 30 帧蓄力动画 + 幻影不透明度降低 50% + 构建 v1.91（versionCode 92）
 
 - **幻影蓄力动画更新**：`battlefield._record_phantom_visual_snapshot` 增加 `blink`；`_refresh_phantom_motion` 在快照满足蓄力条件（`charging`、站定、存活、未受击/未闪避、未影袭、未烟雾）时置 `phantom_charge_breath` 并按 `charge_time / CHARGE_TIME` 计算帧号（0–29，蓄满停在最后一帧）、按 `aim` 取八向行号；`_draw_phantom` 改用与主角相同的 `CHARGE_BREATH_SHEET`（10 列 × 3 行/朝向，每帧 80×80，同一锚点/青色辉光错位叠色），不再绘制 ArmedMotion 的旧 `Charge_Stand` 姿态。无渲染环境（headless）也会计算该状态，便于测试。

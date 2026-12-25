@@ -1,11 +1,12 @@
 extends RefCounted
 
 const Data = preload("res://data_registry.gd")
+const CavernLayout = preload("res://cavern_layout.gd")
 
 enum Kind { START, FIGHT, TREASURE, SHOP, BOSS, REST, EVENT }
 enum Tile { FLOOR, WALL, DOOR }
 
-const SIZE := Vector2i(21, 12)
+const SIZE := Vector2i(21, 12)          ## 单屏房间的格数；大房间看 Room.size
 const TILE_SIZE := 38
 const ORIGIN := Vector2(81, 72)
 const CENTER := Vector2(480, 300)
@@ -78,6 +79,7 @@ class Egg:
 
 class Room:
 	var cell: Vector2i
+	var size := SIZE
 	var kind: int
 	var links: Array[int] = []
 	var visited := false
@@ -120,6 +122,7 @@ class Room:
 			eggs_out.append(egg.to_save_dict())
 		return {
 			"cell": [cell.x, cell.y],
+			"size": [size.x, size.y],
 			"kind": kind,
 			"links": links_out,
 			"visited": visited,
@@ -137,6 +140,9 @@ class Room:
 		var c = data.get("cell", [0, 0])
 		var cell_v := Vector2i(int(c[0]), int(c[1])) if typeof(c) == TYPE_ARRAY and c.size() == 2 else Vector2i.ZERO
 		var room := Room.new(cell_v, int(data.get("kind", Kind.FIGHT)))
+		var s = data.get("size", [SIZE.x, SIZE.y])     # 旧存档没有尺寸：按单屏房间处理
+		if typeof(s) == TYPE_ARRAY and s.size() == 2:
+			room.size = Vector2i(maxi(SIZE.x, int(s[0])), maxi(SIZE.y, int(s[1])))
 		var links_raw = data.get("links", [])
 		if typeof(links_raw) == TYPE_ARRAY:
 			for link in links_raw:
@@ -188,6 +194,13 @@ const CANONICAL_THEMES: Array[int] = [1, 0, 2, 3, 4, 5, 6]
 var theme_order: Array[int] = [1, 0, 0, 0, 2, 3, 4, 5, 6]
 var forced_start_theme := -1
 var map_seed := 0
+var size := SIZE                         ## 当前房间的格数
+var layout: CavernLayout.Layout = null   ## 当前房间的洞窟格局；单屏房间为 null
+var _layouts := {}
+var _flow := PackedInt32Array()          ## 每格到玩家的步数，怪物绕路用
+var _flow_goal := Vector2i(-1, -1)
+var _tiles_stamp := 0
+var _flow_stamp := -1
 
 func to_save_dict() -> Dictionary:
 	var rooms_out: Array[Dictionary] = []
@@ -219,6 +232,8 @@ func from_save_dict(data: Dictionary) -> bool:
 	if rooms.is_empty():
 		return false
 	index = clampi(int(data.get("index", 0)), 0, rooms.size() - 1)
+	_layouts.clear()
+	size = rooms[index].size
 	depth = maxi(0, int(data.get("depth", 0)))
 	theme = int(data.get("theme", 0))
 	door_open = bool(data.get("door_open", rooms[index].cleared))
@@ -234,7 +249,9 @@ func from_save_dict(data: Dictionary) -> bool:
 	var raw_tiles := str(data.get("tiles", ""))
 	if not raw_tiles.is_empty():
 		tiles = Marshalls.base64_to_raw(raw_tiles)
-	if tiles.size() != SIZE.x * SIZE.y:
+	layout = _layout_for(index)
+	_tiles_stamp += 1
+	if tiles.size() != size.x * size.y:
 		# 兼容异常缺失瓦片：按当前房间重算碰撞（保持已存障碍/卵状态）
 		enter(index)
 	return true
@@ -254,6 +271,7 @@ func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true)
 	map_seed = rng.seed
 	theme = theme_at(depth)
 	rooms.clear()
+	_layouts.clear()
 	var cell := Vector2i(2, 1)
 	var occupied := {cell: 0}
 	rooms.append(Room.new(cell, Kind.START))
@@ -323,7 +341,50 @@ func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true)
 		for room in rooms:
 			layout_rng.seed = hash([rng.seed, depth, room.cell])
 			_place_bloodstone_obstacles(room, layout_rng)
+	_size_rooms()
 	enter(0)
+
+## 大房间的尺寸只由种子、层数和房间坐标决定，不动用战斗随机数
+func _size_rooms() -> void:
+	var cavern := Data.theme_cavern(theme)
+	if cavern.is_empty():
+		return
+	for room in rooms:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([map_seed, depth, room.cell, 311])
+		room.size = CavernLayout.roll_size(rng, cavern.rooms[_room_role(room)])
+
+func _room_role(room: Room) -> String:
+	match room.kind:
+		Kind.BOSS: return "boss"
+		Kind.TREASURE, Kind.SHOP, Kind.REST: return "small"
+	return "fight"                       # 奇遇房可能变回战斗房，格局按战斗房算
+
+func _layout_for(room_index: int) -> CavernLayout.Layout:
+	var room := rooms[room_index]
+	var cavern := Data.theme_cavern(theme)
+	if cavern.is_empty() or room.size == SIZE:
+		return null
+	if not _layouts.has(room_index):
+		var doors := {}
+		for direction: Vector2i in DIRECTIONS:
+			if neighbor_in(direction, room_index) >= 0:
+				doors[direction] = _door_cells(direction, room_index)
+		var spec: Dictionary = cavern.rooms[_room_role(room)].duplicate()
+		var use: String = {Kind.BOSS: "boss", Kind.TREASURE: "treasure", Kind.SHOP: "shop", Kind.REST: "rest", Kind.EVENT: "event"}.get(room.kind, "")
+		spec.center = cavern.center.get(use, [])
+		_layouts[room_index] = CavernLayout.build(room.size, doors, spec, cavern.props, hash([map_seed, depth, room.cell, 733]))
+	return _layouts[room_index]
+
+## 房间中心（像素）；不给序号时为当前房间
+func center(room_index := -1) -> Vector2:
+	return ORIGIN + Vector2(size if room_index < 0 else rooms[room_index].size) * TILE_SIZE * 0.5
+
+func start_position() -> Vector2:
+	return center() + START - CENTER
+
+func bounds() -> Rect2:
+	return Rect2(ORIGIN, Vector2(size) * TILE_SIZE)
 
 func _roll_themes(_rng: RandomNumberGenerator) -> void:
 	# 区域地图采用固定顺序，不再随机洗牌；若玩家从主界面指定了起始区域，则从该区域起按固定顺序推进
@@ -366,13 +427,16 @@ func _place_bloodstone_obstacles(room: Room, rng: RandomNumberGenerator) -> void
 
 func enter(room_index: int) -> void:
 	index = room_index
+	size = rooms[index].size
+	layout = _layout_for(index)
+	_tiles_stamp += 1
 	rooms[index].visited = true
 	door_open = rooms[index].cleared
-	tiles.resize(SIZE.x * SIZE.y)
+	tiles.resize(size.x * size.y)
 	tiles.fill(Tile.FLOOR)
-	for y in SIZE.y:
-		for x in SIZE.x:
-			if x in [0, SIZE.x - 1] or y in [0, SIZE.y - 1]:
+	for y in size.y:
+		for x in size.x:
+			if x in [0, size.x - 1] or y in [0, size.y - 1] or (layout != null and layout.floor_mask[y * size.x + x] == 0):
 				_set_tile(Vector2i(x, y), Tile.WALL)
 
 	for direction in DIRECTIONS:
@@ -381,7 +445,12 @@ func enter(room_index: int) -> void:
 				_set_tile(cell, Tile.DOOR)
 
 	var room := rooms[index]
-	if theme == 1:
+	if layout != null:
+		room.obstacles.clear()
+		for ob in layout.obstacles:
+			room.obstacles.append(Obstacle.new(ob.area, 0))
+			_fill(ob.area, Tile.WALL)
+	elif theme == 1:
 		# 蛛巢的卵由 _ensure_eggs 决定摆几个、摆哪里
 		room.obstacles.clear()
 	elif theme == 0:
@@ -402,7 +471,8 @@ func enter(room_index: int) -> void:
 					for mirrored_y in [y, SIZE.y - 1 - y]:
 						_set_tile(Vector2i(mirrored_x, mirrored_y), Tile.WALL)
 	_ensure_eggs(room)
-	_ensure_decor(room)
+	if layout == null:
+		_ensure_decor(room)
 
 func _broken_egg_at(room: Room, area: Rect2i) -> bool:
 	for egg: Egg in room.eggs:
@@ -412,25 +482,30 @@ func _broken_egg_at(room: Room, area: Rect2i) -> bool:
 
 func open_area(area: Rect2i) -> void:
 	_fill(area, Tile.FLOOR)
+	_tiles_stamp += 1
 
 func _ensure_eggs(room: Room) -> void:
 	if theme != 1:
 		return
 	if not room.eggs_rolled:
 		room.eggs_rolled = true
-		var layout := RandomNumberGenerator.new()
-		layout.seed = hash([map_seed, depth, room.cell, 517])
-		var total := _egg_count(layout)
+		var dice := RandomNumberGenerator.new()
+		dice.seed = hash([map_seed, depth, room.cell, 517])
+		var total := _egg_count(dice)
 		# 大卵从四个固定位里挑，占 2×2 格；剩下的当小卵撒在空地上
 		var spots: Array[Rect2i] = []
-		for area: Rect2i in Data.theme_blockers(1):
-			spots.append(area)
+		if layout != null:
+			spots.assign(layout.egg_spots)
+			var extra: Array = Data.theme_cavern(theme).egg_extra
+			total += dice.randi_range(int(extra[0]), int(extra[1]))
+		else:
+			spots.assign(Data.theme_blockers(1))
 		for i in range(spots.size() - 1, 0, -1):
-			var j := layout.randi_range(0, i)
+			var j := dice.randi_range(0, i)
 			var swap: Rect2i = spots[i]
 			spots[i] = spots[j]
 			spots[j] = swap
-		var big_count: int = ceili(float(total) * 0.5)
+		var big_count := mini(ceili(float(total) * 0.5), spots.size())
 		var blocked: Array[Rect2] = []
 		for i in big_count:
 			var area: Rect2i = spots[i]
@@ -447,14 +522,16 @@ func _ensure_eggs(room: Room) -> void:
 		var smalls := 0
 		while smalls < wanted and guard < 400:
 			guard += 1
-			var side := layout.randf_range(58.0, 104.0)
+			var side := dice.randf_range(58.0, 104.0)
 			var radius := side * 0.30
 			var pos := Vector2(
-				layout.randf_range(ORIGIN.x + 48.0, ORIGIN.x + SIZE.x * TILE_SIZE - 48.0),
-				layout.randf_range(ORIGIN.y + 48.0, ORIGIN.y + SIZE.y * TILE_SIZE - 48.0))
-			if pos.distance_to(CENTER) < 84.0 or pos.distance_to(START) < 84.0:
+				dice.randf_range(ORIGIN.x + 48.0, ORIGIN.x + size.x * TILE_SIZE - 48.0),
+				dice.randf_range(ORIGIN.y + 48.0, ORIGIN.y + size.y * TILE_SIZE - 48.0))
+			if pos.distance_to(center()) < 84.0 or pos.distance_to(start_position()) < 84.0:
 				continue
 			if tile_at(cell_at(pos)) != Tile.FLOOR:
+				continue
+			if layout != null and (blocks_circle(pos, radius + 8.0) or _near_door(pos)):
 				continue
 			var free := true
 			for area: Rect2 in blocked:
@@ -472,13 +549,19 @@ func _ensure_eggs(room: Room) -> void:
 			egg.pos = pos
 			egg.side = side
 			egg.radius = radius
-			egg.spin = layout.randf_range(-0.10, 0.10)
+			egg.spin = dice.randf_range(-0.10, 0.10)
 			room.eggs.append(egg)
 			smalls += 1
 	# 每次进房都按当前状态恢复碰撞，碎掉的卵不再挡路
 	for egg: Egg in room.eggs:
 		if egg.area.size.x > 0 and not egg.broken:
 			_fill(egg.area, Tile.WALL)
+
+func _near_door(pos: Vector2) -> bool:
+	for direction: Vector2i in DIRECTIONS:
+		if neighbor_in(direction) >= 0 and pos.distance_to(door_bounds(direction).get_center()) < 150.0:
+			return true
+	return false
 
 func _egg_count(rng: RandomNumberGenerator) -> int:
 	# 0 个最常见，往后逐个变稀
@@ -497,13 +580,13 @@ func _egg_count(rng: RandomNumberGenerator) -> int:
 func _ensure_decor(room: Room) -> void:
 	if theme == 0 or room.decor.size() > 0:
 		return
-	var layout := RandomNumberGenerator.new()
-	layout.seed = hash([depth, room.cell, 913])
-	var wanted := layout.randi_range(5, 8)
+	var dice := RandomNumberGenerator.new()
+	dice.seed = hash([depth, room.cell, 913])
+	var wanted := dice.randi_range(5, 8)
 	var guard := 0
 	while room.decor.size() < wanted and guard < 600:
 		guard += 1
-		var cell := Vector2i(layout.randi_range(1, SIZE.x - 2), layout.randi_range(1, SIZE.y - 2))
+		var cell := Vector2i(dice.randi_range(1, SIZE.x - 2), dice.randi_range(1, SIZE.y - 2))
 		if tile_at(cell) != Tile.FLOOR or room.decor.has(cell):
 			continue
 		# 留出门廊、出生点与房间中心的空地
@@ -515,8 +598,8 @@ func _ensure_decor(room: Room) -> void:
 			continue
 		room.decor.append(cell)
 
-func neighbor_in(direction: Vector2i) -> int:
-	var room := rooms[index]
+func neighbor_in(direction: Vector2i, room_index := -1) -> int:
+	var room := rooms[index if room_index < 0 else room_index]
 	for neighbor in room.links:
 		if rooms[neighbor].cell == room.cell + direction:
 			return neighbor
@@ -533,26 +616,37 @@ func door_destination(position: Vector2) -> int:
 			return neighbor_in(direction)
 	return -1
 
-func _door_cells(direction: Vector2i) -> Array[Vector2i]:
+func _door_cells(direction: Vector2i, room_index := -1) -> Array[Vector2i]:
+	var room: Room = rooms[index if room_index < 0 else room_index] if not rooms.is_empty() else null
+	var span := room.size if room != null else SIZE
+	var middle := Vector2i((span.x - 1) / 2, span.y / 2)
+	if span != SIZE:
+		# 大房间的门不总在正中：沿墙错开一段，同样由种子决定
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([map_seed, depth, room.cell, direction, 97])
+		var reach := float(Data.theme_cavern(theme).get("door_shift", 0.0))
+		middle += Vector2i(rng.randi_range(-int(span.x * reach), int(span.x * reach)),
+			rng.randi_range(-int(span.y * reach), int(span.y * reach)))
 	if direction.x != 0:
-		var x := 0 if direction.x < 0 else SIZE.x - 1
-		return [Vector2i(x, 6), Vector2i(x, 7)]
-	var y := 0 if direction.y < 0 else SIZE.y - 1
-	return [Vector2i(10, y), Vector2i(11, y)]
+		var x := 0 if direction.x < 0 else span.x - 1
+		return [Vector2i(x, middle.y), Vector2i(x, middle.y + 1)]
+	var y := 0 if direction.y < 0 else span.y - 1
+	return [Vector2i(middle.x, y), Vector2i(middle.x + 1, y)]
 
-func door_bounds(direction: Vector2i) -> Rect2:
-	var cells := _door_cells(direction)
-	var size := (cells[1] - cells[0] + Vector2i.ONE) * TILE_SIZE
-	return Rect2(ORIGIN + Vector2(cells[0] * TILE_SIZE), Vector2(size))
+func door_bounds(direction: Vector2i, room_index := -1) -> Rect2:
+	var cells := _door_cells(direction, room_index)
+	var extent := (cells[1] - cells[0] + Vector2i.ONE) * TILE_SIZE
+	return Rect2(ORIGIN + Vector2(cells[0] * TILE_SIZE), Vector2(extent))
 
 func arrival_position(entry_side: Vector2i, exit_position: Vector2, radius: float) -> Vector2:
 	var inward := Vector2(-entry_side)
 	var across := inward.orthogonal()
-	var doorway := door_bounds(entry_side)
-	var center := doorway.get_center()
-	var lane := clampf((exit_position - center).dot(across),
+	# 两间房的大小和门的位置可以不同：在这边的门里偏多少，进那边的门就偏多少
+	var left := door_bounds(-entry_side).get_center()
+	var doorway := door_bounds(entry_side, neighbor_in(-entry_side)).get_center()
+	var lane := clampf((exit_position - left).dot(across),
 		-TILE_SIZE + radius + 1.0, TILE_SIZE - radius - 1.0)
-	return center + inward * (TILE_SIZE + 2.0) + across * lane
+	return doorway + inward * (TILE_SIZE + 2.0) + across * lane
 
 func _fill(rect: Rect2i, tile: int) -> void:
 	for y in range(rect.position.y, rect.end.y):
@@ -560,12 +654,12 @@ func _fill(rect: Rect2i, tile: int) -> void:
 			_set_tile(Vector2i(x, y), tile)
 
 func _set_tile(cell: Vector2i, tile: int) -> void:
-	tiles[cell.y * SIZE.x + cell.x] = tile
+	tiles[cell.y * size.x + cell.x] = tile
 
 func tile_at(cell: Vector2i) -> int:
-	if not Rect2i(Vector2i.ZERO, SIZE).has_point(cell):
+	if not Rect2i(Vector2i.ZERO, size).has_point(cell):
 		return Tile.WALL
-	return tiles[cell.y * SIZE.x + cell.x]
+	return tiles[cell.y * size.x + cell.x]
 
 func cell_at(position: Vector2) -> Vector2i:
 	return Vector2i(((position - ORIGIN) / TILE_SIZE).floor())
@@ -587,6 +681,66 @@ func blocks_circle(position: Vector2, radius: float) -> bool:
 				if position.distance_squared_to(nearest) < radius * radius:
 					return true
 	return false
+
+## 两点之间能不能直着走过去
+func sight(from: Vector2, to: Vector2, radius: float) -> bool:
+	var steps := maxi(1, ceili(from.distance_to(to) / 16.0))
+	for i in range(1, steps):
+		if blocks_circle(from.lerp(to, float(i) / steps), radius):
+			return false
+	return true
+
+## 绕过岩壁走向 goal 的方向：沿步数递减的相邻格走，八向，不切墙角
+func path_direction(from: Vector2, goal: Vector2) -> Vector2:
+	var goal_cell := cell_at(goal)
+	if goal_cell != _flow_goal or _flow_stamp != _tiles_stamp:
+		_flood(goal_cell)
+	var at := cell_at(from)
+	var best := _steps_at(at)
+	var target := goal_cell
+	var found := false
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			var step := Vector2i(x, y)
+			var there := _steps_at(at + step)
+			if there >= best or (x != 0 and y != 0 and (_steps_at(at + Vector2i(x, 0)) >= FAR or _steps_at(at + Vector2i(0, y)) >= FAR)):
+				continue
+			best = there
+			target = at + step
+			found = true
+	if not found:
+		return from.direction_to(goal)
+	return from.direction_to(ORIGIN + (Vector2(target) + Vector2(0.5, 0.5)) * TILE_SIZE)
+
+const FAR := 1 << 20
+
+func _steps_at(cell: Vector2i) -> int:
+	if cell.x < 0 or cell.y < 0 or cell.x >= size.x or cell.y >= size.y:
+		return FAR
+	return _flow[cell.y * size.x + cell.x]
+
+func _flood(goal: Vector2i) -> void:
+	_flow_goal = goal
+	_flow_stamp = _tiles_stamp
+	_flow.resize(size.x * size.y)
+	_flow.fill(FAR)
+	if not Rect2i(Vector2i.ZERO, size).has_point(goal):
+		return
+	var queue := PackedInt32Array([goal.y * size.x + goal.x])
+	_flow[queue[0]] = 0
+	var cursor := 0
+	while cursor < queue.size():
+		var k := queue[cursor]
+		cursor += 1
+		for direction: Vector2i in DIRECTIONS:
+			var x := k % size.x + direction.x
+			var y := k / size.x + direction.y
+			if x < 0 or y < 0 or x >= size.x or y >= size.y:
+				continue
+			var n := y * size.x + x
+			if tiles[n] == Tile.FLOOR and _flow[n] == FAR:
+				_flow[n] = _flow[k] + 1
+				queue.append(n)
 
 func move_circle(position: Vector2, radius: float, motion: Vector2) -> Vector2:
 	var steps := clampi(ceili((absf(motion.x) + absf(motion.y)) / 4.0), 1, 24)

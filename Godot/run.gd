@@ -408,6 +408,9 @@ class Enemy:
 	var last_flip := 1.0
 	var avoid_time := 0.0
 	var avoid_dir := Vector2.ZERO
+	var asleep := false              ## 大房间里还没察觉玩家：原地不动
+	var nav_time := 0.0              ## 隔一小段时间才重新找一次路
+	var nav_dir := Vector2.ZERO      ## 直线被岩壁挡住时的绕行方向；零 = 直走
 
 	func to_save_dict() -> Dictionary:
 		return {
@@ -449,6 +452,7 @@ class Enemy:
 			"last_flip": last_flip,
 			"avoid_time": avoid_time,
 			"avoid_dir": [avoid_dir.x, avoid_dir.y],
+			"asleep": asleep,
 		}
 
 	static func from_save_dict(data: Dictionary) -> Enemy:
@@ -498,6 +502,7 @@ class Enemy:
 		enemy.spin = float(data.get("spin", 0.0))
 		enemy.last_flip = float(data.get("last_flip", 1.0))
 		enemy.avoid_time = float(data.get("avoid_time", 0.0))
+		enemy.asleep = bool(data.get("asleep", false))
 		var av = data.get("avoid_dir", [0.0, 0.0])
 		if typeof(av) == TYPE_ARRAY and av.size() == 2:
 			enemy.avoid_dir = Vector2(float(av[0]), float(av[1]))
@@ -954,7 +959,7 @@ func end_run(keep_rewards := true) -> void:
 func _start_floor(depth: int) -> void:
 	# 血脉觉醒后不再生成血脉奇遇房
 	dungeon.generate(depth, rng, player.branch == 0)
-	_enter_room(0, Dungeon.START)
+	_enter_room(0, dungeon.start_position())
 	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_name(dungeon.theme)], 2.6)
 	save_crash_snapshot()
 
@@ -1265,11 +1270,15 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	match room.kind:
 		Dungeon.Kind.START, Dungeon.Kind.FIGHT:
 			var count := 3 + dungeon.depth + rng.randi_range(0, 1)
+			var cavern := _cavern()
+			if not cavern.is_empty():
+				count = roundi(count * float(cavern.enemy_scale["start" if room.kind == Dungeon.Kind.START else "fight"]))
 			var spawn_pool := Data.spawn_pool()
 			for i in count:
 				var pool_size: int = mini(spawn_pool.size(), [4, 5, 8, 9, 11][mini(dungeon.depth, 4)])
 				var type: EnemyType = spawn_pool[rng.randi_range(0, pool_size - 1)] as EnemyType
-				spawn_enemy(type, _spawn_position(player.pos, 170.0))
+				var spawned := spawn_enemy(type, _spawn_position(player.pos, 170.0))
+				spawned.asleep = not cavern.is_empty()
 		Dungeon.Kind.BOSS:
 			var position := _boss_position(player.pos)
 			var boss := spawn_enemy(EnemyType.BOSS, position)
@@ -1285,13 +1294,13 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			boss.phase_time = 1.8
 			_set_banner(boss.display_name if not boss.display_name.is_empty() else "守卫房间", 2.2)
 		Dungeon.Kind.TREASURE:
-			_add_pickup(Pickup.CHEST, Dungeon.CENTER)
+			_add_pickup(Pickup.CHEST, dungeon.center())
 			_set_banner("宝箱", 1.6)
 		Dungeon.Kind.SHOP:
 			var pool := _item_pool()
 			for i in 3:
 				var item: int = pool[rng.randi_range(0, pool.size() - 1)]
-				_add_pickup(item, Dungeon.CENTER + Vector2((i - 1) * 90, -20), Data.item(item).price)
+				_add_pickup(item, dungeon.center() + Vector2((i - 1) * 90, -20), Data.item(item).price)
 			# 每间商店必定额外刷新宝物，且从本期起额外生成一件：宝物池 2 件时 并列 + 隐身烟雾各一件
 			var treasures := Data.treasures()
 			if not treasures.is_empty():
@@ -1304,10 +1313,10 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 					var pick := rng.randi_range(0, avail.size() - 1)
 					var treasure_idx: int = avail[pick]
 					avail.remove_at(pick)
-					_add_treasure_pickup(treasure_idx, Dungeon.CENTER + spots[si], int(treasures[treasure_idx].price))
+					_add_treasure_pickup(treasure_idx, dungeon.center() + spots[si], int(treasures[treasure_idx].price))
 			_set_banner("行商", 1.6)
 		Dungeon.Kind.REST:
-			_add_pickup(Pickup.REST, Dungeon.CENTER)
+			_add_pickup(Pickup.REST, dungeon.center())
 			_set_banner("刀冢 · 休整", 1.6)
 		Dungeon.Kind.EVENT:
 			_start_event()
@@ -1346,16 +1355,14 @@ func _floor_has_gate() -> bool:
 	return false
 
 func _gate_position() -> Vector2:
-	if player.pos.distance_to(Dungeon.CENTER) >= 56.0 \
-			and not dungeon.blocks_circle(Dungeon.CENTER, 24.0) \
-			and not _egg_blocks(Dungeon.CENTER, 24.0):
-		return Dungeon.CENTER
+	var middle := dungeon.center()
+	if player.pos.distance_to(middle) >= 56.0 \
+			and not dungeon.blocks_circle(middle, 24.0) \
+			and not _egg_blocks(middle, 24.0):
+		return middle
 	var best := Vector2.ZERO
 	var best_distance := -1.0
-	for candidate: Vector2 in [
-		Vector2(480, 150), Vector2(480, 300), Vector2(480, 400),
-		Vector2(210, 170), Vector2(750, 170), Vector2(210, 400), Vector2(750, 400),
-	]:
+	for candidate in _open_spots():
 		if dungeon.blocks_circle(candidate, 24.0) or _egg_blocks(candidate, 24.0):
 			continue
 		var distance := candidate.distance_to(player.pos)
@@ -1363,6 +1370,23 @@ func _gate_position() -> Vector2:
 			best_distance = distance
 			best = candidate
 	return best if best_distance >= 0.0 else _boss_position(player.pos)
+
+## 当前房间的 HD-2D 大房间参数；单屏房间为空
+func _cavern() -> Dictionary:
+	return Data.theme_cavern(dungeon.theme) if dungeon.layout != null else {}
+
+## 放门和 BOSS 的候选点：中线上三个、四角四个，随房间大小伸缩
+func _open_spots() -> Array[Vector2]:
+	var spots: Array[Vector2] = []
+	var stretch := Vector2(dungeon.size) / Vector2(Dungeon.SIZE)
+	for offset: Vector2 in [Vector2(0, -150), Vector2(0, 0), Vector2(0, 100),
+			Vector2(-270, -130), Vector2(270, -130), Vector2(-270, 100), Vector2(270, 100)]:
+		spots.append(dungeon.center() + offset * stretch)
+	return spots
+
+func _random_spot() -> Vector2:
+	var stretch := Vector2(dungeon.size) / Vector2(Dungeon.SIZE)
+	return dungeon.center() + Vector2(rng.randf_range(-300, 300), rng.randf_range(-130, 130)) * stretch
 
 func _boss_variant() -> int:
 	var variants := Data.boss_variants()
@@ -1374,12 +1398,9 @@ func _boss_variant() -> int:
 
 func _boss_position(from: Vector2) -> Vector2:
 	# 永远挑离玩家入口最远的空地，别让 BOSS 蹲在门口
-	var best := Vector2(480, 170)
+	var best := dungeon.center() + Vector2(0, -130)
 	var best_distance := -1.0
-	for candidate: Vector2 in [
-		Vector2(480, 150), Vector2(480, 300), Vector2(480, 400),
-		Vector2(210, 170), Vector2(750, 170), Vector2(210, 400), Vector2(750, 400),
-	]:
+	for candidate in _open_spots():
 		if dungeon.blocks_circle(candidate, 34.0):
 			continue
 		var distance := candidate.distance_to(from)
@@ -1390,15 +1411,15 @@ func _boss_position(from: Vector2) -> Vector2:
 
 func _spawn_position(avoid: Vector2, distance: float) -> Vector2:
 	for i in 120:
-		var candidate := Dungeon.CENTER + Vector2(rng.randf_range(-300, 300), rng.randf_range(-130, 130))
+		var candidate := _random_spot()
 		if _clear_spawn(candidate, avoid, distance):
 			return candidate
-	for y in range(2, Dungeon.SIZE.y - 2):
-		for x in range(2, Dungeon.SIZE.x - 2):
+	for y in range(2, dungeon.size.y - 2):
+		for x in range(2, dungeon.size.x - 2):
 			var candidate := Dungeon.ORIGIN + Vector2(x + 0.5, y + 0.5) * Dungeon.TILE_SIZE
 			if _clear_spawn(candidate, avoid, distance):
 				return candidate
-	return Dungeon.CENTER
+	return dungeon.center()
 
 func _clear_spawn(candidate: Vector2, avoid: Vector2, distance: float) -> bool:
 	if candidate.distance_to(avoid) < distance or dungeon.blocks_circle(candidate, 21.0):
@@ -2507,6 +2528,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 			"phantom" if _phantom_dealing_damage else "hero", int(enemy.type), damage, enemy.hp - damage, time])
 	enemy.hp -= damage
 	enemy.hurt = 0.22
+	_wake(enemy)
 	if player.hp > 0.0:
 		player.hp = minf(player.max_hp, player.hp + damage * player.lifesteal)
 	var def := Data.enemy(enemy.type)
@@ -2739,8 +2761,19 @@ func _resolve_enemy_overlap(enemy: Enemy) -> Vector2:
 		pos = dungeon.move_circle(pos, enemy.radius, dir * (keep - gap) * 0.5)
 	return pos
 
+## 惊醒一只，附近的同伴跟着醒
+func _wake(enemy: Enemy) -> void:
+	if not enemy.asleep:
+		return
+	enemy.asleep = false
+	var reach := float(_cavern().get("wake_group", 0.0))
+	for other in enemies:
+		if other.asleep and other.pos.distance_to(enemy.pos) < reach:
+			_wake(other)
+
 func update_enemies(dt: float) -> void:
 	var pending: Array[Vector3] = []
+	var wake_distance := float(_cavern().get("wake_distance", INF))
 	for enemy in enemies:
 		enemy.hurt = maxf(0.0, enemy.hurt - dt)
 		enemy.attack_time = maxf(0.0, enemy.attack_time - dt)
@@ -2754,6 +2787,21 @@ func update_enemies(dt: float) -> void:
 			continue
 		enemy.contact -= dt
 		var delta := player.pos - enemy.pos
+		if enemy.asleep:
+			if delta.length() < wake_distance and dungeon.sight(enemy.pos, player.pos, 4.0):
+				_wake(enemy)
+			else:
+				enemy.stride = 0.0
+				continue
+		if dungeon.layout != null:
+			# 直线被岩壁挡住就改走绕行方向；朝向、出手判定仍按真实距离算
+			enemy.nav_time -= dt
+			if enemy.nav_time <= 0.0:
+				enemy.nav_time = 0.2
+				enemy.nav_dir = Vector2.ZERO if dungeon.sight(enemy.pos, player.pos, enemy.radius) \
+					else dungeon.path_direction(enemy.pos, player.pos)
+			if enemy.nav_dir != Vector2.ZERO:
+				delta = enemy.nav_dir * maxf(delta.length(), 320.0)
 		var angle := delta.angle()
 		var distance := delta.length()
 		var velocity := Vector2.ZERO
@@ -3032,7 +3080,7 @@ func _ranged_boss(enemy: Enemy, angle: float, distance: float, variant: int, rag
 		if enemy.teleport <= 0.0:
 			enemy.teleport = 2.6 if rage else 4.0
 			for attempt in 60:
-				var candidate := Dungeon.CENTER + Vector2(rng.randf_range(-300, 300), rng.randf_range(-130, 130))
+				var candidate := _random_spot()
 				if candidate.distance_to(player.pos) >= 170.0 and not dungeon.blocks_circle(candidate, enemy.radius):
 					enemy.pos = candidate
 					break
