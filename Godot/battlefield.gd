@@ -55,8 +55,8 @@ const SWORDSMAN_ANCHOR := Vector2(36, 55)
 const WALK_FRAME_COUNT := 20
 const WALK_DISTANCE_PER_FRAME := 2.0
 const WALK_FRAMES_PER_POSE := 5
-# 蓄力动画（居合斩 v11 蓄力段）：8 个朝向 × 30 帧，每帧 80×80，和 ArmedMotion 的像素视图同一套渲染管线、同一锚点。
-# 动作源＝Blender 居合斩 v8 的 f00~f20（起势→沉身→入居合架势）拉长到 30 帧（1.0 秒 @30fps，等价游戏 CHARGE_TIME）。
+# 蓄力动画（UAL2 Sword_Dash_RM 蓄力段）：8 个朝向 × 30 帧，每帧 80×80，和 ArmedMotion 的像素视图同一套渲染管线、同一锚点。
+# 动作源＝UAL2 Sword_Dash_RM 的 f0~f6（站立→下蹲压低成低弓步，刀抬至肩后上方）连续插值拉长到 30 帧（1.0 秒 @30fps，等价 CHARGE_TIME）。
 # 图集按 10 列排帧：第 k 个朝向占 3 行，帧号 = 列 + 行内偏移 × 10。
 const CHARGE_BREATH_SHEET = preload("res://assets/swordsman-charge-breath.png")
 const CHARGE_BREATH_CELL := 80
@@ -65,14 +65,15 @@ const CHARGE_BREATH_ROWS_PER_DIR := 3
 const CHARGE_BREATH_FRAMES := 30
 # 蓄满前 30 帧线性走完 1.0 秒（30fps）；蓄满后保持最后一帧的居合架势，直到松手或 1.8s 超时自动放出。
 const CHARGE_BREATH_CHARGE_FRAMES := 30
-# 释放剑气「居合斩」像素动画（v11 释放段）：8 个朝向 × 49 帧、每帧 80×80（与蓄力图集同一管线/锚点/排帧规则）。
-# 动作源＝居合斩 v8 的 f21~f69：拔刀斩 → 收刀蓄势 → 横劈 → 残心 → 举刀过顶 → 收招纳刀，30fps 播完 1.633 秒。
-# 判定/剑气波仍按原 swing 时长走；判定结束后动画继续播完，玩家移动 / 闪避 / 再出招 / 受击时中断。
+# 释放剑气「突进斩·旋斩」像素动画：8 个朝向 × 40 帧、每帧 80×80（与蓄力图集同一管线/锚点/排帧规则）。
+# 动作源＝UAL2 Sword_Dash_RM 的 f7~f46 重定时：原地 360° 水平旋斩 f0~f12（源 5 帧拉伸至 12 帧，0.4s）→ 随挥定姿 f12~f24
+# → 起身收招 f24~f39，30fps 播完 1.333 秒；源片 +3.69m 前冲位移已完全去掉，根骨原地不动。
+# 剑气波/近身判定在 f7（t≈0.233s）出手；判定结束后动画继续播完，玩家移动 / 闪避 / 再出招 / 受击时中断。
 const CHARGE_SLASH_SHEET = preload("res://assets/swordsman-charge-slash.png")
 const CHARGE_SLASH_CELL := 80
 const CHARGE_SLASH_COLUMNS := 10
-const CHARGE_SLASH_ROWS_PER_DIR := 5
-const CHARGE_SLASH_FRAMES := 49
+const CHARGE_SLASH_ROWS_PER_DIR := 4
+const CHARGE_SLASH_FRAMES := 40
 const CHARGE_SLASH_FPS := 30.0
 # 蓄力气焰已停用（用户要求取消蓄力时的气焰）；素材 res://assets/charge-aura-6f.png 暂留图集里，需要时再启用。
 # Sword-hand offsets from the character pivot for idle, four run poses and windup.
@@ -94,6 +95,19 @@ const ATTACK_SHOULDERS := [
 const PICKUP_ART := {
 	Run.Pickup.CHEST: Vector2i(1, 7), Run.Pickup.REST: Vector2i(5, 3)
 }
+# 宝物图标用的 3 张灰色像素烟团（48×48，最近邻放大）
+const SMOKE_PUFFS: Array[Texture2D] = [
+	preload("res://assets/fx/smoke_puff_0.png"),
+	preload("res://assets/fx/smoke_puff_1.png"),
+	preload("res://assets/fx/smoke_puff_2.png"),
+]
+# Seedream 灰色像素烟雾动画：4×2 精灵图，每格 96×96，8 帧硬边不透明中性灰，30fps 下各帧持续 tick = [2,4,4,4,4,4,4,4]（共 1.0 秒）
+const SMOKE_FX_SHEET := preload("res://assets/fx/smoke_seedream_sheet.png")
+const SMOKE_FX_CELL := 96
+const SMOKE_FX_COLS := 4
+const SMOKE_FX_TICKS: Array[int] = [2, 4, 4, 4, 4, 4, 4, 4]
+const SMOKE_FX_DRAW_SIZE := 180.0  # 最大烟团约 157×148 世界像素，与旧程序化烟团覆盖范围一致
+const SMOKE_FX_FPS := 30.0
 # 小怪蜘蛛八向贴图：8 行（方向 d0..d7 顺时针：右/右下/下/左下/左/左上/上/右上）× 8 帧
 const STALKER_SHEET := preload("res://assets/spiders/baked/stalker_walk_atlas.png")
 const STALKER_CELL := 64
@@ -175,6 +189,16 @@ var side_run_view := SubViewport.new()
 var side_run_active := false
 var armed_motion_enabled := true
 var armed_motion: ArmedMotion
+# “并列”宝物幻影：第二个 ArmedMotion 回放主角 0.5 秒前的渲染状态（激活期间才显示）
+var phantom_motion: ArmedMotion
+var phantom_replay_run := Run.ReplayRun.new()
+var phantom_visual_history: Array[Dictionary] = []
+# 幻影蓄力时与主角共用最新的 30 帧蓄力序列（而不是 ArmedMotion 的旧蓄力姿态）
+var phantom_charge_breath := false
+var phantom_charge_frame := 0
+var phantom_charge_dir := 0
+# 幻影整体不透明度系数（在当前显示透明度基础上再降到 50%）
+const PHANTOM_OPACITY_SCALE := 0.5
 var skeleton_squad: SkeletonSquad
 
 func _ready() -> void:
@@ -203,6 +227,7 @@ func update_walk_animation(previous_room_revision: int) -> void:
 		player_motion_heading = PI / 2.0
 		player_travel_heading = player_motion_heading
 		last_facing_swing_direction = 0
+		phantom_visual_history.clear()
 		return
 	var displacement := run.movement_delta
 	var distance := displacement.length()
@@ -267,7 +292,118 @@ func _refresh_armed_motion(dt: float) -> void:
 			if active and not defeated and run.swing.active else Vector2.ZERO
 		armed_motion.update_pose(active, player_motion_heading, player_travel, walking, player.sprinting,
 			dt, run.blade_skin(), run, player_travel_heading, attack_grip)
+	_record_phantom_visual_snapshot()
+	_refresh_phantom_motion(dt)
 	player_travel = 0.0
+
+
+func _record_phantom_visual_snapshot() -> void:
+	if run.mode != Run.Mode.PLAY:
+		return
+	var p := run.player
+	phantom_visual_history.append({
+		"t": run.phantom_clock,
+		"heading": player_motion_heading,
+		"travel": player_travel,
+		"walking": walking,
+		"sprinting": p.sprinting,
+		"skin": run.blade_skin(),
+		"travel_heading": player_travel_heading,
+		"hp": p.hp,
+		"smoke_time": p.smoke_time,
+		"smoke_angle": p.smoke_angle,
+		"hurt": p.hurt,
+		"dash_time": p.dash_time,
+		"dash_dir": p.dash_dir,
+		"charging": p.charging,
+		"charge_time": p.charge_time,
+		"blink": p.blink,
+		"death_time": p.death_time,
+		"branch": p.branch,
+		"aim": p.aim,
+		"swing_active": run.swing.active,
+		"swing_move": run.swing.move,
+		"swing_angle": run.swing.angle,
+		"swing_direction": run.swing.direction,
+		"swing_elapsed": run.swing.elapsed,
+		"swing_speed": run.swing.speed,
+		"swing_charged": run.swing.charged,
+		"swing_progress": run.swing_progress() if run.swing.active else 0.0,
+	})
+	var cutoff := run.phantom_clock - 1.4
+	while phantom_visual_history.size() > 1 and float(phantom_visual_history[0].t) < cutoff:
+		phantom_visual_history.pop_front()
+
+
+func _refresh_phantom_motion(dt: float) -> void:
+	var active: bool = armed_motion_enabled and run.mode == Run.Mode.PLAY and run.player.hp > 0.0 \
+		and run.phantom_active and not run.phantom_hidden \
+		and ((armed_motion != null and armed_motion.ready_to_draw) or phantom_motion != null or DisplayServer.get_name() == "headless")
+	if phantom_motion == null and active and DisplayServer.get_name() != "headless":
+		phantom_motion = ArmedMotion.new()
+		add_child(phantom_motion)
+	if not active:
+		phantom_charge_breath = false
+		if phantom_motion != null:
+			phantom_motion.update_pose(false, 0.0, 0.0, false, false, 0.0, Color.WHITE)
+		return
+	var target_t := run.phantom_clock - run.phantom_delay()
+	if run.phantom_start_clock >= 0.0:
+		# 刚激活的前 0.5 秒还没有“0.5 秒前”的轨迹：幻影先在生成点保持激活时的姿态，之后开始复读
+		target_t = maxf(target_t, run.phantom_start_clock)
+	var snap: Dictionary = {}
+	for i in range(phantom_visual_history.size() - 1, -1, -1):
+		var s: Dictionary = phantom_visual_history[i]
+		if float(s.t) <= target_t + 0.0005:
+			if target_t - float(s.t) <= 0.14:
+				snap = s
+			break
+	if snap.is_empty() and not phantom_visual_history.is_empty():
+		# 刚进房/刚获得宝物的头 0.5 秒：先用最早的快照播待机，等历史攒够再切到精确延迟
+		snap = phantom_visual_history[0]
+	if snap.is_empty():
+		phantom_charge_breath = false
+		if phantom_motion != null:
+			phantom_motion.update_pose(false, 0.0, 0.0, false, false, 0.0, Color.WHITE)
+		return
+	var rp: Run.ReplayPlayer = phantom_replay_run.player
+	rp.hp = float(snap.hp)
+	rp.smoke_time = float(snap.smoke_time)
+	rp.smoke_angle = float(snap.smoke_angle)
+	rp.hurt = float(snap.hurt)
+	rp.dash_time = float(snap.dash_time)
+	rp.dash_dir = snap.dash_dir
+	rp.charging = bool(snap.charging)
+	rp.charge_time = float(snap.charge_time)
+	rp.death_time = float(snap.death_time)
+	rp.branch = int(snap.branch)
+	rp.aim = float(snap.aim)
+	rp.sprinting = bool(snap.sprinting)
+	var rs: Run.ReplaySwing = phantom_replay_run.swing
+	rs.active = bool(snap.swing_active)
+	rs.move = int(snap.swing_move)
+	rs.angle = float(snap.swing_angle)
+	rs.direction = int(snap.swing_direction)
+	rs.elapsed = float(snap.swing_elapsed)
+	rs.speed = float(snap.swing_speed)
+	rs.charged = bool(snap.swing_charged)
+	phantom_replay_run.progress = float(snap.swing_progress)
+	phantom_replay_run.move_dict = run.move_data(int(snap.swing_move))
+	phantom_replay_run.skin = snap.skin
+	# 幻影蓄力：与主角 _show_charge_breath() 相同条件，改用最新蓄力图集（站定蓄力时 30 帧线性播完 1 秒，蓄满停在最后一帧）
+	phantom_charge_breath = rp.charging and not bool(snap.walking) and rp.hp > 0.0 and rp.hurt <= 0.0 \
+		and rp.dash_time <= 0.0 and float(snap.get("blink", 0.0)) <= 0.0 and rp.smoke_time < 0.0
+	if phantom_charge_breath:
+		var ce := rp.charge_time
+		if ce < Run.CHARGE_TIME:
+			phantom_charge_frame = clampi(int(ce / Run.CHARGE_TIME * float(CHARGE_BREATH_CHARGE_FRAMES)), 0, CHARGE_BREATH_CHARGE_FRAMES - 1)
+		else:
+			phantom_charge_frame = CHARGE_BREATH_FRAMES - 1
+		phantom_charge_dir = _facing_row(rp.aim)
+	if phantom_motion == null:
+		return
+	phantom_motion.update_pose(true, float(snap.heading), float(snap.travel), bool(snap.walking), bool(snap.sprinting),
+		dt, snap.skin, phantom_replay_run, float(snap.travel_heading), Vector2.ZERO)
 
 func _refresh_skeletons(dt: float) -> void:
 	if skeleton_squad == null:
@@ -433,7 +569,9 @@ func _draw() -> void:
 			draw_circle(bullet.pos, 5, bullet.color, true, -1, true)
 	for wave in run.waves:
 		_draw_wave(wave)
+	_draw_phantom()
 	_draw_player()
+	_draw_smoke_fx()
 	_draw_branch_fx()
 	if run.player.charging:
 		_draw_charge_bar()
@@ -604,7 +742,7 @@ func _draw_charge_breath(pos: Vector2) -> void:
 		_player_tint())
 
 func _update_charge_slash(dt: float) -> void:
-	# 蓄力剑气「居合斩」释放动画计时：满蓄剑气起手时开始，30fps 播 49 帧（1.633 秒）。
+	# 蓄力剑气「突进斩·旋斩」释放动画计时：满蓄剑气起手时开始，30fps 播 40 帧（1.333 秒）。
 	# 剑气判定（swing，0.52 秒）结束后动画继续播完；期间玩家移动 / 冲刺 / 再出招 / 蓄力 / 受击 / 死亡都会中断收尾。
 	var player := run.player
 	var swing := run.swing
@@ -620,7 +758,7 @@ func _update_charge_slash(dt: float) -> void:
 	if not charge_slash_playing:
 		return
 	var interrupted := player.hp <= 0.0 or player.hurt > 0.0 or player.dash_time > 0.0 \
-		or swing.active or player.charging or walking or player.blink > 0.0
+		or swing.active or player.charging or walking or player.blink > 0.0 or player.smoke_time >= 0.0
 	if interrupted or charge_slash_elapsed >= float(CHARGE_SLASH_FRAMES) / CHARGE_SLASH_FPS:
 		charge_slash_playing = false
 		charge_slash_swing_elapsed = -1.0
@@ -628,7 +766,7 @@ func _update_charge_slash(dt: float) -> void:
 	charge_slash_elapsed += dt
 
 func _show_charge_slash() -> bool:
-	# 满蓄剑气松手后的全套「居合斩」释放动画（只替换蓄力剑气的挥砍，其它招式仍用 ArmedMotion 的三维像素视图）
+	# 满蓄剑气松手后的全套「突进斩·旋斩」释放动画（只替换蓄力剑气的挥砍，其它招式仍用 ArmedMotion 的三维像素视图）
 	return charge_slash_playing
 
 func _charge_slash_frame() -> int:
@@ -649,15 +787,17 @@ func _draw_branch_fx() -> void:
 	if player.hp <= 0.0 or player.branch == 0:
 		return
 	var pos := player.pos
+	# 隐身期间血脉光效随本体一起压到 20%，避免把透明的主角“照亮”
+	var ghost := run.smoke_opacity() if player.stealth_time > 0.0 else 1.0
 	var aura: Color = Color("#f2d489") if player.branch == Run.BRANCH_DRAGON else Color("#e8645c")
 	var breath := 0.55 + 0.45 * sin(run.time * 3.4)
 	draw_circle(pos + Vector2(0, -4), 15.0 + 9.0 * player.blade_glow,
-		Color(aura.r, aura.g, aura.b, (0.05 + 0.13 * player.blade_glow) * breath), true, -1.0, true)
+		Color(aura.r, aura.g, aura.b, (0.05 + 0.13 * player.blade_glow) * breath * ghost), true, -1.0, true)
 	if player.eye_glow > 0.02:
 		var look := Vector2.from_angle(player.aim)
 		var across := look.orthogonal()
 		var eye_center := pos + look * 4.0 + Vector2(0, -8)
-		var eye_alpha := 0.35 + 0.6 * player.eye_glow
+		var eye_alpha := (0.35 + 0.6 * player.eye_glow) * ghost
 		for sgn: float in [-1.0, 1.0]:
 			var eye: Vector2 = eye_center + across * 3.0 * sgn
 			draw_circle(eye, 6.0, Color(1.0, 0.20, 0.16, 0.22 * eye_alpha), true, -1.0, true)
@@ -715,6 +855,64 @@ func _draw_branch_fx() -> void:
 			draw_arc(pos + Vector2(0, -2), 33.0, aim + swept - 0.50, aim + swept + 0.22, 14,
 				Color(tint.r, tint.g, tint.b, strength * 0.55).lightened(0.22), 2.6, true)
 
+func _draw_phantom() -> void:
+	# “并列”宝物的幻影：青蓝色半透明复读体（本体是高亮青蓝刀光 + 0.5 秒前动作/位置的 第 2 个 ArmedMotion）
+	# 不透明度：所有幻影元素的 alpha 在当前基础上再乘 PHANTOM_OPACITY_SCALE（降低 50%）
+	if not run.phantom_active or run.phantom_hidden or run.player.hp <= 0.0 or run.mode != Run.Mode.PLAY:
+		return
+	var pos := run.phantom_pos
+	var op := PHANTOM_OPACITY_SCALE
+	var breathe := 0.88 + 0.12 * sin(run.time * 6.5)
+	var pulse: float = clampf(run.phantom_pulse, 0.0, 1.0)
+	draw_ellipse_shadow(pos + Vector2(0, 3), 13.0, 0.30 * op)
+	# 脚下青蓝光环 + 身体外发光
+	draw_circle(pos + Vector2(0, -9), 27.0 + 5.0 * pulse, Color(0.32, 0.76, 1.0, (0.075 * breathe + 0.06 * pulse) * op), true, -1.0, true)
+	draw_arc(pos + Vector2(0, 2), 16.5, 0.0, TAU, 28, Color(0.46, 0.86, 1.0, (0.26 + 0.22 * pulse) * op), 1.8, true)
+	draw_arc(pos + Vector2(0, 2), 21.0 + 2.0 * pulse, 0.0, TAU, 28, Color(0.62, 0.94, 1.0, 0.13 * breathe * op), 1.2, true)
+	# 幻影完成自己的「影袭」后留下的青色斩痕（从消失点拉到落点）
+	if run.phantom_slash_time > 0.0:
+		var st: float = clampf(run.phantom_slash_time / 0.34, 0.0, 1.0)
+		var sdir: Vector2 = (run.phantom_slash_to - run.phantom_slash_from).normalized()
+		var sperp := sdir.orthogonal()
+		var shead := run.phantom_slash_from
+		var stail := run.phantom_slash_to + sdir * 8.0
+		var swaist := shead.lerp(stail, 0.5)
+		var sbulge := 9.0 + minf(0.10 * shead.distance_to(stail), 14.0) * (0.55 + 0.45 * st)
+		draw_colored_polygon(PackedVector2Array([
+			shead + sperp * 1.0, swaist + sperp * sbulge, stail + sperp * 0.4,
+			swaist - sperp * sbulge, shead - sperp * 1.0]), Color(0.25, 0.75, 1.0, 0.42 * st * op))
+		draw_colored_polygon(PackedVector2Array([
+			shead + sperp * 0.5, swaist + sperp * sbulge * 0.40, stail,
+			swaist - sperp * sbulge * 0.40, shead - sperp * 0.5]), Color(0.62, 0.94, 1.0, 0.62 * st * op))
+	# 幻影自己的青色刀光（动作与主角 0.5 秒前完全同步）
+	var gp: float = run.phantom_progress
+	if run.phantom_swing.active and gp > 0.10 and gp < 0.62 and phantom_motion != null and phantom_motion.ready_to_draw:
+		katana.draw_smear(self, run.phantom_swing.move, run.phantom_swing.angle,
+			0.0 if run.phantom_swing.direction < 0 else 1.0, gp,
+			Color(0.38, 0.84, 1.0, 0.95 * op), func(_t: float) -> Vector2: return pos.round())
+	var boost := 0.18 * pulse
+	if phantom_charge_breath:
+		# 最新蓄力序列：与主角同一张 swordsman-charge-breath.png、同一锚点/朝向/帧号
+		var frame := phantom_charge_frame
+		var column := frame % CHARGE_BREATH_COLUMNS
+		var row := phantom_charge_dir * CHARGE_BREATH_ROWS_PER_DIR + floori(frame / float(CHARGE_BREATH_COLUMNS))
+		var src := Rect2(column * CHARGE_BREATH_CELL, row * CHARGE_BREATH_CELL, CHARGE_BREATH_CELL, CHARGE_BREATH_CELL)
+		var dest := Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE)
+		for off: Vector2 in [Vector2(-2, 0), Vector2(2, 0), Vector2(0, -2), Vector2(0, 2)]:
+			draw_texture_rect_region(CHARGE_BREATH_SHEET, Rect2(dest.position + off, dest.size), src,
+				Color(0.30, 0.74, 1.0, (0.20 + boost * 0.5) * op))
+		draw_texture_rect_region(CHARGE_BREATH_SHEET, dest, src, Color(0.62 + boost, 0.93 + boost, 1.0, 0.72 * op))
+	elif phantom_motion != null and phantom_motion.ready_to_draw:
+		var tex: Texture2D = phantom_motion.pixel_view.get_texture()
+		var dest := Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE)
+		# 外圈青色辉光（轻微错位叠色，像素硬边）
+		for off: Vector2 in [Vector2(-2, 0), Vector2(2, 0), Vector2(0, -2), Vector2(0, 2)]:
+			draw_texture_rect(tex, Rect2(dest.position + off, dest.size), false,
+				Color(0.30, 0.74, 1.0, (0.20 + boost * 0.5) * op))
+		draw_texture_rect(tex, dest, false, Color(0.62 + boost, 0.93 + boost, 1.0, 0.72 * op))
+	else:
+		_draw_swordsman(pos, _facing_row(run.phantom_facing.angle()), 0, Color(0.52, 0.88, 1.0, 0.60 * op))
+
 func _draw_player() -> void:
 	var player := run.player
 	# 判定圆心 pos 已经跟着前踏前移（run.charge_lunge_offset）；影子、拖尾、速度线都按 pos 画，跟着人一起走。
@@ -739,12 +937,14 @@ func _draw_player() -> void:
 		draw_texture_rect(armed_motion.pixel_view.get_texture(),
 			Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), false, defeat_tint)
 		return
-	draw_ellipse_shadow(pos + Vector2(0, 3), 14)
+	var invisible: bool = player.stealth_time > 0.0
+	draw_ellipse_shadow(pos + Vector2(0, 3), 14, 0.7 * (run.smoke_opacity() if invisible else 1.0))
 	var trail: Array[Vector2] = run.player.dash_trail
-	for i in trail.size():
-		var shade := float(i + 1) / float(trail.size() + 1)
-		draw_circle(trail[i], 10.0 + 4.0 * shade, Color(0.60, 0.88, 1.0, 0.05 + 0.15 * shade))
-	if run.player.sprinting:
+	if not invisible:
+		for i in trail.size():
+			var shade := float(i + 1) / float(trail.size() + 1)
+			draw_circle(trail[i], 10.0 + 4.0 * shade, Color(0.60, 0.88, 1.0, 0.05 + 0.15 * shade))
+	if run.player.sprinting and not invisible:
 		# 奔跑速度线：三条顺着跑动方向的流线，行尾带一点扬尘
 		var heading: Vector2 = run.player.move_dir
 		var side := heading.orthogonal()
@@ -766,7 +966,7 @@ func _draw_player() -> void:
 		_draw_swordsman(Vector2.ZERO, direction, 0, Color("#957b8c"))
 		draw_set_transform(Vector2.ZERO)
 		return
-	if player.invulnerable > 0.0 and int(player.invulnerable * 20) % 2 == 0:
+	if player.invulnerable > 0.0 and not invisible and int(player.invulnerable * 20) % 2 == 0:
 		draw_arc(pos, 17, 0, TAU, 24, Color("#da7377"), 2, true)
 	if armed_motion != null and armed_motion.ready_to_draw:
 		if _show_attack_pose() and not _show_charge_slash():
@@ -775,7 +975,7 @@ func _draw_player() -> void:
 			katana.draw_smear(self, run.swing.move, run.swing.angle, 1.0,
 				progress, run.blade_tint(), _attack_grip_at.bind(pos.round()))
 		if _show_charge_breath():
-			# 新蓄力序列（3D 居合斩起势→架势）帧里身子没有额外前踏，直接画在判定圆心 pos
+			# 新蓄力序列（下蹲压低成低弓步）根骨原地不动，直接画在判定圆心 pos
 			_draw_charge_breath(pos)
 			return
 		if _show_charge_slash():
@@ -903,14 +1103,17 @@ func _draw_attack(pos: Vector2, direction: int, frame: int, tint: Color) -> void
 
 func _player_tint() -> Color:
 	var player := run.player
+	# 隐身烟雾生效期间，主角本体（含奔跑 / 蓄力 / 居合斩等所有像素序列）不透明度降到 20%
+	var ghost := run.smoke_opacity() if player.stealth_time > 0.0 else 1.0
 	# 攻击动作期间受击用 hit_flash；普通受击动画（Hurt）复用同一套淡白高频闪烁，不再红染
 	var flash := player.hit_flash
 	if flash <= 0.0 and player.hurt > 0.0:
 		flash = player.hurt
 	if flash > 0.0:
 		var pulse := absf(sin(flash * 20.0))
-		return Color(1.0, 1.0, 1.0, 0.55).lerp(Color(2.4, 2.4, 2.4, 1.0), pulse)
-	return Color.WHITE
+		var flashing: Color = Color(1.0, 1.0, 1.0, 0.55).lerp(Color(2.4, 2.4, 2.4, 1.0), pulse)
+		return Color(flashing.r, flashing.g, flashing.b, flashing.a * ghost)
+	return Color(1.0, 1.0, 1.0, ghost)
 
 func _facing_row(angle: float) -> int:
 	return posmod(roundi(angle / (TAU / 8.0)), 8)
@@ -1266,9 +1469,16 @@ func _draw_pickup(pickup: Dictionary) -> void:
 		draw_arc(pos, 23 + bob, 0, TAU, 30, Color("#8ae4e7"), 3, true)
 	else:
 		draw_ellipse_shadow(pos, 20)
-		_draw_item_icon(item, pos + Vector2(0, bob), 42.0)
-		if item >= 0 and run.player.coins >= pickup.price:
-			draw_arc(pos + Vector2(0, bob), 25.0, 0.0, TAU, 32, Color("#edc581"), 2, true)
+		if item == Run.Pickup.TREASURE:
+			var t_idx := int(pickup.get("treasure", 0))
+			var owned: bool = run.has_treasure(str(Data.treasure(t_idx).id))
+			_draw_treasure_icon(pos + Vector2(0, bob), 44.0, t_idx, owned)
+			if not owned and run.player.coins >= pickup.price:
+				draw_arc(pos + Vector2(0, bob), 27.0, 0.0, TAU, 32, Color("#8fe4d6"), 2, true)
+		else:
+			_draw_item_icon(item, pos + Vector2(0, bob), 42.0)
+			if item >= 0 and run.player.coins >= pickup.price:
+				draw_arc(pos + Vector2(0, bob), 25.0, 0.0, TAU, 32, Color("#edc581"), 2, true)
 	if pos.distance_to(run.player.pos) > 92:
 		return
 	var label: String
@@ -1276,8 +1486,99 @@ func _draw_pickup(pickup: Dictionary) -> void:
 		Run.Pickup.GATE: label = "下一层"
 		Run.Pickup.CHEST: label = "宝箱"
 		Run.Pickup.REST: label = "休整"
+		Run.Pickup.TREASURE:
+			var t_data := Data.treasure(int(pickup.get("treasure", 0)))
+			if run.has_treasure(str(t_data.id)):
+				label = "宝物 · %s  ·  已拥有" % t_data.name
+			else:
+				label = "宝物 · %s  ·  %d 金" % [t_data.name, pickup.price]
 		_: label = "%s  ·  %d 金" % [Data.item(item).name, pickup.price]
 	_caption(label, pos + Vector2(0, 37), Color("#f2dfbf"), 15)
+
+func _draw_juxtaposition_icon(pos: Vector2, size: float, accent: Color, owned: bool) -> void:
+	# 「并列」图标：左右并肩两道持刀人影——左边是青色半透明幻影，右边是实体主角，两人同步举刀
+	var dim := 0.52 if owned else 1.0
+	var s := size
+	# 深色圆底 + 青色描边
+	draw_circle(pos, s * 0.46, Color("#0d1a2b"))
+	draw_arc(pos, s * 0.46, 0.0, TAU, 26, Color(accent.r, accent.g, accent.b, 0.85 * dim), 2.0, true)
+	# 左侧：幻影（半透明青色，站在身后半步）
+	var gx := pos.x - s * 0.17
+	var gy := pos.y
+	var gcol := Color(0.55, 0.88, 1.0, 0.58 * dim)
+	draw_rect(Rect2(gx - s * 0.075, gy - s * 0.32, s * 0.15, s * 0.15), gcol)
+	draw_rect(Rect2(gx - s * 0.095, gy - s * 0.15, s * 0.19, s * 0.24), gcol)
+	draw_line(Vector2(gx + s * 0.09, gy - s * 0.03), Vector2(gx + s * 0.27, gy - s * 0.27),
+		Color(0.72, 0.95, 1.0, 0.72 * dim), 2.6, true)
+	draw_line(Vector2(gx - s * 0.055, gy + s * 0.09), Vector2(gx - s * 0.055, gy + s * 0.29), gcol, 3.4, true)
+	draw_line(Vector2(gx + s * 0.055, gy + s * 0.09), Vector2(gx + s * 0.055, gy + s * 0.29), gcol, 3.4, true)
+	# 右侧：主角实体（亮青白）
+	var mx := pos.x + s * 0.14
+	var my := pos.y
+	var mcol := Color("#dff6ff") if not owned else Color("#8ba6b5")
+	var bcol := Color("#8fe0ff") if not owned else Color("#5f8799")
+	draw_rect(Rect2(mx - s * 0.085, my - s * 0.34, s * 0.17, s * 0.17), mcol)
+	draw_rect(Rect2(mx - s * 0.105, my - s * 0.15, s * 0.21, s * 0.25), bcol)
+	draw_line(Vector2(mx - s * 0.12, my + s * 0.11), Vector2(mx - s * 0.12, my + s * 0.31), mcol, 3.8, true)
+	draw_line(Vector2(mx + s * 0.12, my + s * 0.11), Vector2(mx + s * 0.12, my + s * 0.31), mcol, 3.8, true)
+	draw_line(Vector2(mx - s * 0.06, my + s * 0.12), Vector2(mx - s * 0.06, my + s * 0.31), bcol, 3.2, true)
+	draw_line(Vector2(mx + s * 0.06, my + s * 0.12), Vector2(mx + s * 0.06, my + s * 0.31), bcol, 3.2, true)
+	draw_line(Vector2(mx - s * 0.10, my - s * 0.03), Vector2(mx - s * 0.29, my - s * 0.29),
+		Color("#e9fbff") if not owned else mcol, 3.2, true)
+	# 两人之间的并列连线
+	draw_line(Vector2(gx + s * 0.13, gy + s * 0.05), Vector2(mx - s * 0.13, my + s * 0.05),
+		Color(accent.r, accent.g, accent.b, 0.55 * dim), 1.4, true)
+
+
+func _draw_treasure_icon(pos: Vector2, size: float, treasure_idx: int, owned: bool = false) -> void:
+	# 隐身烟雾宝物图标：两团像素烟雾衬托一只橄榄绿烟雾罐（与 3D 手雷同配色）；已拥有时整体压暗
+	var accent: Color = Data.treasure(treasure_idx).color_val if treasure_idx >= 0 else Color("#9fe8dc")
+	if owned:
+		accent = accent.darkened(0.45)
+	if treasure_idx >= 0 and str(Data.treasure(treasure_idx).id) == Run.TREASURE_JUXTAPOSITION:
+		_draw_juxtaposition_icon(pos, size, accent, owned)
+		return
+	var puff_size := size * 0.66
+	var puff_tint := Color(0.55, 0.58, 0.62, 1.0) if owned else Color(1, 1, 1, 1.0)
+	draw_texture_rect(SMOKE_PUFFS[1], Rect2(pos + Vector2(-size * 0.42, -size * 0.38), Vector2(puff_size, puff_size)), false, puff_tint)
+	draw_texture_rect(SMOKE_PUFFS[2], Rect2(pos + Vector2(-size * 0.02, -size * 0.46), Vector2(puff_size, puff_size)), false, puff_tint.darkened(0.06))
+	var body_w := size * 0.34
+	var body_h := size * 0.54
+	var body := Rect2(pos - Vector2(body_w * 0.5, body_h * 0.5 + size * 0.02), Vector2(body_w, body_h))
+	draw_rect(body.grow(2.0), Color("#11101a"))
+	draw_rect(body, Color("#7b895d"))
+	draw_rect(Rect2(body.position + Vector2(body_w * 0.30, 0.0), Vector2(body_w * 0.40, body_h)), Color("#d58a3a"))
+	var cap := Rect2(body.position + Vector2(body_w * 0.10, -body_h * 0.14), Vector2(body_w * 0.80, body_h * 0.16))
+	draw_rect(cap, Color("#3d4247"))
+	draw_rect(Rect2(body.position + Vector2(body_w * 0.10, body_h * 0.99), Vector2(body_w * 0.80, body_h * 0.13)), Color("#3d4247"))
+	draw_line(body.position + Vector2(body_w * 0.16, 3.0), body.position + Vector2(body_w * 0.16, body_h - 3.0), Color(1, 1, 1, 0.26), 1.5)
+	draw_arc(pos + Vector2(0.0, -size * 0.05), size * 0.46, 0.0, TAU, 24, accent, 1.6, true)
+
+
+## 隐身烟雾特效：Seedream 8 帧灰色像素烟团动画（不透明硬边、无淡出）。
+## 地上的烟雾动画持续 1.0 秒（隐身/无敌仍 5 秒）；帧时序 30fps 下 [2,4,4,4,4,4,4,4] tick。
+func _smoke_fx_frame(t: float) -> int:
+	var acc := 0.0
+	for i in SMOKE_FX_TICKS.size():
+		acc += float(SMOKE_FX_TICKS[i]) / SMOKE_FX_FPS
+		if t < acc:
+			return i
+	return SMOKE_FX_TICKS.size() - 1
+
+
+func _draw_smoke_fx() -> void:
+	var t: float = run.smoke_fx_time
+	if t < 0.0:
+		return
+	var frame := _smoke_fx_frame(t)
+	var col := frame % SMOKE_FX_COLS
+	var row := frame / SMOKE_FX_COLS
+	var center: Vector2 = run.smoke_fx_pos
+	var size := Vector2.ONE * SMOKE_FX_DRAW_SIZE
+	draw_texture_rect_region(SMOKE_FX_SHEET,
+		Rect2(center.round() - size * 0.5, size),
+		Rect2(col * SMOKE_FX_CELL, row * SMOKE_FX_CELL, SMOKE_FX_CELL, SMOKE_FX_CELL))
+
 
 func _draw_item_icon(item: int, pos: Vector2, size: float) -> void:
 	if item < 0 and PICKUP_ART.has(item):

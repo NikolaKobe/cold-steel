@@ -398,13 +398,21 @@ func _test_progression() -> void:
 			if run.dungeon.rooms[i].kind == Dungeon.Kind.SHOP:
 				run._enter_room(i, Dungeon.CENTER)
 				run.player.coins = 100
+				_check(run.dungeon.rooms[i].pickups.size() == 5, "Shop should stock 3 items + 2 treasures")
+				var treasure_slots := 0
+				var treasure_ids: Dictionary = {}
+				for pk: Dictionary in run.dungeon.rooms[i].pickups:
+					if int(pk.item) == Run.Pickup.TREASURE:
+						treasure_slots += 1
+						treasure_ids[int(pk.treasure)] = true
+				_check(treasure_slots == 2 and treasure_ids.size() == 2, "Shop must always include two distinct treasure pickups")
 				var price: int = run.dungeon.rooms[i].pickups[1].price
 				_step(run, false, true)
-				_check(run.player.coins == 100 - price and run.dungeon.rooms[i].pickups.size() == 2,
+				_check(run.player.coins == 100 - price and run.dungeon.rooms[i].pickups.size() == 4,
 					"Shop purchase should charge and consume one item")
 				run._enter_room(0, Dungeon.START)
 				run._enter_room(i, Dungeon.CENTER)
-				_check(run.dungeon.rooms[i].pickups.size() == 2, "Reentering should keep remaining shop items")
+				_check(run.dungeon.rooms[i].pickups.size() == 4, "Reentering should keep remaining shop items")
 				break
 		if not run.dungeon.has_boss():
 			var gate_room := -1

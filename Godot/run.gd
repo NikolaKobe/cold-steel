@@ -25,20 +25,19 @@ const BRANCH_DEMON := 2
 const CHARGE_WIDTH := 1.65
 const CHARGE_DAMAGE := 1.45
 const CHARGE_OVERHOLD := 1.8
-# 蓄力「拔刀·刀藏身后」像素动画里的前踏：在素材第 9.6 帧起右脚往前踏、第 28.2 帧落到定格站姿。
-# 现在动画把 0~44 帧压进 1.0 秒蓄满（等效 45fps），所以按 30/45 折算到蓄力时间轴上：0.213 秒起踏、0.627 秒踏完。
-# 每帧的 80×80 格子本身没动，是动画里的身子（骨盆）往前送了；这里按 8 个朝向实测出骨盆在屏幕上挪了多少
-# （世界像素，下标 = 朝向行号 = round(aim / 45°) mod 8，跟 _facing_row 一致），蓄力时把判定圆心按同一条曲线推过去，
-# 画的时候 battlefield 再把这笔位移扣回来——画面和之前一模一样，判定跟着踏出去的身子走。
+# 蓄力「下蹲压低」动画（UAL2 Sword_Dash_RM 蓄力段）为原地动作：源片 +3.69m 前冲已去除、根骨锁死，蓄力全程不推判定圆心。
+# CHARGE_LUNGE_START / DURATION 仅为兼容旧存档字段保留，偏移表全为 0，charge_lunge_offset() 恒返回 0。
 const CHARGE_LUNGE_START := 0.213
 const CHARGE_LUNGE_DURATION := 0.413
+# 新蓄力动画（UAL2 突进斩下蹲压低）根骨锁死原地，不再前踏：蓄力时判定圆心原地不动（源 +3.69m 滑行已去除）。
 const CHARGE_LUNGE_OFFSETS := [
-	Vector2(9.24, 0.70), Vector2(14.62, 2.82), Vector2(11.26, 5.20), Vector2(1.08, 6.32),
-	Vector2(-9.66, 5.52), Vector2(-14.66, 3.38), Vector2(-11.26, 1.16), Vector2(-1.48, 0.04),
+	Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO,
+	Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO,
 ]
 # 任一侧血脉气息达到该值就立即觉醒对应血脉
 const BREATH_THRESHOLD := 60.0
-const WAVE_RELEASE_PROGRESS := 0.30
+# 满蓄剑气在释放动画 f7（t=0.233s，刀尖速度峰值帧）出手：0.2333 / CHARGED_SWING_DURATION(0.52) ≈ 0.4487
+const WAVE_RELEASE_PROGRESS := 0.4487
 # 剑气刀弧分段数，必须与 battlefield.gd 的 WAVE_ARC_STEPS 一致（绘制与判定共用几何）
 const WAVE_ARC_STEPS := 12
 ## 手机端靠近商品后攻击键变为「购买」按钮；判定半径与地面商品图标大小匹配
@@ -50,7 +49,18 @@ const HIT_FLASH_DURATION := 0.36
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON }
-enum Pickup { GATE = -3, CHEST = -2, REST = -1 }
+enum Pickup { TREASURE = -4, GATE = -3, CHEST = -2, REST = -1 }
+# 隐身烟雾宝物 id（data/treasures.json）
+const TREASURE_SMOKE := "invisibility_smoke"
+# 并列宝物（主动）：按 N 激活 10 秒；在主角所在位置生成幻影，按主角 0.5 秒前的移动与攻击行动，造成 20% 伤害
+const TREASURE_JUXTAPOSITION := "juxtaposition"
+const PHANTOM_DAMAGE_SCALE := 0.2
+const JUX_DEFAULT_DURATION := 10.0
+# 魔族血怒期间第四下普攻「坠月」的追击：面前 ±55° 锥形、220 像素内最近的敌人，以 620 px/s 追击贴近
+const DEMON_PURSUIT_RANGE := 220.0
+const DEMON_PURSUIT_HALF_ARC_DEG := 55.0
+const DEMON_PURSUIT_SPEED := 620.0
+const DEMON_PURSUIT_STOP_PAD := 18.0
 
 class Player:
 	var pos := Dungeon.START
@@ -81,6 +91,17 @@ class Player:
 	# 这次蓄力前踏已经推进了多少判定位移（世界像素）；每次起手清零，蓄力期间单调追到 CHARGE_LUNGE_OFFSETS[朝向]
 	var charge_lunge := Vector2.ZERO
 	var inventory: Array[int] = []
+	# 宝物栏：已拥有的永久宝物 id -> true（不再消耗次数，主动使用后进入冷却）
+	var treasures: Dictionary = {}
+	# 各宝物剩余冷却（秒）：id -> 剩余秒数，归零后移除
+	var treasure_cds: Dictionary = {}
+	# 隐身烟雾动作本身的时间轴（从起手开始计，秒；< 0 表示没在放；到下砸瞬间即结束，没有收招硬直）
+	var smoke_time := -1.0
+	var smoke_angle := 0.0
+	# 隐身 + 无敌剩余时间（秒）：下砸瞬间置为 5 秒，同时驱动本体 20% 透明度
+	var stealth_time := 0.0
+	# 「并列」幻影激活剩余时间（秒）：按 N 激活时置为 10 秒，归零后幻影消失
+	var jux_time := 0.0
 	var dash_time := 0.0
 	var dash_cooldown := 0.0
 	var dash_dir := Vector2.DOWN
@@ -150,6 +171,12 @@ class Player:
 			"charge_time": charge_time,
 			"charge_lunge": [charge_lunge.x, charge_lunge.y],
 			"inventory": bag,
+			"treasures": treasures.duplicate(),
+			"treasure_cds": treasure_cds.duplicate(),
+			"smoke_time": smoke_time,
+			"smoke_angle": smoke_angle,
+			"stealth_time": stealth_time,
+			"jux_time": jux_time,
 			"dash_time": dash_time,
 			"dash_cooldown": dash_cooldown,
 			"dash_dir": [dash_dir.x, dash_dir.y],
@@ -222,6 +249,31 @@ class Player:
 				var idx := int(raw_item)
 				if idx >= 0 and idx < item_count:
 					inventory.append(idx)
+		treasures.clear()
+		var raw_treasures = data.get("treasures", {})
+		if typeof(raw_treasures) == TYPE_DICTIONARY:
+			for key in raw_treasures.keys():
+				var tid := str(key)
+				var raw_val = raw_treasures[key]
+				# 兼容旧存档：之前存的是持有数量（>0 即有），现在统一归一化为永久拥有（true）
+				var owned: bool = (typeof(raw_val) == TYPE_BOOL and bool(raw_val)) \
+					or (typeof(raw_val) != TYPE_BOOL and int(raw_val) > 0)
+				if owned and Data.treasure_index(tid) >= 0:
+					# 宝物栏只能同时拥有一件：旧存档多件时保留最后获得的一件（顶掉前面）
+					treasures.clear()
+					treasures[tid] = true
+		treasure_cds.clear()
+		var raw_cds = data.get("treasure_cds", {})
+		if typeof(raw_cds) == TYPE_DICTIONARY:
+			for key in raw_cds.keys():
+				var cid := str(key)
+				var cd_left := maxf(0.0, float(raw_cds[key]))
+				if cd_left > 0.0 and treasures.has(cid):
+					treasure_cds[cid] = cd_left
+		smoke_time = float(data.get("smoke_time", -1.0))
+		smoke_angle = float(data.get("smoke_angle", 0.0))
+		stealth_time = maxf(0.0, float(data.get("stealth_time", 0.0)))
+		jux_time = maxf(0.0, float(data.get("jux_time", 0.0)))
 		dash_time = maxf(0.0, float(data.get("dash_time", 0.0)))
 		dash_cooldown = maxf(0.0, float(data.get("dash_cooldown", 0.0)))
 		var dd = data.get("dash_dir", [0.0, 1.0])
@@ -304,6 +356,10 @@ class Player:
 		afterimage_time = 0.0
 		afterimage_pos = Vector2.ZERO
 		input_lock = 0.0
+		smoke_time = -1.0
+		stealth_time = 0.0
+		jux_time = 0.0
+		treasure_cds.clear()
 		blade_glow = 0.0
 		eye_glow = 0.0
 		slash_time = 0.0
@@ -586,9 +642,75 @@ class Swing:
 				if idx >= 0 and idx < egg_list.size():
 					egg_hits.append(egg_list[idx])
 
+# 给“并列”幻影的回放状态：字段/方法对齐 ArmedMotion.update_pose 对 run 的最小读取面
+class ReplayPlayer:
+	var hp := 1.0
+	var smoke_time := -1.0
+	var smoke_angle := 0.0
+	var hurt := 0.0
+	var dash_time := 0.0
+	var dash_dir := Vector2.DOWN
+	var charging := false
+	var charge_time := 0.0
+	var death_time := 0.0
+	var branch := 0
+	var aim := 0.0
+	var sprinting := false
+
+class ReplaySwing:
+	var active := false
+	var move := 0
+	var angle := 0.0
+	var direction := -1
+	var elapsed := 0.0
+	var speed := 1.0
+	var charged := false
+
+class ReplayRun:
+	var player := ReplayPlayer.new()
+	var swing := ReplaySwing.new()
+	var progress := 0.0
+	var move_dict: Dictionary = {}
+	var skin := Color.WHITE
+
+	func swing_progress() -> float:
+		return progress
+
+	func move_data(_move: int) -> Dictionary:
+		return move_dict
+
+	func blade_skin() -> Color:
+		return skin
+
 var dungeon := Dungeon.new()
 var player := Player.new()
 var swing := Swing.new()
+# “并列”宝物：幻影状态（激活后在主角位置生成；移动/朝向/攻击都按主角 0.5 秒前的快照复读，伤害 20%）
+var phantom_clock := 0.0
+var phantom_active := false
+var phantom_pos := Vector2.ZERO
+var phantom_facing := Vector2.DOWN
+var phantom_start_clock := -1.0
+# 幻影复读「影袭」（魔族闪避后的化影瞬移斩）：消失阶段隐藏；完成自身影袭时按 20% 伤害结算并现身
+var phantom_hidden := false
+var phantom_blink_serial := -1
+var phantom_slash_time := 0.0
+var phantom_slash_from := Vector2.ZERO
+var phantom_slash_to := Vector2.ZERO
+var _hero_blink_serial := 0
+# 魔族血怒「坠月」追击目标（仅本次出招有效，不写入存档）
+var pursuit_target: Enemy = null
+var phantom_swing := Swing.new()
+var phantom_progress := -1.0
+var phantom_pulse := 0.0
+var phantom_attack_serial := 0
+var phantom_debug_log := false
+var _phantom_history: Array[Dictionary] = []
+var _hero_swing_serial := 0
+var _phantom_swing_serial := -1
+var _phantom_last_progress := -1.0
+var _phantom_dealing_damage := false
+var last_damage_source := "hero"
 var enemies: Array[Enemy] = []
 var bullets: Array[Shot] = []
 var waves: Array[Shot] = []
@@ -603,6 +725,10 @@ var combo := 0
 var combo_time := 0.0
 var time := 0.0
 var hurt_slowdown := 0.0
+# 隐身烟雾特效计时（秒，从下砸瞬间开始；独立于角色动作，烟雾在动作结束后继续弥漫并淡出）
+var smoke_fx_time := -1.0
+var smoke_fx_pos := Vector2.ZERO
+var smoke_fx_dir := Vector2.RIGHT
 var knockback_scale := 1.0
 var banner := ""
 var banner_time := 0.0
@@ -847,7 +973,8 @@ func next_floor() -> void:
 
 func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		confirm: bool, buy: bool, pause: bool, restart: bool, choice: int,
-		dash_pressed := false, dash_held := false, charge_held := false) -> void:
+		dash_pressed := false, dash_held := false, charge_held := false,
+		treasure_pressed := false) -> void:
 	movement_delta = Vector2.ZERO
 	movement_input = Vector2.ZERO
 	match mode:
@@ -901,6 +1028,10 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		return
 
 	time += dt
+	if smoke_fx_time >= 0.0:
+		smoke_fx_time += dt
+		if smoke_fx_time >= smoke_fx_life():
+			smoke_fx_time = -1.0
 	# 魔族闪避：从按下到动作结束前 0.1 秒，锁住移动、攻击、闪避与蓄力
 	if player.input_lock > 0.0:
 		player.input_lock = maxf(0.0, player.input_lock - dt)
@@ -909,12 +1040,14 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		dash_pressed = false
 		dash_held = false
 		charge_held = false
+		treasure_pressed = false
 	combo_time = maxf(0.0, combo_time - dt)
 	if combo_time == 0.0:
 		combo = 0
 	if hurt_slowdown > 0.0:
 		hurt_slowdown -= dt
 		dt *= 0.28
+	phantom_clock += dt
 	banner_time = maxf(0.0, banner_time - dt)
 	if player.hp <= 0.0:
 		player.death_time += dt
@@ -926,6 +1059,26 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			return
 	else:
 		player.invulnerable = maxf(0.0, player.invulnerable - dt)
+		player.stealth_time = maxf(0.0, player.stealth_time - dt)
+		if player.jux_time > 0.0:
+			player.jux_time = maxf(0.0, player.jux_time - dt)
+		# 宝物冷却（10 秒）：从按下使用开始计时，独立于隐身持续时间
+		for tid in player.treasure_cds.keys():
+			var cd_left := float(player.treasure_cds[tid]) - dt
+			if cd_left <= 0.0:
+				player.treasure_cds.erase(tid)
+			else:
+				player.treasure_cds[tid] = cd_left
+		# 宝物按钮（PC 的 N / 手机「宝」键）：按下即起手隐身烟雾（不消耗持有，进入冷却）
+		if treasure_pressed:
+			_try_use_treasure(aim_point)
+		# 隐身烟雾动作时间轴：只播到 f13（0.4333 秒）下砸瞬间，立刻触发 5 秒隐身 + 无敌并结束动作；
+		# 下砸后不再有收招硬直，同一帧就能移动 / 出刀 / 闪避 / 蓄力。
+		if player.smoke_time >= 0.0:
+			player.smoke_time += dt
+			if player.smoke_time >= smoke_impact_time() - 0.0001:
+				_trigger_smoke_impact()
+				player.smoke_time = -1.0
 		# 闪避后 0.26 秒无敌里没挨打，算一次漂亮的闪避，涨一点龙息
 		if player.dodge_check > 0.0:
 			player.dodge_check -= dt
@@ -941,7 +1094,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		var demon_ready: bool = player.branch != BRANCH_DEMON \
 			or (player.buff_cd <= 0.0 and player.buff_time <= 0.0)
 		var can_charge: bool = player.level >= Data.move(Data.move_index("wave")).level and not swing.active \
-			and player.cooldown <= 0.0 and player.dash_time <= 0.0 and demon_ready
+			and player.cooldown <= 0.0 and player.dash_time <= 0.0 and demon_ready and player.smoke_time < 0.0
 		if charge_held and can_charge:
 			if not player.charging:
 				player.charge_lunge = Vector2.ZERO
@@ -976,9 +1129,9 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		player.charge_was_held = charge_held
 		if player.charging:
 			attack = false
-		if dash_pressed and player.dash_cooldown <= 0.0:
+		if dash_pressed and player.dash_cooldown <= 0.0 and player.smoke_time < 0.0:
 			_start_dash(movement)
-		player.sprinting = dash_held and player.dash_time <= 0.0 and not player.charging
+		player.sprinting = dash_held and player.dash_time <= 0.0 and not player.charging and player.smoke_time < 0.0
 		var before_movement := player.pos
 		if was_dashing and player.dash_time <= 0.0:
 			_on_dash_end()
@@ -997,7 +1150,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			player.dash_trail.append(player.pos)
 			if player.dash_trail.size() > 8:
 				player.dash_trail.pop_front()
-		elif swing.active or player.charging or (attack and player.cooldown <= 0.0):
+		elif swing.active or player.charging or player.smoke_time >= 0.0 or (attack and player.cooldown <= 0.0):
 			# 按下攻击出招后、这一击打完之前 / 按住蓄力期间 不接受移动键：
 			# 站着出招、站着蓄力，不会被移动键拖着走或滑步（出招期间的位移只由招式自身驱动，比如突刺；冷却里没出招时还能正常走位）
 			player.dash_trail.clear()
@@ -1014,11 +1167,12 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		if not player.charging:
 			player.aim = (aim_point - player.pos).angle()
 		_update_charge_lunge()
-		if attack and not swing.active and player.cooldown <= 0.0 and player.dash_time <= 0.0:
+		if attack and not swing.active and player.cooldown <= 0.0 and player.dash_time <= 0.0 and player.smoke_time < 0.0:
 			if time - player.last_attack > 1.15 or move_data(player.next_move).level > player.level:
 				player.next_move = 0
 			start_swing(player.next_move)
 	update_swing(dt)
+	_update_phantom(dt)
 	update_enemies(dt)
 	_update_bullets(dt)
 	update_waves(dt)
@@ -1091,11 +1245,15 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	swing.hits.clear()
 	hurt_slowdown = 0.0
 	player.pos = spawn
+	_reset_phantom_state()
+	pursuit_target = null
 	# 换房间把蓄力与前踏位移一起清掉，别把上个房间踏出去的距离带进新房间
 	player.charging = false
 	player.charge_time = 0.0
 	player.charge_lunge = Vector2.ZERO
 	player.hit_flash = 0.0
+	player.smoke_time = -1.0
+	smoke_fx_time = -1.0
 	room_revision += 1
 	var room = dungeon.rooms[index]
 	if room.cleared or room.spawned:
@@ -1134,6 +1292,19 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			for i in 3:
 				var item: int = pool[rng.randi_range(0, pool.size() - 1)]
 				_add_pickup(item, Dungeon.CENTER + Vector2((i - 1) * 90, -20), Data.item(item).price)
+			# 每间商店必定额外刷新宝物，且从本期起额外生成一件：宝物池 2 件时 并列 + 隐身烟雾各一件
+			var treasures := Data.treasures()
+			if not treasures.is_empty():
+				var avail: Array[int] = []
+				for ti in treasures.size():
+					avail.append(ti)
+				var spots := [Vector2(-58, 56), Vector2(58, 72)]
+				var slots := mini(2, avail.size())
+				for si in slots:
+					var pick := rng.randi_range(0, avail.size() - 1)
+					var treasure_idx: int = avail[pick]
+					avail.remove_at(pick)
+					_add_treasure_pickup(treasure_idx, Dungeon.CENTER + spots[si], int(treasures[treasure_idx].price))
 			_set_banner("行商", 1.6)
 		Dungeon.Kind.REST:
 			_add_pickup(Pickup.REST, Dungeon.CENTER)
@@ -1238,6 +1409,11 @@ func _clear_spawn(candidate: Vector2, avoid: Vector2, distance: float) -> bool:
 func _add_pickup(item: int, position: Vector2, price := 0) -> void:
 	dungeon.rooms[dungeon.index].pickups.append({"item": item, "pos": position, "price": price})
 
+func _add_treasure_pickup(treasure_idx: int, position: Vector2, price := 0) -> void:
+	dungeon.rooms[dungeon.index].pickups.append({
+		"item": Pickup.TREASURE, "treasure": treasure_idx, "pos": position, "price": price,
+	})
+
 func _update_pickups(buy: bool) -> void:
 	var pickups = dungeon.rooms[dungeon.index].pickups
 	var tap := buy_target
@@ -1272,6 +1448,22 @@ func _update_pickups(buy: bool) -> void:
 				notice.emit(player.pos, "回复 1 点生命", Color.PALE_GREEN)
 				pickups.remove_at(i)
 				save_crash_snapshot()
+			Pickup.TREASURE:
+				if buy and distance < SHOP_BUY_RADIUS:
+					var treasure_idx := int(pickup.get("treasure", 0))
+					var treasure_data := Data.treasure(treasure_idx)
+					if has_treasure(str(treasure_data.id)):
+						notice.emit(pickup.pos, "已拥有该宝物", Color("#b4a9c1"))
+						return
+					if player.coins >= int(pickup.price):
+						player.coins -= int(pickup.price)
+						apply_treasure(treasure_idx)
+						pickups.remove_at(i)
+						save_crash_snapshot()
+						notice.emit(pickup.pos, "%s 已收入宝物栏" % treasure_data.name, Color("#b7efe4"))
+					else:
+						notice.emit(pickup.pos, "金币不足", Color("#d97683"))
+					return
 			_:
 				# 商品必须靠近（SHOP_BUY_RADIUS）后按确认/购买键；轻触商品不再触发购买
 				if buy and distance < SHOP_BUY_RADIUS:
@@ -1292,6 +1484,149 @@ func apply_item(item: int) -> void:
 		_apply_modifier(mod)
 	save_crash_snapshot()
 	notice.emit(player.pos, "获得 " + data.name, Color.PALE_GREEN)
+
+func apply_treasure(treasure_idx: int) -> void:
+	# 宝物为永久拥有（同一宝物只入库一次），使用后不再消耗，只走冷却；宝物栏只能同时拥有一件，新宝物会顶掉旧宝物
+	var data := Data.treasure(treasure_idx)
+	var id: String = data.id
+	if has_treasure(id):
+		return
+	var replaced_name := ""
+	if not player.treasures.is_empty():
+		for old_id in player.treasures.keys():
+			var old_idx := Data.treasure_index(str(old_id))
+			if old_idx >= 0:
+				replaced_name = str(Data.treasure(old_idx).name)
+		_clear_treasure_effects()
+	player.treasures.clear()
+	player.treasures[id] = true
+	save_crash_snapshot()
+	if replaced_name != "":
+		notice.emit(player.pos, "获得宝物 %s · 顶掉 %s" % [data.name, replaced_name], Color("#b7efe4"))
+	else:
+		notice.emit(player.pos, "获得宝物 " + data.name, Color("#b7efe4"))
+
+
+func _clear_treasure_effects() -> void:
+	# 顶掉旧宝物时清空它的冷却与正在生效的效果（隐身/烟雾动作/幻影）
+	player.treasure_cds.clear()
+	player.smoke_time = -1.0
+	player.stealth_time = 0.0
+	smoke_fx_time = -1.0
+	player.jux_time = 0.0
+	phantom_hidden = false
+	phantom_slash_time = 0.0
+	_reset_phantom_state()
+
+func has_treasure(id: String) -> bool:
+	return bool(player.treasures.get(id, false))
+
+func treasure_cooldown(id: String) -> float:
+	return maxf(0.0, float(player.treasure_cds.get(id, 0.0)))
+
+func treasure_cooldown_total(id: String) -> float:
+	return float(Data.treasure_by_id(id).cooldown)
+
+func smoke_duration() -> float:
+	return float(Data.treasure_by_id(TREASURE_SMOKE).duration)
+
+func smoke_impact_time() -> float:
+	return float(Data.treasure_by_id(TREASURE_SMOKE).impact_time)
+
+func smoke_release_frame() -> int:
+	return int(Data.treasure_by_id(TREASURE_SMOKE).release_frame)
+
+func smoke_opacity() -> float:
+	return float(Data.treasure_by_id(TREASURE_SMOKE).opacity)
+
+func stealth_duration() -> float:
+	return float(Data.treasure_by_id(TREASURE_SMOKE).stealth_duration)
+
+func smoke_fx_life() -> float:
+	# 地上的烟雾动画只持续 1 秒（隐身/无敌仍为 5 秒，不受影响）
+	return 1.0
+
+## 按下宝物按钮（PC 的 N / 手机「宝」键）：对已拥有且就绪的主动宝物逐一激活（永久拥有，不扣次数，各自进入冷却）。
+## 「并列」激活后 10 秒内生成幻影；「隐身烟雾」起手 Smoke_Slam，只播到下砸瞬间（f13=0.4333 秒），之后无收招硬直。
+func _try_use_treasure(aim_point: Vector2) -> bool:
+	if player.hp <= 0.0:
+		return false
+	var owns_smoke := has_treasure(TREASURE_SMOKE)
+	var owns_jux := has_treasure(TREASURE_JUXTAPOSITION)
+	if not owns_smoke and not owns_jux:
+		notice.emit(player.pos, "尚未拥有宝物", Color("#d97683"))
+		return false
+	var used := false
+	if owns_jux:
+		used = _try_use_juxtaposition() or used
+	if owns_smoke:
+		used = _try_use_smoke(aim_point) or used
+	if not used:
+		var cd_left := 0.0
+		if owns_jux and player.jux_time <= 0.0:
+			cd_left = maxf(cd_left, treasure_cooldown(TREASURE_JUXTAPOSITION))
+		if owns_smoke and player.smoke_time < 0.0:
+			cd_left = maxf(cd_left, treasure_cooldown(TREASURE_SMOKE))
+		if cd_left > 0.0:
+			notice.emit(player.pos, "宝物冷却中 %.1f 秒" % cd_left, Color("#d9a6f0"))
+	return used
+
+
+func _try_use_juxtaposition() -> bool:
+	if not has_treasure(TREASURE_JUXTAPOSITION):
+		return false
+	if player.jux_time > 0.0:
+		return false
+	if treasure_cooldown(TREASURE_JUXTAPOSITION) > 0.0:
+		return false
+	# 冷却从激活开始计时（10 秒）；持续 10 秒，到时自动消散，可再次按 N 激活
+	player.treasure_cds[TREASURE_JUXTAPOSITION] = treasure_cooldown_total(TREASURE_JUXTAPOSITION)
+	player.jux_time = juxtaposition_duration()
+	_reset_phantom_state()
+	notice.emit(player.pos + Vector2(0, -18), "并列 · %.0f 秒" % player.jux_time, Color("#8fd7ff"))
+	return true
+
+
+func _try_use_smoke(aim_point: Vector2) -> bool:
+	if player.smoke_time >= 0.0:
+		return false
+	if not has_treasure(TREASURE_SMOKE):
+		return false
+	var cd := treasure_cooldown(TREASURE_SMOKE)
+	if cd > 0.0:
+		return false
+	var angle := player.aim
+	if aim_point.distance_squared_to(player.pos) > 0.01:
+		angle = (aim_point - player.pos).angle()
+	# 冷却从按下使用开始计时（10 秒）；持有永久保留，不扣次数
+	player.treasure_cds[TREASURE_SMOKE] = treasure_cooldown_total(TREASURE_SMOKE)
+	# 动作会顶掉当前出招 / 蓄力 / 疾跑；只有起手到 f13 下砸这 0.4333 秒站定（可被受击但动作不中断）
+	swing.active = false
+	swing.hits.clear()
+	swing.egg_hits.clear()
+	pursuit_target = null
+	player.charging = false
+	player.charge_time = 0.0
+	player.charge_lunge = Vector2.ZERO
+	player.dash_time = 0.0
+	player.blink = 0.0
+	player.hurt = 0.0
+	player.hit_flash = 0.0
+	player.input_lock = 0.0
+	player.smoke_time = 0.0
+	player.smoke_angle = angle
+	player.move_dir = Vector2.from_angle(angle)
+	return true
+
+
+## f13 下砸瞬间：主角立刻变为 20% 透明度并无敌 5 秒；动作到此结束，无收招硬直。
+func _trigger_smoke_impact() -> void:
+	player.stealth_time = stealth_duration()
+	var fwd := Vector2.from_angle(player.smoke_angle)
+	smoke_fx_time = 0.0
+	smoke_fx_pos = player.pos + fwd * 27.0 + Vector2(fwd.y, -fwd.x) * 6.0
+	smoke_fx_dir = fwd
+	notice.emit(player.pos + Vector2(0, -18), "隐身 · 无敌 %.0f 秒" % stealth_duration(), Color("#b7efe4"))
 
 func _apply_modifier(mod: Dictionary) -> void:
 	var stat: String = mod.stat
@@ -1333,7 +1668,11 @@ func nearby_shop_pickup() -> Dictionary:
 	var best := {}
 	var best_distance := SHOP_BUY_RADIUS
 	for pickup: Dictionary in dungeon.rooms[dungeon.index].pickups:
-		if int(pickup.item) < 0:
+		if int(pickup.item) < 0 and int(pickup.item) != Pickup.TREASURE:
+			continue
+		if int(pickup.item) == Pickup.TREASURE \
+				and has_treasure(str(Data.treasure(int(pickup.get("treasure", 0))).id)):
+			# 已永久拥有的宝物不再作为可购买商品（手机端也不弹「购买」键）
 			continue
 		var distance: float = player.pos.distance_to(pickup.pos)
 		if distance < best_distance:
@@ -1342,7 +1681,318 @@ func nearby_shop_pickup() -> Dictionary:
 	return best
 
 
+func phantom_delay() -> float:
+	# 幻影复读延迟：0.5 秒（30fps 下 15 帧 / 60Hz 物理下 30 tick）
+	return maxf(0.05, float(Data.treasure_by_id(TREASURE_JUXTAPOSITION).get("delay", 0.5)))
+
+
+func juxtaposition_duration() -> float:
+	# 「并列」激活后持续时间：10 秒
+	return maxf(0.1, float(Data.treasure_by_id(TREASURE_JUXTAPOSITION).get("active_duration", JUX_DEFAULT_DURATION)))
+
+
+func _reset_phantom_state() -> void:
+	phantom_swing.active = false
+	phantom_swing.hits.clear()
+	phantom_swing.egg_hits.clear()
+	phantom_progress = -1.0
+	_phantom_swing_serial = -1
+	_phantom_last_progress = -1.0
+	phantom_pulse = 0.0
+	_phantom_history.clear()
+	phantom_start_clock = -1.0
+	phantom_hidden = false
+	phantom_blink_serial = -1
+	phantom_slash_time = 0.0
+	phantom_slash_from = Vector2.ZERO
+	phantom_slash_to = Vector2.ZERO
+	phantom_pos = player.pos
+	var look := player.move_dir
+	if look.length() < 0.01:
+		look = Vector2.from_angle(player.aim)
+	phantom_facing = look.normalized()
+	phantom_active = false
+
+
+func _in_phantom_swing(origin: Vector2, position: Vector2, radius: float, reach: float,
+		half_arc: float, arc_offset := 0.0) -> bool:
+	var offset := position - origin
+	var center: float = phantom_swing.angle + deg_to_rad(arc_offset)
+	return offset.length_squared() <= pow(reach + radius, 2) and \
+		absf(angle_difference(center, offset.angle())) <= half_arc + 0.12
+
+
+func _capture_phantom_snapshot() -> Dictionary:
+	var look := player.move_dir
+	if look.length() < 0.01:
+		look = Vector2.from_angle(player.aim)
+	look = look.normalized()
+	return {
+		"t": phantom_clock,
+		"pos": player.pos,
+		"facing": look,
+		"swing_active": swing.active,
+		"swing_serial": _hero_swing_serial,
+		"move": swing.move,
+		"angle": swing.angle,
+		"direction": swing.direction,
+		"progress": swing_progress() if swing.active else 0.0,
+		"charged": swing.charged,
+		"boost": swing.boost,
+		"reach_stat": player.reach,
+		"damage_mult": _damage_multiplier(),
+		"crit": player.crit,
+		"branch": player.branch,
+		"level": player.level,
+		"wave_width": player.wave_width,
+		"dragon_dual": player.branch == BRANCH_DRAGON and player.level >= 15 and meta.level_of("D4") > 0,
+		"wave_color": wave_color(),
+		"blink": player.blink,
+		"blink_serial": _hero_blink_serial,
+		"blink_trail": player.blink_trail.duplicate(),
+		"dash_origin": player.dash_origin,
+		"blink_attack": meta.level_of("M3") > 0,
+	}
+
+
+func _phantom_snapshot_at(t: float) -> Dictionary:
+	if _phantom_history.is_empty():
+		return {}
+	for i in range(_phantom_history.size() - 1, -1, -1):
+		var s: Dictionary = _phantom_history[i]
+		if float(s.t) <= t + 0.0005:
+			if t - float(s.t) <= 0.10:
+				return s
+			return {}
+	return {}
+
+
+func _spawn_phantom_wave(snap: Dictionary, origin: Vector2) -> void:
+	var angle: float = float(snap.angle)
+	var charged: bool = bool(snap.charged)
+	var color: Color = snap.wave_color
+	var branch: int = int(snap.branch)
+	var wave_move: int = Data.move_index("wave")
+	var is_finisher: bool = phantom_swing.move == wave_move and branch != BRANCH_DEMON and not phantom_swing.boost
+	if is_finisher:
+		var width: float = float(snap.wave_width) * (CHARGE_WIDTH if charged else 1.0)
+		var base_width := width
+		if bool(snap.dragon_dual):
+			width = base_width * 1.2
+		var dmg: float = float(Data.move(wave_move).damage) * float(snap.damage_mult) * (CHARGE_DAMAGE if charged else 1.15) * PHANTOM_DAMAGE_SCALE
+		if rng.randf() < float(snap.crit):
+			dmg *= 2.0
+		var wave := _make_shot(origin + Vector2.from_angle(angle) * 28.0, angle, 580.0, dmg, color, 1.15)
+		wave.width = width
+		wave.charged = charged
+		wave.pierce = branch == BRANCH_DRAGON
+		waves.append(wave)
+		if bool(snap.dragon_dual):
+			var second := _make_shot(origin + Vector2.from_angle(angle) * 72.0, angle, 600.0, dmg * 0.92, color, 1.15)
+			second.width = base_width
+			second.charged = charged
+			second.pierce = true
+			waves.append(second)
+	else:
+		var move: Dictionary = move_data(phantom_swing.move)
+		var width_factor := 0.55 if phantom_swing.move == 0 else 0.75
+		var damage_factor := 0.50 if phantom_swing.move == 0 else 0.60
+		var wave := _make_shot(origin + Vector2.from_angle(angle) * 28.0, angle, 540.0,
+			float(move.damage) * float(snap.damage_mult) * damage_factor * PHANTOM_DAMAGE_SCALE, color, 1.15)
+		wave.width = float(snap.wave_width) * width_factor
+		wave.charged = false
+		wave.pierce = true
+		waves.append(wave)
+	if phantom_debug_log:
+		print("PHANTOM_WAVE move=%d charged=%s t=%.3f" % [phantom_swing.move, str(charged), time])
+
+
+func _phantom_blink_strike(snap: Dictionary) -> void:
+	# 幻影完成自己的「影袭」：沿主角影袭斩击路径结算 20% 伤害（独立触发影袭击杀）；命中才留青色斩痕
+	var trail_raw = snap.get("blink_trail", [])
+	if typeof(trail_raw) != TYPE_ARRAY or trail_raw.size() < 2:
+		return
+	var from: Vector2 = trail_raw[0]
+	var to: Vector2 = trail_raw[1]
+	phantom_pos = to
+	if to.distance_squared_to(from) > 0.01:
+		phantom_facing = (to - from).normalized()
+	if not bool(snap.get("blink_attack", false)):
+		return
+	var path_from: Vector2 = from
+	var raw_origin = snap.get("dash_origin", from)
+	if typeof(raw_origin) == TYPE_VECTOR2 and (raw_origin as Vector2).distance_to(to) >= 4.0:
+		path_from = raw_origin
+	var path_dir: Vector2 = (to - path_from).normalized()
+	if path_dir == Vector2.ZERO:
+		path_dir = phantom_facing
+	var phantom_dmg: float = 30.0 * float(snap.damage_mult) * PHANTOM_DAMAGE_SCALE
+	var struck := false
+	for enemy in enemies:
+		if enemy.hp <= 0.0:
+			continue
+		if _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0:
+			_phantom_dealing_damage = true
+			damage_enemy(enemy, phantom_dmg, path_dir * 70.0, false, false)
+			_phantom_dealing_damage = false
+			struck = true
+			phantom_pulse = 1.0
+	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
+		if egg.broken:
+			continue
+		if _segment_distance(egg.pos, path_from, to) <= egg.radius + 18.0:
+			_damage_egg(egg, path_dir)
+			struck = true
+	if struck:
+		phantom_slash_from = path_from
+		phantom_slash_to = to
+		phantom_slash_time = 0.34
+
+
+func _apply_phantom_snapshot(snap: Dictionary) -> void:
+	# 影袭（魔族闪避后的化影斩）：复读到主角消失阶段时幻影也离场，完成幻影自己的影袭斩击后才现身
+	phantom_hidden = float(snap.get("blink", 0.0)) > 0.0
+	var bserial: int = int(snap.get("blink_serial", 0))
+	if bserial != phantom_blink_serial:
+		phantom_blink_serial = bserial
+		if not phantom_hidden:
+			_phantom_blink_strike(snap)
+	if phantom_hidden:
+		if phantom_swing.active:
+			phantom_swing.active = false
+			phantom_swing.hits.clear()
+			phantom_swing.egg_hits.clear()
+		phantom_progress = -1.0
+		_phantom_last_progress = -1.0
+		return
+	if not bool(snap.swing_active):
+		if phantom_swing.active:
+			phantom_swing.active = false
+			phantom_swing.hits.clear()
+			phantom_swing.egg_hits.clear()
+		phantom_progress = -1.0
+		_phantom_last_progress = -1.0
+		return
+	var prog: float = float(snap.progress)
+	var serial: int = int(snap.swing_serial)
+	if not phantom_swing.active or serial != _phantom_swing_serial or prog < _phantom_last_progress - 0.08:
+		phantom_swing.active = true
+		phantom_swing.move = int(snap.move)
+		phantom_swing.angle = float(snap.angle)
+		phantom_swing.direction = int(snap.direction)
+		phantom_swing.charged = bool(snap.charged)
+		phantom_swing.boost = bool(snap.boost)
+		phantom_swing.hits.clear()
+		phantom_swing.egg_hits.clear()
+		phantom_swing.fired = false
+		_phantom_swing_serial = serial
+		_phantom_last_progress = -1.0
+		phantom_attack_serial += 1
+		if phantom_debug_log:
+			print("PHANTOM_SWING serial=%d move=%d t=%.3f clock=%.3f delay=%.3f" % [
+				serial, phantom_swing.move, time, phantom_clock, phantom_delay()])
+	phantom_swing.move = int(snap.move)
+	phantom_swing.angle = float(snap.angle)
+	phantom_swing.direction = int(snap.direction)
+	phantom_swing.charged = bool(snap.charged)
+	phantom_swing.boost = bool(snap.boost)
+	var move: Dictionary = move_data(phantom_swing.move)
+	var origin: Vector2 = snap.pos
+	var reach: float = float(move.reach) * float(snap.reach_stat) * (1.42 if phantom_swing.boost else 1.0)
+	var half_arc: float = deg_to_rad(float(move.arc)) * 0.5
+	var contact_end: float = 0.9 if phantom_swing.charged else float(move.contact_end)
+	var arc_offset: float = 0.0 if phantom_swing.charged else float(move.arc_offset)
+	if prog >= float(move.contact_start) and prog < contact_end:
+		for bullet in bullets:
+			if bullet.life > 0.0 and _in_phantom_swing(origin, bullet.pos, 6.0, reach, half_arc, arc_offset):
+				bullet.life = 0
+		for enemy in enemies:
+			if enemy.hp <= 0.0 or enemy in phantom_swing.hits:
+				continue
+			if not _in_phantom_swing(origin, enemy.pos, _hurt_radius(enemy), reach, half_arc, arc_offset):
+				continue
+			phantom_swing.hits.append(enemy)
+			var crit := rng.randf() < float(snap.crit)
+			var damage: float = float(move.damage) * float(snap.damage_mult) * PHANTOM_DAMAGE_SCALE * (2.0 if crit else 1.0)
+			_phantom_dealing_damage = true
+			damage_enemy(enemy, damage, origin.direction_to(enemy.pos) * float(move.push), crit, true)
+			_phantom_dealing_damage = false
+			phantom_pulse = 1.0
+		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
+			if egg.broken or egg in phantom_swing.egg_hits:
+				continue
+			if _in_phantom_swing(origin, egg.pos, egg.radius, reach, half_arc, arc_offset):
+				phantom_swing.egg_hits.append(egg)
+				_damage_egg(egg, origin.direction_to(egg.pos))
+	var release_at: float = WAVE_RELEASE_PROGRESS if phantom_swing.charged else float(move.wave_release)
+	var wave_finisher: bool = phantom_swing.move == Data.move_index("wave") and int(snap.branch) != BRANCH_DEMON and not phantom_swing.boost
+	var dragon: bool = int(snap.branch) == BRANCH_DRAGON
+	if not phantom_swing.fired and _phantom_last_progress <= release_at and prog > release_at and (wave_finisher or dragon):
+		phantom_swing.fired = true
+		_spawn_phantom_wave(snap, origin)
+	phantom_progress = prog
+	_phantom_last_progress = prog
+
+
+func _update_phantom(dt: float) -> void:
+	phantom_pulse = maxf(0.0, phantom_pulse - dt)
+	phantom_slash_time = maxf(0.0, phantom_slash_time - dt)
+	if player.jux_time <= 0.0 or player.hp <= 0.0:
+		phantom_active = false
+		phantom_hidden = false
+		phantom_slash_time = 0.0
+		phantom_swing.active = false
+		phantom_swing.hits.clear()
+		phantom_swing.egg_hits.clear()
+		phantom_progress = -1.0
+		_phantom_last_progress = -1.0
+		phantom_start_clock = -1.0
+		phantom_blink_serial = -1
+		if not _phantom_history.is_empty():
+			_phantom_history.clear()
+		return
+	var delay := phantom_delay()
+	if not phantom_active:
+		# 刚激活 / 刚换房间：在主角当前位置生成，先记录起点快照，之后按 0.5 秒前的轨迹与出招复读
+		phantom_active = true
+		phantom_swing.active = false
+		phantom_swing.hits.clear()
+		phantom_swing.egg_hits.clear()
+		phantom_progress = -1.0
+		_phantom_last_progress = -1.0
+		_phantom_history.clear()
+		phantom_pos = player.pos
+		var look := player.move_dir
+		if look.length() < 0.01:
+			look = Vector2.from_angle(player.aim)
+		phantom_facing = look.normalized()
+		phantom_start_clock = phantom_clock
+		var start_snap := _capture_phantom_snapshot()
+		phantom_blink_serial = int(start_snap.get("blink_serial", 0))
+		phantom_hidden = float(start_snap.get("blink", 0.0)) > 0.0
+		_phantom_history.append(start_snap)
+		return
+	# 幻影的移动与朝向和主角同一套逻辑，只是时间落后 0.5 秒：沿主角记录的真实移动轨迹（含奔跑/闪避/碰撞）前进
+	var query_t: float = maxf(phantom_clock - delay, phantom_start_clock)
+	var snap := _phantom_snapshot_at(query_t)
+	if snap.is_empty():
+		phantom_swing.active = false
+		phantom_swing.hits.clear()
+		phantom_swing.egg_hits.clear()
+		phantom_progress = -1.0
+		_phantom_last_progress = -1.0
+	else:
+		phantom_pos = snap.pos
+		phantom_facing = snap.facing
+		_apply_phantom_snapshot(snap)
+	_phantom_history.append(_capture_phantom_snapshot())
+	var cutoff := phantom_clock - delay - 0.6
+	while not _phantom_history.is_empty() and float((_phantom_history[0] as Dictionary).t) < cutoff:
+		_phantom_history.pop_front()
+
+
 func start_swing(move: int) -> void:
+	pursuit_target = null
 	var demon_finisher: bool = player.branch == BRANCH_DEMON \
 		and move == Data.demon_move_index("demon_heavy_slam")
 	swing.active = true
@@ -1350,8 +2000,14 @@ func start_swing(move: int) -> void:
 	swing.boost = false
 	swing.move = move
 	swing.angle = player.aim
+	# 魔族血怒期间：第四下「坠月」追击面前角度一定范围内的最近敌人（锁定转向并贴近）
+	if demon_finisher and player.buff_time > 0.0:
+		pursuit_target = _acquire_demon_pursuit_target()
+		if pursuit_target != null:
+			swing.angle = (pursuit_target.pos - player.pos).angle()
+			player.aim = swing.angle
 	# 记录当前面向（与画面朝向一致），键盘出刀时“朝面前方向”据此判定
-	player.move_dir = Vector2.from_angle(player.aim)
+	player.move_dir = Vector2.from_angle(swing.angle)
 	swing.elapsed = 0.0
 	swing.direction *= -1
 	swing.fired = false
@@ -1362,6 +2018,29 @@ func start_swing(move: int) -> void:
 	player.cooldown = move_data(move).cooldown / swing.speed * (0.72 if demon_finisher else 1.0)
 	player.next_move = (move + 1) % combo_move_count()
 	player.last_attack = time
+	_hero_swing_serial += 1
+	if phantom_debug_log:
+		print("HERO_SWING serial=%d move=%d t=%.3f clock=%.3f" % [_hero_swing_serial, move, time, phantom_clock])
+
+func _acquire_demon_pursuit_target() -> Enemy:
+	var best: Enemy = null
+	var best_gap := DEMON_PURSUIT_RANGE
+	var half_arc := deg_to_rad(DEMON_PURSUIT_HALF_ARC_DEG)
+	for enemy in enemies:
+		if enemy.hp <= 0.0:
+			continue
+		var offset: Vector2 = enemy.pos - player.pos
+		var dist: float = offset.length()
+		if dist <= 0.001 or dist > DEMON_PURSUIT_RANGE:
+			continue
+		if absf(angle_difference(swing.angle, offset.angle())) > half_arc:
+			continue
+		var gap: float = dist - _hurt_radius(enemy)
+		if gap < best_gap:
+			best_gap = gap
+			best = enemy
+	return best
+
 
 func _in_swing(position: Vector2, radius: float, reach: float, half_arc: float, arc_offset := 0.0) -> bool:
 	var offset := position - player.pos
@@ -1399,7 +2078,22 @@ func update_swing(dt: float) -> void:
 				continue
 			swing.egg_hits.append(egg)
 			_damage_egg(egg, player.pos.direction_to(egg.pos))
-	if progress < 0.55:
+	if pursuit_target != null and (pursuit_target.hp <= 0.0 or not enemies.has(pursuit_target)):
+		pursuit_target = null
+	if pursuit_target != null:
+		# 血怒「坠月」追击：命中窗之前持续朝目标转向并贴近（同一套碰撞/蛋阻挡逻辑），到目标身前停住落锤
+		var to_target: Vector2 = pursuit_target.pos - player.pos
+		var target_dist: float = to_target.length()
+		var stop_dist: float = PLAYER_RADIUS + _hurt_radius(pursuit_target) + DEMON_PURSUIT_STOP_PAD
+		if progress < float(move.contact_start) and target_dist > 0.001:
+			if target_dist > stop_dist + 0.5:
+				var dir: Vector2 = to_target / target_dist
+				var step_p: float = minf(DEMON_PURSUIT_SPEED * dt, target_dist - stop_dist)
+				player.pos = _move_player(dir * step_p)
+			swing.angle = (pursuit_target.pos - player.pos).angle()
+			player.aim = swing.angle
+			player.move_dir = Vector2.from_angle(swing.angle)
+	elif progress < 0.55:
 		# 满蓄放出的剑气（居合斩）不再顺着面向往前滑步：取消释放剑气时的前踏步，人留在蓄满前踏后的位置原地出手
 		var in_place_wave: bool = swing.move == wave_move and swing.charged
 		if not in_place_wave:
@@ -1452,6 +2146,7 @@ func update_swing(dt: float) -> void:
 			waves.append(wave)
 	if progress >= 1.0:
 		swing.active = false
+		pursuit_target = null
 
 func _damage_egg(egg: Dungeon.Egg, direction := Vector2.RIGHT) -> void:
 	egg.hp -= 1
@@ -1515,6 +2210,7 @@ func _on_dash_end() -> void:
 		player.afterimage_pos = player.pos
 
 func _blink_strike() -> void:
+	_hero_blink_serial += 1
 	var far_blink: bool = player.level >= 15 and meta.level_of("M4") > 0
 	var reach: float = 96.0 * (1.5 if far_blink else 1.0)
 	var from := player.pos
@@ -1583,6 +2279,7 @@ func _cancel_attack_for_dodge() -> bool:
 		swing.boost = false
 		swing.hits.clear()
 		swing.egg_hits.clear()
+		pursuit_target = null
 		canceled = true
 	return canceled
 
@@ -1783,14 +2480,15 @@ func update_waves(dt: float) -> void:
 
 
 func hurt_player(damage: float) -> void:
-	if player.invulnerable > 0.0 or player.hp <= 0.0:
+	if player.invulnerable > 0.0 or player.stealth_time > 0.0 or player.hp <= 0.0:
 		return
 	player.dodge_check = 0.0
 	player.hp = maxf(0.0, player.hp - damage)
 	player.invulnerable = 0.85
 	# 普通受击播受击动画；攻击动作期间不播受击动画，保持当前出招动作并用主角闪烁提示受击
 	# 蓄力中同样不播受击动画：保持蓄力架势继续蓄，但受击保护（0.85 秒无敌）照给
-	if swing.active:
+	# 隐身烟雾动作期间（下砸瞬间之前）同样霸体继续动作，只闪白并照常扣血
+	if swing.active or player.smoke_time >= 0.0:
 		player.hit_flash = 1.0
 	elif not player.charging:
 		player.hurt = 1.0
@@ -1803,6 +2501,10 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 		player.hp = minf(player.max_hp, player.hp + 0.09)
 	if enemy.hp <= 0.0 or damage <= 0.0:
 		return
+	last_damage_source = "phantom" if _phantom_dealing_damage else "hero"
+	if phantom_debug_log:
+		print("DAMAGE src=%s enemy=%d dmg=%.1f hp_after=%.1f t=%.3f" % [
+			"phantom" if _phantom_dealing_damage else "hero", int(enemy.type), damage, enemy.hp - damage, time])
 	enemy.hp -= damage
 	enemy.hurt = 0.22
 	if player.hp > 0.0:

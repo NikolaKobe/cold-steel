@@ -1,5 +1,133 @@
 # 开发记录
 
+## 2026-12-25 「并列」幻影蓄力改用最新 30 帧蓄力动画 + 幻影不透明度降低 50% + 构建 v1.91（versionCode 92）
+
+- **幻影蓄力动画更新**：`battlefield._record_phantom_visual_snapshot` 增加 `blink`；`_refresh_phantom_motion` 在快照满足蓄力条件（`charging`、站定、存活、未受击/未闪避、未影袭、未烟雾）时置 `phantom_charge_breath` 并按 `charge_time / CHARGE_TIME` 计算帧号（0–29，蓄满停在最后一帧）、按 `aim` 取八向行号；`_draw_phantom` 改用与主角相同的 `CHARGE_BREATH_SHEET`（10 列 × 3 行/朝向，每帧 80×80，同一锚点/青色辉光错位叠色），不再绘制 ArmedMotion 的旧 `Charge_Stand` 姿态。无渲染环境（headless）也会计算该状态，便于测试。
+- **幻影不透明度降低 50%**：`_draw_phantom` 新增 `PHANTOM_OPACITY_SCALE := 0.5`，脚下阴影、光环、外发光、影袭斩痕、青色刀光、蓄力序列与 ArmedMotion 像素视图及回退小人的 alpha 全部在当前基础上乘 0.5（主体 0.72→0.36、辉光 0.20→0.10、刀光 0.95→0.475 等）。
+- **测试/文档**：`jux_phantom_test.gd` 新增 D 段（主角按住蓄力后，幻影在 0.5 秒延迟后进入最新蓄力序列且帧号不回退，`PHANTOM_OPACITY_SCALE == 0.5`）；全套测试通过：`jux_phantom_test`、`jux_blink_test`、`data_system_test`、`treasure_smoke_test`、`migration_smoke`、`demon_rage_pursuit_test`、`armed_combat_scene`、`demon_heavy_shop_test`（后两项在 xvfb 桌面渲染下 PASS）。`README.md`、`Godot/data/README.md` 同步更新。
+- **构建 v1.91**：
+  - `apk/冷刃回廊.apk`：108,101,588 B，md5 `462219250231bd26abb790b8167a90bd`，aapt2 确认 versionCode 92 / versionName 1.91，debug 签名并已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,491,584 B，md5 `805d393c95b8e16a680334bb559a7403`，文件版本 1.91.0.0（release 导出，单 GUI exe）。
+- 未执行 commit / push（按要求功能完成后先给用户确认）。
+
+## 2026-12-25 修复影袭期间「并列」幻影伤害/隐藏 + 单宝物槽 + 并列 30 秒冷却 + 构建 v1.90（versionCode 91）
+
+- **幻影复刻影袭并造成伤害**：`_capture_phantom_snapshot` 增加 `blink`、`blink_serial`（`_blink_strike` 开头自增 `_hero_blink_serial`）、`blink_trail`、`dash_origin`、`blink_attack`（已解锁 M3 影袭）；`_apply_phantom_snapshot` 在快照 `blink > 0` 时置 `phantom_hidden = true` 并暂停幻影出招；`blink_serial` 变化且影袭已解锁时调用 `_phantom_blink_strike`，按主角影袭路径（`dash_origin..to`）对敌人与蛋结算 `30 × 伤害倍率 × 20%` 的幻影影袭伤害（来源标记为幻影，独立于主角伤害），命中才播放 0.34 秒青色纺锤形斩痕。
+- **影袭期间幻影消失**：`phantom_hidden` 期间 `battlefield._refresh_phantom_motion` 不再驱动幻影动画、`_draw_phantom` 直接不绘制，直到幻影自身复读完影袭（`hidden` 解除）才重新出现；激活/复位时用当前快照的 `blink_serial` 初始化，避免误触发旧影袭。
+- **单宝物槽**：`apply_treasure` 拥有新宝物前先 `_clear_treasure_effects()`（清空 `treasure_cds`、烟雾/隐身/并列持续与幻影状态并 `_reset_phantom_state()`），随后清空 `player.treasures` 只保留新宝物，提示“获得宝物 X · 顶掉 Y”；存档读取同样只保留最后获得的一件并清理已失去宝物的冷却记录。
+- **并列冷却 30 秒**：`data/treasures.json` 的 `juxtaposition.cooldown` 10 → 30（激活时开始计时，10 秒持续结束后还剩约 20 秒）；`_try_use_juxtaposition` 读取 `treasure_cooldown_total`，N / 「宝」键仅在冷却归零后才可再次激活。
+- **测试/文档**：`tests/jux_blink_test.gd` 新增（幻影延迟 0.5 秒复读影袭、命中为幻影伤害且为主角 20%、影袭期间隐藏 28–32 帧且期间无幻影伤害、结束后重新出现）；`jux_phantom_test.gd` 改为 30 秒冷却（到期剩 ~20 秒、冷却期按 N 不激活、~20 秒后可再次激活）并新增单槽 C 段（顶替清冷却/清持续状态）；`data_system_test.gd`、`treasure_smoke_test.gd` 同步 30 秒。全部通过：`jux_phantom_test`、`jux_blink_test`、`data_system_test`、`treasure_smoke_test`、`migration_smoke`、`demon_rage_pursuit_test`、`demon_heavy_shop_test`、`armed_combat_scene`（后两项在 xvfb 桌面渲染下 PASS）。`README.md`、`Godot/data/README.md` 同步更新。
+- **构建 v1.90**：
+  - `apk/冷刃回廊.apk`：108,101,588 B，md5 `61233aafb185917c59bf95696bc2f877`，aapt2 确认 versionCode 91 / versionName 1.90，debug 签名并已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,490,768 B，md5 `8c40a8b07958b2d13e8aff10e4b64648`，文件版本 1.90.0.0（release 导出，单 GUI exe）。
+- 未执行 commit / push（按要求功能完成后先给用户确认）。
+
+## 2026-12-25 「并列」改为按 N 激活 10 秒 + 幻影改为 0.5 秒前轨迹移动（不贴主角、去掉头顶蓝点）+ 魔族血怒坠月追击 + 构建 v1.89（versionCode 90）
+
+- **「并列」改为主动宝物**：`Godot/data/treasures.json` 的 `juxtaposition` 移除 `passive`，新增 `active_duration: 10.0`、`cooldown: 10.0`（`delay: 0.5` 保留）；`DataRegistry` 解析 `active_duration`，校验改为：被动宝物校验 `delay > 0`，无 `action` 的主动宝物校验 `active_duration > 0`，带动作的主动宝物仍校验 `duration` / `stealth_duration`。`Run._try_use_treasure` 拆为 `_try_use_juxtaposition` / `_try_use_smoke`：按 N（或手机「宝」键）激活已拥有且就绪的主动宝物；并列激活后 `player.jux_time = 10.0`，冷却 10 秒从激活开始计时，10 秒后幻影自动消散、可再次激活；多件宝物同时拥有时按 N 一起激活。`Player.jux_time` 纳入崩溃存档/读档与 `reset_transient_state`。PC 宝物按钮与手机「宝」键同步支持两件宝物的名称/图标/剩余时间/冷却显示。
+- **幻影不再贴在主角身上**：`Run._update_phantom` 不再每帧把 `phantom_pos` 插值到主角当前位置，而是在激活时于主角位置生成并记录起点快照，之后按 `phantom_clock - 0.5s` 取主角历史快照，直接沿主角 0.5 秒前的真实移动轨迹/朝向/出招前进（同一套移动、奔跑、闪避、碰撞结果，不黏角色）；`_capture_phantom_snapshot` 增加 `facing`，新增 `phantom_start_clock`，`battlefield._refresh_phantom_motion` 在激活前 0.5 秒用起点姿态，之后回放 0.5 秒前姿态。`battlefield._draw_phantom` 去掉幻影头顶两枚青蓝菱形标记，其余青蓝半透明幻影/光环/青蓝刀光保留。
+- **魔族血怒「坠月」追击**：`start_swing` 在魔族第四下「坠月」（`demon_heavy_slam`）且 `player.buff_time > 0` 时调用 `_acquire_demon_pursuit_target()`：在主角当前朝向 ±55° 锥形、220px 范围内选最近的存活敌人，锁定 `swing.angle`/`player.aim` 转向目标，并记录 `pursuit_target`；`update_swing` 在命中窗（`contact_start`）之前以 620px/s 沿目标方向追击（走 `_move_player` 同一套墙体/蛋阻挡），到目标身前 `PLAYER_RADIUS + 目标受击半径 + 18px` 停住落锤，命中后照常结算；目标死亡/离开、闪避取消、烟雾顶招、出招收尾或换房都会清空 `pursuit_target`。非血怒、目标在侧面 90° 或超出 220px 时不触发。
+- **测试/文档**：`jux_phantom_test.gd` 重写为校验未按 N 不生成幻影、按 N 激活 10 秒（约 600 tick）、同位置生成、0.5 秒延迟轨迹移动（移动 0.75s 时幻影落后 >25px、停下 0.5s 后追上停点）、到期消散与冷却归零、攻击复读延迟 0.5 秒与 20% 伤害；新增 `demon_rage_pursuit_test.gd`（血怒锁定/贴近/命中、非血怒不追、90° 与 260px 不锁定）；`data_system_test.gd`、`treasure_smoke_test.gd` 同步为主动 10 秒并列。全部通过：`jux_phantom_test`、`demon_rage_pursuit_test`、`data_system_test`、`treasure_smoke_test`、`migration_smoke`、`demon_heavy_shop_test`、`armed_combat_scene`（后两项在 xvfb 桌面渲染下 PASS）。`README.md`、`Godot/data/README.md` 同步更新。
+- **构建 v1.89**：
+  - `apk/冷刃回廊.apk`：108,093,237 B，md5 `fffebaf02ef721a1ff33efc9c195a05e`，aapt2 确认 versionCode 90 / versionName 1.89，debug 签名并已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,487,728 B，md5 `be17c14485d6cf6bab30cc0a54c724f1`，文件版本 1.89.0.0（release 导出，单 GUI exe）。
+  - 未执行 commit / push（按要求功能完成后先给用户确认）。
+
+## 2026-12-25 新增被动宝物「并列」（同位置幻影复读 0.5 秒前攻击、20% 伤害）+ 商店双宝物 + 构建 v1.88（versionCode 89）
+
+- **新增被动宝物「并列」**：`Godot/data/treasures.json` 新增 `id=juxtaposition`（名称「并列」、售价 28、`passive: true`、`delay: 0.5`、颜色 `#8fd7ff`），`DataRegistry._load_treasures()` 解析 `passive` / `delay`，校验改为非被动宝物才要求 `action` / 正数 `duration` / `stealth_duration`，被动宝物要求 `delay > 0`。
+- **商店双宝物**：`Run._enter_room` 的商店分支从「随机 1 件宝物」改为从宝物池不重复抽最多 2 件（当前宝物池 2 件：隐身烟雾 + 并列），位置 `CENTER+(-58,56)` 与 `CENTER+(58,72)`；商店共 5 件商品（3 件被动道具 + 2 件宝物），已拥有的宝物仍显示但不可重复购买，买不起不扣钱不消失，房间快照继续保存/恢复宝物槽。
+- **同位置青蓝幻影**：获得并列后 `Run._update_phantom()` 让 `phantom_pos` 每帧跟随主角位置（`PHANTOM_BACK = 0.0`，与主角重合）及主角朝向；`battlefield._draw_phantom()` 先于主角绘制青蓝半透明幻影（外发光、脚下光环、头顶两枚菱形、青色刀光），`_draw_juxtaposition_icon()` 新增「并列」双人图标（青色半透明幻影 + 实体主角并肩）。
+- **0.5 秒前攻击复读 + 20% 伤害**：`Run` 以 60Hz 快照环形缓冲记录主角状态/出招，幻影按 `phantom_clock - delay`（30 tick = 15 帧 @30fps）取快照重放；`run.gd` 新增内部类 `ReplayPlayer/ReplaySwing/ReplayRun`，`battlefield._refresh_phantom_motion()` 用第二个 `ArmedMotion` 回放 0.5 秒前的持刀姿态与动作；幻影的月斩/横扫近战判定与剑气弹道（含龙族双剑气、非终结剑气、蓄力/暴击）伤害统一乘 `PHANTOM_DAMAGE_SCALE = 0.2`，幻影独立掷暴击骰。`armed_motion.update_pose()` 的 `run` 参数改为无类型并显式标注局部变量类型以兼容 `ReplayRun`。
+- **测试/文档**：新增 `tests/jux_phantom_test.gd`（数据/被动延迟/同位置/0.5s 延迟/20% 伤害）；`data_system_test.gd`、`treasure_smoke_test.gd`、`migration_smoke.gd` 同步为 2 件宝物、商店 3 道具 + 2 宝物共 5 件；`README.md`、`Godot/data/README.md` 同步宝物说明。全部回归通过：`jux_phantom_test`、`data_system_test`、`treasure_smoke_test`、`migration_smoke`（22160 门检查）、`demon_heavy_shop_test`、`armed_combat_scene`（后两项在 xvfb 桌面渲染下 PASS）。
+- **构建 v1.88**：
+  - `apk/冷刃回廊.apk`：108,072,580 B，md5 `43c386f7304b7a59ad5ed7f2493635e9`，aapt2 确认 versionCode 89 / versionName 1.88，debug 签名并已删除 `.idsig`；包内 `assets/data/treasures.json` 含 `juxtaposition`（passive/delay 0.5）。
+  - `exe/冷刃回廊.exe`：183,471,248 B，md5 `d74b6ebb01698b05f525192f79e7179b`，文件版本 1.88.0.0（release 导出，单 GUI exe）。
+  - 未执行 commit / push（按要求功能完成后先给用户确认）。
+
+## 2026-12-24 隐身烟雾替换为 Seedream 8 帧灰色像素烟雾动画 + 构建 v1.87（versionCode 88）
+
+- **烟雾动画素材**：新增 `Godot/assets/fx/smoke_seedream_sheet.png`（384×192，4 列×2 行，每格 96×96，透明底，8 帧硬边二值 alpha、6 级中性灰、完全不透明不设淡出）；帧顺序按从左到右、从上到下，30fps 时序 `[2,4,4,4,4,4,4,4]` tick（合计 30 tick = 1.0 秒），第 1 帧自带冲击亮环，无需额外叠加冲击环/亮闪/亮屑/落地罐。
+- **游戏内实现**：`battlefield._draw_smoke_fx()` 由旧程序化 29 团烟 + 冲击环 + 落地罐整套替换为单张精灵图逐帧绘制（`SMOKE_FX_SHEET/CELL/COLS/TICKS/DRAW_SIZE/FPS`，新增 `_smoke_fx_frame(t)` 映射帧号）；绘制尺寸 180×180 世界像素（最大烟团约 157×148，覆盖范围与旧烟团一致），以 `run.smoke_fx_pos` 为中心；移除不再使用的 `_draw_landed_smoke_can()` 与旧烟团/亮屑绘制。宝物图标仍保留 `SMOKE_PUFFS` 三张灰烟团 + 烟雾罐绘制不受影响。`Run.smoke_fx_life()` 仍为 1.0 秒，到点清除 `smoke_fx_time`；隐身 5 秒/20% 透明/无敌、永久宝物 10 秒冷却、下砸无硬直均不变。
+- **测试/文档**：`tests/treasure_smoke_test.gd` 新增 `_test_smoke_fx_sheet()`：校验帧时长 `[2,4,4,4,4,4,4,4]`、8 个时间采样点帧号 0–7、精灵图 384×192；`Godot/data/README.md` 同步为 Seedream 8 帧精灵图描述。`data_system_test`、`migration_smoke`（22160 门检查）、`treasure_smoke_test`、`armed_combat_scene`、`demon_heavy_shop_test` 全部 PASS。
+- **实机验证**：逐帧抓取 960×600 实机画面确认 t=0.05（亮环+小烟团）→ 0.15（鼓出）→ 0.28/0.40/0.53（最大烟团）→ 0.68/0.80（外圈分裂）→ 0.93（残烟，近 1s 仍在）→ 1.03（已完全清除，HUD 仍显示隐身剩余 4.0s），全帧硬边不透明灰色无淡出。预览图：`/home/user/Doubao/chats/38461835732423170/隐身烟雾-v1.87-Seedream实机预览.png`。
+- **构建 v1.87**：
+  - `apk/冷刃回廊.apk`：108,051,937 B，md5 `020b1cd7c8738fc9437c35eba8196e4c`，aapt2 确认 versionCode 88 / versionName 1.87，包内已打入 `smoke_seedream_sheet.png` 导入资源，沿用 debug 签名并已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,457,744 B，md5 `f7a9befefa03c70b87fe10861769bbbf`，文件版本 1.87.0.0。
+  - 未执行 commit / push（按要求功能完成后先给用户确认）。
+
+## 2026-12-24 隐身烟雾改为灰色烟团 + 地上烟雾动画缩短为 1 秒 + 构建 v1.86（versionCode 87）
+
+- **烟雾颜色改灰**：`Godot/assets/fx/smoke_puff_0..2.png` 三张像素烟团贴图改为中性灰（保留原三层明暗层次，RGB 三通道相等、无青绿色偏）；`battlefield._draw_smoke_fx()` 的核心/外层烟团着色、冲击环、中心亮闪与亮屑全部改为中性灰白；宝物图标里垫底的两团烟雾随贴图一并变灰，落地橄榄绿烟雾罐保持不变。烟团仍全部 alpha=1.0 不透明，靠膨胀、漂移与末段尺寸收缩消散，不设置任何不透明度。
+- **烟雾动画缩短到 1 秒**：`Run.smoke_fx_life()` 2.0→**1.0** 秒，`tick` 到 1 秒即清除 `smoke_fx_time`；`battlefield._draw_smoke_fx()` 同步减半各阶段——冲击环 0~0.16s、中心亮闪 0~0.04s、亮屑 0~0.14s、落地罐可见窗口 0.52s、11 团核心寿命 0.625–0.935s（+延迟 ≤0.05s）、18 团外层寿命 0.475–0.80s（+延迟 ≤0.175s），约 0.99s 内全部收完。下砸瞬间、20% 透明 + 无敌 5 秒、永久宝物 + 10 秒冷却、下砸无硬直均不变（1 秒后隐身仍剩约 4 秒）。
+- **测试/文档**：`tests/treasure_smoke_test.gd` 改为验证 1 秒烟雾（触发后 0.983s 烟雾仍存在、1.0s 被清除、清除时隐身仍剩 >3.9s，5 秒隐身结束时烟雾早已消失）；`Godot/data/README.md` 同步为「不透明灰色像素烟团、只持续 1 秒」。
+- **验证**：`data_system_test`、`armed_combat_scene`、`treasure_smoke_test` 全部 PASS；实机逐帧截图确认 t=0.06/0.20/0.40/0.60/0.80/0.93s 灰色烟团、t=1.03s 已完全消失且 HUD 仍显示「隐身 4.0s」。预览图：`/home/user/Doubao/chats/38461835732423170/隐身烟雾-v1.86-灰色1秒预览.png`。
+- **构建 v1.86**：
+  - `apk/冷刃回廊.apk`：108,035,328 B，md5 `c731aa7c1733da28fc47d7589e8fbd8d`，aapt2 确认 versionCode 87 / versionName 1.86，沿用 debug 签名并已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,440,024 B，md5 `b5b04e4b68ea9f81affdf340905da7b2`，文件版本 1.86.0.0。
+  - 未执行 commit / push（按要求功能完成后先给用户确认）。
+
+## 2026-12-24 蓄力剑气改为 UAL2 突进斩动作（原地无滑行、40 帧旋斩释放）+ 构建 v1.85（versionCode 86）
+
+- **动作替换（经 game-action-workflow 过审并采纳）**：蓄力剑气由旧居合斩替换为 UAL2 `Sword_Dash_RM` 重定时动作，源根位移全部去除、原地释放。
+  - 蓄力 `Qi_Charge`：30 帧 @30fps＝1.000s，站立→下蹲压低成右脚前、左脚后的低弓步→刀抬至肩后上方，f29 压低定格不循环；root 锁死零位移。
+  - 释放 `Qi_Release`：40 帧 @30fps＝1.333s，源 f7→f12 的 5 帧水平旋斩拉伸到 f0–f12（0.4s，约 30°/帧），后续随挥、收招压缩到 f13–f39；f0 承接蓄力末，f24–f39 起身收招；root 零位移。
+  - 出手改为释放动画 **f7（t=0.233s）**，刀尖线速度峰值 24.22 m/s；取消窗口自 f14（t=0.467s）起。
+- **游戏资源与逻辑**：
+  - 重烘 8 朝向像素图集替换 `Godot/assets/swordsman-charge-breath.png`（800×1920，8 朝向×3 行×10 列，30 帧）与 `Godot/assets/swordsman-charge-slash.png`（800×2560，8 朝向×4 行×10 列，40 帧），相机与像素化着色参数沿用旧图集口径。
+  - `Godot/battlefield.gd`：`CHARGE_SLASH_ROWS_PER_DIR` 5→4、`CHARGE_SLASH_FRAMES` 49→40（按 30fps 播完 1.333s），蓄力呼吸图集仍 30 帧/3 行。
+  - `Godot/run.gd`：`CHARGE_LUNGE_OFFSETS` 8 方向全部置零（蓄力不再前踏）；`WAVE_RELEASE_PROGRESS` 0.30→0.4487（＝(7/30)/0.52，满蓄剑气波在释放 f7 生成）；满蓄近身判定窗口 `contact_end` 0.9→0.468s，与 f7 出手对齐；`CHARGE_TIME=1.0`、`CHARGE_OVERHOLD=1.8`、`CHARGED_SWING_DURATION=0.52` 不变。
+- **测试**：`Godot/tests/armed_combat_scene.gd` 更新为新口径——蓄力全程判定原地不动（lunge=ZERO）、释放 f7 前不发波（0.2167s 未发、0.2417s 已发）、释放不滑行、释放动画 40 帧/1.333s 并在挥砍判定结束后继续播完再结束；`data_system_test`、`migration_smoke`（22160 门检查）、`treasure_smoke_test`、`armed_combat_scene` 全部 PASS；实机抓帧确认下蹲蓄力→f7 出刀并出剑气→旋斩收招。
+- **构建 v1.85**：
+  - `apk/冷刃回廊.apk`：108,031,232 B，md5 `ebd7c96d8aee780f6687b3ee907e4c3b`，aapt2 确认 versionCode 86 / versionName 1.85，沿用 debug 签名并已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,439,992 B，md5 `681f46c1b39fa6d10ff4afc55f71ff23`，文件版本 1.85.0.0。
+  - 未执行 commit / push（按要求功能完成后先给用户确认）。
+
+## 2026-12-24 地上烟雾动画缩短为 2 秒 + 构建 v1.84（versionCode 85）
+
+- **烟雾特效时长改为 2 秒**：`Run.smoke_fx_life()` 由 `stealth_duration()+0.35`（5.35s）改为固定 `2.0` 秒，`tick` 到 2 秒即清除 `smoke_fx_time`；`battlefield._draw_smoke_fx()` 的 29 团不透明像素烟寿命同步压缩（核心 1.25–1.87s + 延迟 ≤0.10s，外层 0.95–1.60s + 延迟 ≤0.35s，约 1.97s 内收完），落地罐可见窗口收至 1.05s，仍以尺寸收缩消散、不设置任何不透明度。下砸瞬间、20% 透明 + 无敌 5 秒、永久宝物 + 10 秒冷却、下砸无硬直均不变（2 秒后隐身还剩约 3 秒）。
+- **测试/文档**：`tests/treasure_smoke_test.gd` 新增独立 2 秒烟雾验证：触发后 1.983s 烟雾仍存在、2.0s 被清除、清除时隐身仍剩 >2.9s；5 秒隐身结束时确认烟雾已消失。`Godot/data/README.md` 同步为「烟雾动画持续 2 秒」。
+- **验证**：`data_system_test`、`migration_smoke`（22160 门检查）、`treasure_smoke_test`、`demon_heavy_shop_test` 全部 PASS；实机逐帧截图确认 0.55s / 1.20s 烟团饱满、1.80s 收缩、2.05s 已无烟雾且 HUD 仍显示「隐身 3.0s」、4.60s 仍剩 0.4s 隐身、5.40s 恢复不透明进入冷却。预览图：`/home/user/Doubao/chats/38461835732423170/隐身烟雾-v1.84-烟雾2秒预览.png`。
+- **构建 v1.84**：
+  - `apk/冷刃回廊.apk`：108,059,904 B，md5 `5289d03bc4113b7482de6f812799f381`，aapt2 确认 versionCode 85 / versionName 1.84，沿用 debug 签名并已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,464,744 B，md5 `30b2927994f5326f498cf9ddd951a09a`，文件版本 1.84.0.0。
+  - 未执行 commit / push（按要求功能完成后先给用户确认）。
+
+## 2026-12-24 隐身烟雾规则调整：永久宝物 + 10 秒冷却、隐身 5 秒、下砸即无硬直、不透明烟团 + 构建 v1.83（versionCode 84）
+
+- **宝物不再消耗次数，改为 10 秒冷却**：
+  - `Godot/data/treasures.json` 新增 `cooldown: 10.0`（`stealth_duration` 改为 `5.0`，`effect` 文案同步），`DataRegistry._load_treasures()` 解析 `cooldown`。
+  - `Run.Player.treasures` 改为永久拥有标记 `id -> true`，新增 `treasure_cds`（`id -> 剩余秒数`）；`Run.apply_treasure()` 幂等入库、`has_treasure()` 判定拥有、`treasure_cooldown()/treasure_cooldown_total()` 读冷却；旧存档里的数量值（`int > 0`）自动迁移为永久拥有，存档新增 `treasure_cds` 往返恢复；`reset_transient_state()` 清空冷却但保留拥有。
+  - `_try_use_treasure()` 不再扣次数：未拥有提示「尚未拥有宝物」，冷却中提示「宝物冷却中 x.x 秒」且不重置冷却、不起手；按下使用即写入 10 秒冷却（与 5 秒隐身独立计时，归零后立即可再次使用）。
+  - 商店仍每间必刷 3 件道具 + 1 件宝物；已永久拥有的宝物在场景里显示「已拥有」并压暗、不可重复购买（不扣金币），`nearby_shop_pickup()` 与 PC 商店提示跳过它（手机不弹「购买」键）。
+- **PC 与手机按钮改为冷却/隐身表现**：PC HUD 按钮不再显示 `×数量`，按状态显示「就绪 / 下砸中 / 隐身 x.xs（5 秒进度条）/ 冷却 x.xs（冷却恢复进度条）」；手机「宝」按钮去掉 `×N` 角标，拥有后常亮，隐身中显示亮环 + 剩余秒数，冷却中显示恢复环 + 冷却剩余秒数，未拥有时压暗；`Main` 每帧把 `treasure_owned / treasure_active / treasure_time / treasure_ratio / treasure_cd / treasure_cd_ratio` 同步给触屏层。
+- **下砸后不再有硬直**：`Run.tick` 的隐身烟雾动作时间轴只推进到 f13=0.4333s（26 tick @60Hz），下砸瞬间触发隐身后立刻把 `smoke_time` 置 `-1`，同一 tick 就恢复移动/出刀/闪避/蓄力判定（下砸前 0.4333s 仍站定、受击扣血但霸体继续）；`ArmedMotion` 移除不再需要的落地罐 3D 轨迹节点，仅保留 f0–f12 手持罐（动作一结束立刻恢复显示太刀）；落地弹跳罐与烟团改由 `battlefield._draw_landed_smoke_can()` 在固定世界坐标用 2D 像素绘制（f13 触地→f14 弹起→f15 再触地→f18 停稳，随后被烟团盖住）。
+- **隐身 5 秒 + 烟雾全不透明**：
+  - 下砸瞬间赋予 `stealth_time=5.0`：5 秒内 `hurt_player` 完全免伤、主角本体与影子等维持 20% 透明，到期恢复 100% 不透明并可受击；隐身期间可自由移动/攻击/再闪避。
+  - `battlefield._draw_smoke_fx()` 改为随 `run.smoke_fx_life()`（5.35s）驱动：删除半透明烟幕底层，冲击环、中心亮闪、亮屑均为实色；29 团像素烟（11 核心 + 18 外层）全部以 alpha=1.0 的不透明实色绘制，不再做淡入/淡出/半透明，改以膨胀、外扩漂移与末段尺寸收缩消散，烟团寿命延长到约 4.97 秒覆盖整个 5 秒隐身窗口；落地暗斑保留固定 0.30 alpha（地面投影，非烟雾）。
+- **测试/文档**：`tests/treasure_smoke_test.gd` 重写并覆盖：新数据校验（5s/10s）、多随机种子多层商店 3+1、金币不足/购买永久拥有/重进不补货/已拥有不可重复买且 `nearby` 跳过、永久拥有与冷却的存档往返及旧数量存档迁移、按下不扣拥有且冷却=10s、f13 精确第 26 tick 触发（0.4333s）、下砸同一 tick 已可移动、下砸后下一 tick 可攻击/闪避/蓄力、下砸前受击扣血且霸体、5.000s 全程无敌、5.35s 后烟雾清除、冷却中按键被拒且不重置、10 秒冷却归零后无需重购可再次使用、N 键真触发不消耗、触屏命中区与字段；`tests/data_system_test.gd` 断言更新为 `stealth_duration=5.0`、`cooldown=10.0`；`README.md` 与 `Godot/data/README.md` 同步。
+- **验证**：`data_system_test`、`migration_smoke`（22160 门检查）、`treasure_smoke_test`、`demon_heavy_shop_test` 全部 PASS；PC 与 `--touch` 实机截图核对商店 3+1 / 已拥有状态、HUD「就绪→隐身 5.0s→冷却→就绪」、手机「宝」按钮就绪/隐身倒计时环/冷却恢复环、下砸瞬间落地罐与 0.55s 已走出不透明烟团、2.5s 烟团持续、4.7s 尾段仍有烟团且隐身 0.3s、5.7s 人物恢复不透明并进入冷却。预览图：`/home/user/Doubao/chats/38461835732423170/隐身烟雾-v1.83-PC预览.png`、`/home/user/Doubao/chats/38461835732423170/隐身烟雾-v1.83-手机预览.png`。
+- **构建 v1.83**：
+  - `apk/冷刃回廊.apk`：108,055,808 B，md5 `35a2efe0eafd8b6cfa95a53bbd2b11e2`，aapt2 确认 versionCode 84 / versionName 1.83；包内 `data/treasures.json` 含 `stealth_duration=5.0`、`cooldown=10.0`，沿用 debug 签名并已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,464,776 B，md5 `2aab8c95c311532c2aba9c6f5d12ac87`，文件版本 1.83.0.0；内嵌 PCK 检出更新后的 `treasures.json`。
+  - 未执行 commit / push（按要求功能完成后先给用户确认）。
+
+## 2026-12-24 宝物系统与隐身烟雾接入（商店必刷宝物、PC N / 手机「宝」按钮、Smoke_Slam 下砸隐身 2 秒）+ 构建 v1.82（versionCode 83）
+
+- **新增宝物「隐身烟雾」**：`Godot/data/treasures.json` 新增主动宝物表（`id=invisibility_smoke`、价格 24、动作 `Smoke_Slam`、总时长 1.3333s、下砸时刻 f13=0.4333s、隐身不透明度 0.2、隐身+无敌 2.0s）；`DataRegistry` 新增 `treasures()` / `treasure(index)` / `treasure_by_id()` / `treasure_index()` 并在 `Data.validate()` 里校验。
+- **商店必定额外刷新一件宝物**：`Run._enter_room` 的商店分支在原有 3 件被动道具之外固定追加 1 个宝物商品（`Pickup.TREASURE=-4`，位于货架下方 `CENTER+(0,58)`，售价读取配置），场上共 4 件商品、3 件道具 + 1 件宝物；靠近后按 J / 手机「购买」用金币购买，买不起只提示金币不足、不扣钱不消失；已买走的宝物重进商店不再补货；房间快照（`dungeon.gd`）保存/恢复宝物槽，崩溃存档保存/恢复 `treasures` 持有数量与 `stealth_time`。宝物拾取物有独立图标（像素烟雾团 + 橄榄绿烟雾罐）、青色可购买光圈、`宝物 · 隐身烟雾 · 24 金` 浮字与底部商店提示。
+- **PC 与手机按钮**：
+  - PC：新增 `treasure` 输入动作绑定 `N`；HUD 左上（道具栏下方）新增宝物按钮 `Rect2(82,118,216,36)`，显示「烟」图标、`隐身烟雾 ×数量` / `宝物 · 空`、键帽 `[N]`，鼠标点按等同按 N（同时屏蔽该次左键出刀）；生效期间底边显示剩余时间条与 `x.xs`，起手阶段显示「下砸中」。
+  - 手机：`touch_controls.gd` 新增圆形「宝」按钮 `TREASURE_CENTER=(692,392)`、半径 34，位于「蓄」左下方 / 「闪」左上方且与摇杆、斩、蓄、闪、暂停命中区均不重叠；有库存时点亮并带 `×数量` 角标，隐身生效时外圈高亮并画 2 秒剩余进度环。
+- **隐身烟雾玩法**：按按钮消耗 1 个「隐身烟雾」并起手 `Smoke_Slam`（锁定移动/普攻/蓄力/闪避 1.3333s，打断当前出招与蓄力；下砸前受击仍会扣血，但动作霸体继续且只闪白）。**f13 罐底触地/下砸瞬间**（0.4333s）立刻赋予 `stealth_time=2.0`：`hurt_player` 在 `stealth_time>0` 时直接免疫所有伤害（独立于 0.85s 受击无敌与闪避无敌）；主角本体所有像素绘制路径（`armed_motion`、`side_run`、蓄力/居合斩序列、fallback）经 `_player_tint()` 乘以 alpha=0.2 即 20% 不透明，影子、残影、奔跑线、血脉光环/眼芒同步压暗或隐藏，受击无敌红圈在隐身时不显示；动作结束后可自由移动/出刀且剩余隐身仍保持 20% 透明与无敌，2 秒到期自动恢复 100% 不透明与正常受击。隐身期间再次使用会重新起手并刷新效果。
+- **Smoke_Slam 动作接入**：将过审的 `Smoke_Slam.tres`（40 条骨骼轨、41 键、30fps、长度 1.3333s、root 零位移）与 `smoke_grenade.glb`、3 张 48×48 像素烟团复制进 `Godot/assets/` 并重新导入。`armed_motion.gd` 在 `_ready` 用 `AnimationLibrary("smoke")` 注册 `smoke/Smoke_Slam`；`BoneAttachment3D("SmokeAttach", hand.R)` 按过审参数 `pos=(0,0.036,-0.008)`、`rot=(-90,10,0)` 挂载烟雾弹，动作期间隐藏 `Moonlit` 刀、f0–f12 手持罐、f13 起切换为模型空间落地罐；用 f13 手骨变换预生成与过审预览同公式的落地弹跳/翻滚轨迹（f13 `(0.102219,-0.390872,0.446961)`、f18/f40 `(0.091219,-0.4435,0.601961)`，实测与预览逐位一致）。`battlefield.gd` 新增 2D 像素烟雾特效：下砸瞬间落点亮闪、椭圆冲击环（0.32s）、29 团像素烟雾（11 团核心厚烟 + 18 团外层翻滚，固定分布不消耗随机数）与亮屑，2.6s 内淡出；落点暗斑与落地罐位于主角面前约 27px，烟雾在动作结束后继续留在原地，不会跟随角色移动/转向。
+- **文档/测试**：`README.md` 操作表与模块说明、`Godot/data/README.md` 宝物表说明同步更新；新增 `Godot/tests/treasure_smoke_test.gd`（数据校验、5 个种子/多层商店必出 3 道具+1 宝物、金币不足/正常购买/重进不补货、附近商品识别、房间与崩溃存档往返、N 键经 `Main._physics_process` 真触发、触屏「宝」键与命中区不重叠、f13 触发时机与 2.000s 无敌窗口、下砸前受击扣血/下砸后免伤、动作 80 tick=1.333s、动作结束后可移动且仍隐身、`_player_tint` alpha=0.2→1.0）；`tests/data_system_test.gd` 与 `tests/migration_smoke.gd` 的商店库存期望同步为 3 道具+1 宝物。用临时截图脚本在 PC 与 `--touch` 下逐帧截图核对（f0/f8/f10/f12/f13/f15/f17/f20/f26/f32/f39、隐身移动/出刀、2 秒后恢复；商店 4 件商品与提示、手机「宝 ×1」与「购买」）。
+- **验证**：`data_system_test`、`migration_smoke`（22160 门检查）、`treasure_smoke_test`、`demon_heavy_shop_test` 全部 PASS；实机截图中 f13 玩家 alpha=0.20、下砸前 1.00、隐身结束后 1.00；f13→f18 落地罐位置与过审 G2 报告一致。
+- **构建 v1.82**：
+  - `apk/冷刃回廊.apk`：108,055,808 B，md5 `01f387d55b8443f26d9fd29551bbe4bd`，aapt2 确认 versionCode 83 / versionName 1.82；包内含 `Smoke_Slam.res`、`smoke_grenade` 导入场景、`smoke_puff_0/1/2` 贴图与 `data/treasures.json`，已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：183,465,848 B，md5 `576aa92d7eebb6845181676a7861fd0e`，文件版本 1.82.0.0；内嵌 PCK 检出 `res://assets/anim/Smoke_Slam.tres`、`smoke_grenade`、`smoke_puff_*` 与 `treasures.json`。
+  - 未执行 commit / push（按要求功能完成后先给用户确认）。
+
 ## 2026-12-24 龙族血脉觉醒横幅睁眼与长睫毛精修并接入构建（v1.81，versionCode 82）
 
 - **龙族觉醒横幅（4.0 秒 / 60fps / 240 帧）**：

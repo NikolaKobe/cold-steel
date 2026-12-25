@@ -10,6 +10,9 @@ static var _errors := PackedStringArray()
 static var _items: Array[Dictionary] = []
 static var _items_by_id: Dictionary = {}
 
+static var _treasures: Array[Dictionary] = []
+static var _treasures_by_id: Dictionary = {}
+
 static var _moves: Array[Dictionary] = []
 static var _moves_by_id: Dictionary = {}
 
@@ -82,6 +85,26 @@ static func has_item_art(index: int) -> bool:
 static func item_art_cell(index: int) -> Vector2i:
 	_ensure_loaded()
 	return _items[index]["art_cell_vec"]
+
+
+static func treasures() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _treasures
+
+
+static func treasure(index: int) -> Dictionary:
+	_ensure_loaded()
+	return _treasures[index]
+
+
+static func treasure_by_id(id: String) -> Dictionary:
+	_ensure_loaded()
+	return _treasures[_treasures_by_id[id]]
+
+
+static func treasure_index(id: String) -> int:
+	_ensure_loaded()
+	return int(_treasures_by_id.get(id, -1))
 
 
 static func moves() -> Array[Dictionary]:
@@ -286,6 +309,7 @@ static func _ensure_loaded() -> void:
 	_load_moves()
 	_load_demon_moves()
 	_load_items()
+	_load_treasures()
 	_load_enemies()
 	_load_dungeon()
 	_load_events()
@@ -407,6 +431,51 @@ static func _load_items() -> void:
 				_errors.append("Item '%s' has malformed art_cell" % id)
 		_items_by_id[id] = _items.size()
 		_items.append(entry)
+
+
+static func _load_treasures() -> void:
+	# 宝物：可主动使用的稀有道具（局内货币购买，收进宝物栏，由按钮/按键触发）
+	_treasures.clear()
+	_treasures_by_id.clear()
+	var root := _read_json("treasures.json")
+	var raw_list: Array = root.get("treasures", [])
+	if raw_list.is_empty():
+		_errors.append("treasures.json must define at least one treasure")
+	for i in raw_list.size():
+		var raw: Dictionary = raw_list[i]
+		var id := str(raw.get("id", ""))
+		if id.is_empty() or _treasures_by_id.has(id):
+			_errors.append("Invalid or duplicate treasure id at index %d" % i)
+			continue
+		var entry := {
+			"index": _treasures.size(),
+			"id": id,
+			"name": str(raw.get("name", id)),
+			"effect": str(raw.get("effect", "")),
+			"price": maxi(0, int(raw.get("price", 0))),
+			"color_val": Color.from_string(str(raw.get("color", "#ffffff")), Color.WHITE),
+			"action": str(raw.get("action", "")),
+			"duration": maxf(0.05, float(raw.get("duration", 1.0))),
+			"impact_time": clampf(float(raw.get("impact_time", 0.0)), 0.0, float(raw.get("duration", 1.0))),
+			"release_frame": maxi(0, int(raw.get("release_frame", 0))),
+			"opacity": clampf(float(raw.get("opacity", 0.2)), 0.0, 1.0),
+			"stealth_duration": maxf(0.0, float(raw.get("stealth_duration", 0.0))),
+			"cooldown": maxf(0.0, float(raw.get("cooldown", 0.0))),
+			"passive": bool(raw.get("passive", false)),
+			"delay": maxf(0.0, float(raw.get("delay", 0.5))),
+			"active_duration": maxf(0.0, float(raw.get("active_duration", 0.0))),
+		}
+		if bool(entry.passive):
+			if float(entry.delay) <= 0.0:
+				_errors.append("Passive treasure '%s' has non-positive delay" % id)
+		elif entry.action.is_empty():
+			if float(entry.active_duration) <= 0.0:
+				_errors.append("Active treasure '%s' is missing action or active_duration" % id)
+		else:
+			if entry.duration <= 0.0 or entry.stealth_duration <= 0.0:
+				_errors.append("Treasure '%s' has non-positive duration" % id)
+		_treasures_by_id[id] = _treasures.size()
+		_treasures.append(entry)
 
 
 static func _load_enemies() -> void:

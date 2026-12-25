@@ -14,6 +14,9 @@ const DASH_CENTER := Vector2(714.0, 498.0)
 const DASH_RADIUS := 44.0
 const CHARGE_CENTER := Vector2(836.0, 342.0)
 const CHARGE_RADIUS := 38.0
+## 宝物按钮（右下「宝」）：在「蓄」键左下方、「闪」键左上方，不与其他按键命中区重叠
+const TREASURE_CENTER := Vector2(692.0, 392.0)
+const TREASURE_RADIUS := 34.0
 ## 主城自由行走（city_mode）：左摇杆走（推到外圈奔跑），右侧交互键，交互键上方左右切换交互点，右上返回标题
 const INTERACT_CENTER := Vector2(836.0, 446.0)
 const INTERACT_RADIUS := 58.0
@@ -37,6 +40,15 @@ var charge_unlocked := false
 var charge_ratio := 0.0
 var charge_ready := false
 var demon_mode := false
+## 宝物按钮：treasure_owned = 永久拥有（不消耗次数）；treasure_active / treasure_ratio = 隐身剩余时间与进度；
+## treasure_cd / treasure_cd_ratio = 冷却剩余秒数与冷却恢复进度（0→1）
+var treasure_pressed := false
+var treasure_owned := false
+var treasure_active := false
+var treasure_time := 0.0
+var treasure_ratio := 0.0
+var treasure_cd := 0.0
+var treasure_cd_ratio := 1.0
 ## 靠近商店商品时由 Main 置位：攻击盘变形为「购买」按钮，按下走购买而不是出刀
 var buy_mode := false
 var buy_price := 0
@@ -67,6 +79,7 @@ func clear_frame() -> void:
 	pause_pressed = false
 	dash_pressed = false
 	charge_pressed = false
+	treasure_pressed = false
 	interact_pressed = false
 	travel_step = 0
 	tap_pos = Vector2(-1.0, -1.0)
@@ -118,7 +131,9 @@ func _handle_touch(index: int, pos: Vector2, pressed: bool) -> void:
 		_handle_city_touch(index, pos, pressed)
 		return
 	if pressed:
-		if pos.distance_to(ATK_CENTER) <= ATK_RADIUS * 1.30:
+		if pos.distance_to(TREASURE_CENTER) <= TREASURE_RADIUS * 1.32:
+			treasure_pressed = true
+		elif pos.distance_to(ATK_CENTER) <= ATK_RADIUS * 1.30:
 			_aim_finger = index
 			attack_held = true
 			attack_pressed = true
@@ -290,6 +305,30 @@ func _draw() -> void:
 		var charge_size := FONT.get_string_size(charge_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 26)
 		draw_string(FONT, CHARGE_CENTER + Vector2(-charge_size.x * 0.5, charge_size.y * 0.34), charge_label,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(0.90, 0.97, 1.0, 0.40 + 0.45 * charge_ratio))
+
+	# 宝物按钮：拥有隐身烟雾后常亮（永久宝物，不消耗次数）；生效中显示隐身进度环与剩余秒数，
+	# 冷却中显示恢复进度环与冷却剩余秒数
+	var has_treasure := treasure_owned
+	var tcol := Color(0.62, 0.91, 0.86)
+	var t_cooling := has_treasure and treasure_cd > 0.0
+	var t_ready := has_treasure and not t_cooling and not treasure_active
+	var t_ring_alpha := 0.90 if (t_ready or treasure_active) else (0.58 if has_treasure else 0.28)
+	var t_fill_alpha := 0.34 if (t_ready or treasure_active) else (0.18 if has_treasure else 0.07)
+	draw_circle(TREASURE_CENTER, TREASURE_RADIUS, Color(tcol.r, tcol.g, tcol.b, t_fill_alpha))
+	draw_arc(TREASURE_CENTER, TREASURE_RADIUS, 0.0, TAU, 44, Color(tcol.r, tcol.g, tcol.b, t_ring_alpha), 2.0, true)
+	if treasure_active:
+		draw_arc(TREASURE_CENTER, TREASURE_RADIUS - 5.0, -PI * 0.5,
+			-PI * 0.5 + TAU * clampf(treasure_ratio, 0.0, 1.0), 40, Color(0.92, 1.0, 0.97, 0.92), 3.0, true)
+		draw_arc(TREASURE_CENTER, TREASURE_RADIUS + 3.0, 0.0, TAU, 44, Color(0.92, 1.0, 0.97, 0.58), 1.4, true)
+	elif t_cooling:
+		draw_arc(TREASURE_CENTER, TREASURE_RADIUS - 5.0, -PI * 0.5,
+			-PI * 0.5 + TAU * clampf(treasure_cd_ratio, 0.0, 1.0), 40, Color(tcol.r, tcol.g, tcol.b, 0.85), 2.6, true)
+	_text_center("宝", TREASURE_CENTER + Vector2(0.0, -5.0), 24, Color(0.92, 1.0, 0.97, 0.96 if has_treasure else 0.34))
+	if has_treasure:
+		if treasure_active:
+			_text_center("%.1fs" % treasure_time, TREASURE_CENTER + Vector2(0.0, 17.0), 11, Color(0.92, 1.0, 0.97, 0.96))
+		elif t_cooling:
+			_text_center("%.1fs" % treasure_cd, TREASURE_CENTER + Vector2(0.0, 17.0), 11, Color(tcol.r, tcol.g, tcol.b, 0.92))
 
 	# 暂停
 	draw_circle(PAUSE_CENTER, PAUSE_RADIUS, Color(0.05, 0.04, 0.08, 0.42))

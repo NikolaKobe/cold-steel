@@ -1,0 +1,32 @@
+{
+  "treasures": [
+    {
+      "id": "invisibility_smoke",
+      "name": "隐身烟雾",
+      "effect": "下砸烟雾弹，下砸后瞬间隐身并无敌5秒，冷却10秒",
+      "price": 24,
+      "color": "#9fe8dc",
+      "action": "Smoke_Slam",
+      "duration": 1.3333333,
+      "impact_time": 0.4333333,
+      "release_frame": 13,
+      "opacity": 0.2,
+      "stealth_duration": 5.0,
+      "cooldown": 10.0
+    },
+    {
+      "id": "juxtaposition",
+      "name": "并列",
+      "effect": "按 N 激活：在主角所在位置生成幻影，幻影按主角 0.5 秒前的移动与攻击行动，造成 20% 伤害，持续 10 秒（冷却 30 秒）",
+      "price": 28,
+      "color": "#8fd7ff",
+      "passive": false,
+      "delay": 0.5,
+      "action": "",
+      "duration": 0.0,
+      "stealth_duration": 0.0,
+      "cooldown": 30.0,
+      "active_duration": 10.0
+    }
+  ]
+}

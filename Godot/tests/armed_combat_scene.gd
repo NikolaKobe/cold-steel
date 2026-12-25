@@ -148,7 +148,7 @@ func _charge() -> void:
 	for i in 12:
 		_tick(Vector2.ZERO, AIM, true)
 	_check(motion._clip == &"Charge_Stand", "Standing charge missing")
-	# 站着蓄力画 80×80 的居合斩蓄力像素动画（30 帧＝v8 f00~f20 起势→居合架势拉长），3D Charge_Stand 只作为姿态基准保留
+	# 站着蓄力画 80×80 的突进斩蓄力像素动画（30 帧＝UAL2 Sword_Dash_RM f0~f6 站立→下蹲压低拉长），3D Charge_Stand 只作为姿态基准保留
 	_check(game.battlefield._show_charge_breath() and game.battlefield._charge_breath_frame() >= 2,
 		"Standing charge did not draw the charge-breath pixel animation")
 	# 动画按蓄力进度播：0~29 帧（30 帧）摊进 1.0 秒蓄满（30fps）
@@ -187,32 +187,37 @@ func _charge() -> void:
 		_tick(Vector2.ZERO, AIM, true)
 	_check(game.battlefield._charge_breath_frame() == game.battlefield.CHARGE_BREATH_FRAMES - 1,
 		"Charged hold did not stay on the last stance frame")
-	# 前踏：判定圆心按该朝向（AIM=0.28 落在朝右第 0 行）的实测位移前移；扣掉前踏位移仍回到起踏格位
+	# 原地化：新蓄力动画（下蹲压低成低弓步）根骨锁死，判定圆心全程留在起手格位，没有前踏位移
 	var lunge: Vector2 = Run.CHARGE_LUNGE_OFFSETS[game.battlefield._facing_row(run.player.aim)]
-	_check(lunge.length() > 5.0 and run.player.pos.distance_to(stand_from + lunge) < 0.1
-		and run.charge_lunge_offset().distance_to(lunge) < 0.001,
-		"Standing charge lunge did not carry the hitbox with the step")
-	_check((run.player.pos - run.charge_lunge_offset()).distance_to(stand_from) < 0.2,
-		"Charge-breath sprite anchor drifted away from the step origin")
+	_check(lunge == Vector2.ZERO and run.player.pos.distance_to(stand_from) < 0.001
+		and run.charge_lunge_offset() == Vector2.ZERO,
+		"Standing charge moved the hitbox (new charge animation must stay in place)")
+	_check((run.player.pos - run.charge_lunge_offset()).distance_to(stand_from) < 0.001,
+		"Charge-breath sprite anchor drifted away from the origin")
 	_tick()
 	_check(run.swing.active and run.swing.charged and String(motion._clip).begins_with("Charged"),
 		"Full release did not play charged wave")
-	# 释放动画＝居合斩 49 帧 @30fps：松手第一 tick 从第 0 帧起播，朝向行锁定为松手时的朝向行
+	# 释放动画＝突进斩·旋斩 40 帧 @30fps：松手第一 tick 从第 0 帧起播，朝向行锁定为松手时的朝向行
 	_check(game.battlefield._show_charge_slash() and game.battlefield._charge_slash_frame() == 0
 		and game.battlefield.charge_slash_row == game.battlefield._facing_row(run.swing.angle),
 		"Charged slash pixel animation did not start at frame 0")
-	# 松手后判定留在踏出去的位置，不回弹
-	_check(run.player.pos.distance_to(stand_from + lunge) < 0.1 and run.charge_lunge_offset() == Vector2.ZERO,
-		"Release snapped the hitbox back to the pre-step spot")
+	# 松手后判定仍在原地，不回弹也不前滑
+	_check(run.player.pos.distance_to(stand_from) < 0.001 and run.charge_lunge_offset() == Vector2.ZERO,
+		"Release moved the hitbox away from the origin")
+	# 剑气出手对齐释放动画 f7（t=0.233s）：前 26 tick（0.2167s）尚未发波，再过 3 tick（0.2417s）已发波
 	for i in 25:
+		_tick()
+	_check(not run.swing.fired and run.waves.size() == 0,
+		"Charged wave fired before animation frame 7 (0.233 s)")
+	for i in 3:
 		_tick()
 	_check(run.swing.fired and run.waves.size() == 1
 		and is_equal_approx(run.waves[0].width, run.player.wave_width * Run.CHARGE_WIDTH), "Charged projectile missing or wrong width")
-	# 释放剑气是原地弓步斩：松手后不再顺着面向往前踏步（原来 moves.json 的 move3 lunge=70 会让判定在挥砍前半段再滑出去约 12.7px）
-	_check(run.player.pos.distance_to(stand_from + lunge) < 0.1,
+	# 释放剑气是原地旋斩：松手后不顺着面向往前踏步，判定始终留在原地
+	_check(run.player.pos.distance_to(stand_from) < 0.001,
 		"Charged release slid forward instead of staying in place")
 	await _render_pose("Charged release", true)
-	# 剑气判定（swing）结束后释放动画继续播完 49 帧（1.633s）：跑到 0.65 秒左右仍在播且帧号按 30fps 前进
+	# 剑气判定（swing 0.52s）结束后释放动画继续播完 40 帧（1.333s）：跑到 0.58 秒左右仍在播且帧号按 30fps 前进
 	for i in ceili(0.34 / STEP):
 		_tick()
 	_check(not run.swing.active and game.battlefield._show_charge_slash(),
@@ -220,10 +225,10 @@ func _charge() -> void:
 	var mid_frame: int = game.battlefield._charge_slash_frame()
 	_check(mid_frame == clampi(int(game.battlefield.charge_slash_elapsed * game.battlefield.CHARGE_SLASH_FPS), 0, game.battlefield.CHARGE_SLASH_FRAMES - 1)
 		and mid_frame > 15, "Charged slash animation did not keep advancing past the swing")
-	for i in ceili(1.1 / STEP):
+	for i in ceili(0.95 / STEP):
 		_tick()
 	_check(not game.battlefield._show_charge_slash(),
-		"Charged slash animation did not end after its 49 frames")
+		"Charged slash animation did not end after its 40 frames")
 	_reset(false)
 	for i in ceili(Run.CHARGE_OVERHOLD / STEP) + 2:
 		_tick(Vector2.ZERO, AIM, true)
@@ -231,7 +236,7 @@ func _charge() -> void:
 			break
 	_check(run.swing.active and run.swing.charged and String(motion._clip).begins_with("Charged"),
 		"Holding to the limit did not auto-release the charged wave")
-	# 超时自动放出的剑气同样播居合斩释放动画；判定结束后一旦开始移动就打断收尾动画
+	# 超时自动放出的剑气同样播突进斩·旋斩释放动画；判定结束后一旦开始移动就打断收尾动画
 	for i in ceili(0.62 / STEP):
 		_tick()
 	_check(not run.swing.active and game.battlefield._show_charge_slash(),
@@ -253,8 +258,8 @@ func _input_rules() -> void:
 	_check(game.battlefield._facing_row(run.player.aim) == game.battlefield._facing_row(AIM)
 		and game.battlefield._player_direction() == game.battlefield._facing_row(AIM),
 		"Charge facing followed the moving aim instead of the locked direction")
-	_check(run.charge_lunge_offset().distance_to(Run.CHARGE_LUNGE_OFFSETS[0]) < 0.001,
-		"Charge lunge followed the rotating aim instead of the locked direction")
+	_check(run.charge_lunge_offset() == Vector2.ZERO and run.player.pos.distance_to(run.player.pos) < 0.001,
+		"Charge lunge offset must stay zero while the aim rotates")
 	for i in 10:
 		_tick(Vector2.ZERO, AIM + PI, true)
 	_tick(Vector2.ZERO, AIM + PI, false)

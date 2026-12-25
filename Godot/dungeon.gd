@@ -101,11 +101,14 @@ class Room:
 		var pickups_out: Array[Dictionary] = []
 		for pickup in pickups:
 			var pos: Vector2 = pickup.pos
-			pickups_out.append({
+			var saved := {
 				"item": int(pickup.item),
 				"pos": [pos.x, pos.y],
 				"price": int(pickup.get("price", 0)),
-			})
+			}
+			if pickup.has("treasure"):
+				saved["treasure"] = int(pickup.treasure)
+			pickups_out.append(saved)
 		var obstacles_out: Array[Dictionary] = []
 		for obs in obstacles:
 			obstacles_out.append(obs.to_save_dict())
@@ -149,11 +152,14 @@ class Room:
 				if typeof(raw_p) == TYPE_DICTIONARY:
 					var pv = raw_p.get("pos", [CENTER.x, CENTER.y])
 					var pos_v := Vector2(float(pv[0]), float(pv[1])) if typeof(pv) == TYPE_ARRAY and pv.size() == 2 else CENTER
-					room.pickups.append({
+					var restored_pickup := {
 						"item": int(raw_p.get("item", 0)),
 						"pos": pos_v,
 						"price": int(raw_p.get("price", 0)),
-					})
+					}
+					if raw_p.has("treasure"):
+						restored_pickup["treasure"] = int(raw_p.get("treasure", 0))
+					room.pickups.append(restored_pickup)
 		var obs_raw = data.get("obstacles", [])
 		if typeof(obs_raw) == TYPE_ARRAY:
 			for raw_o in obs_raw:

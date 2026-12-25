@@ -7,6 +7,7 @@
 | 文件 | 用途 | 关键字段 |
 | :--- | :--- | :--- |
 | `items.json` | 道具表 | `id`、`name`、`effect`、`price`、`color`、`art_cell`（可选）、`requires_move`（可选）、`modifiers`（`stat`/`op`/`value`/`cap`） |
+| `treasures.json` | 宝物表（主动 + 被动） | `treasures` 数组：`id`、`name`、`effect`、`price`、`color`、`action`（主动动作资源名）、`duration`（动作总时长）、`impact_time`（触发时刻）、`release_frame`、`opacity`（隐身时不透明度）、`stealth_duration`（隐身+无敌秒数）、`cooldown`（使用后冷却秒数）、`passive`（被动宝物）、`delay`（被动复读延迟秒数）、`active_duration`（主动宝物持续秒数，无动作的瞬发/持续型宝物用） |
 | `enemies.json` | 怪物与 Boss 表 | `enemies`（`id`、`radius`、`hp`、`speed`、`damage`、`xp`、`color`、`armored`、`hit_material`、`push_factor`、`sides`、`ai`、`split_spawn`、`death_time`（尸体停留秒数）、`weapons`（骷髅显示的武器网格）、`melee`（`ai: soldier` 必填：`reach`、`arc_degrees`、`windup`、`strike`、`recover`、`cooldown`））、`depth_scaling`、`spawn_pool`、`boss_variants` |
 | `moves.json` | 主角基础三连招式表（凡刃/龙族） | `id`、`name`、`damage`、`cooldown`、`arc`、`reach`、`push`、`duration`、`contact_start`、`lunge`、`level` |
 | `demon_moves.json` | 魔族专用重击四连招式表 | 字段同 `moves.json`，必须恰好 4 条（重斩、横扫、突刺、坠月） |
@@ -19,6 +20,8 @@
 ## 常用扩展方式
 
 ### 1. 新增道具
+在 `treasures.json` 的 `treasures` 中新增条目可加入新的宝物；宝物买到后永久拥有、不消耗次数、不可重复购买。商店每间必定从宝物池不重复刷出最多 2 件宝物（当前 3 件被动道具 + 2 件宝物）。当前宝物：主动「隐身烟雾」对应 `Smoke_Slam` 动作：下砸前播到 f13=0.4333s，下砸瞬间即结束动作（无收招硬直，可立刻移动/出刀/闪避/蓄力），并赋予 5 秒 20% 透明与无敌，冷却 10 秒；地上的烟雾动画使用 Seedream 8 帧灰色像素烟雾精灵图（4×2、96px 硬边不透明中性灰、不设透明度淡出，30fps 帧时长 2/4/4/4/4/4/4/4 tick）、只持续 1 秒（隐身/无敌仍为 5 秒）。主动「并列」（`delay: 0.5`、`active_duration: 10.0`、`cooldown: 30.0`，按 N / 「宝」键激活 10 秒）在主角所在位置生成青蓝色半透明幻影，幻影按主角 0.5 秒前的移动轨迹与朝向移动（同一套主角移动/碰撞逻辑，不黏在主角身上），并复刻主角 0.5 秒前的攻击动作与攻击判定（月斩/横扫/剑气、闪避与魔族影袭等），幻影伤害为主角的 20%（独立暴击）；复刻影袭期间幻影从场上消失，影袭结束后重新出现；幻影蓄力时与主角共用最新的 30 帧 `swordsman-charge-breath.png` 蓄力序列（不再使用 ArmedMotion 的旧蓄力姿态），整体不透明度在原有基础上再降低 50%。宝物栏同一时间只能拥有一件宝物：获得新宝物会顶掉旧宝物，并清空旧宝物的冷却与生效状态。
+
 在 `items.json` 的 `items` 中新增条目并指定唯一 `id` 与 `modifiers`（支持 `lifesteal`、`reach`、`damage`、`crit`、`attack_speed`、`speed`、`wave_width`、`rage_duration`（血怒持续时间比例加成）及 `max_hp` 的 `add_cap_heal`），无需改动 `run.gd`。
 
 ### 2. 新增怪物或修改材质

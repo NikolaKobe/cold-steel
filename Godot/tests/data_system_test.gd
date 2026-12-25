@@ -59,6 +59,18 @@ func _test() -> void:
 	_check(errors.is_empty(), "DataRegistry validation failed: %s" % ", ".join(errors))
 
 	_check(Data.items().size() == 9, "Expected 9 items in items.json")
+	_check(Data.treasures().size() == 2 and Data.treasure_index("invisibility_smoke") == 0,
+		"treasures.json should expose 隐身烟雾 as the first treasure")
+	_check(Data.treasure_index("juxtaposition") == 1 and not bool(Data.treasure_by_id("juxtaposition").passive)
+		and is_equal_approx(float(Data.treasure_by_id("juxtaposition").delay), 0.5)
+		and is_equal_approx(float(Data.treasure_by_id("juxtaposition").active_duration), 10.0)
+		and is_equal_approx(float(Data.treasure_by_id("juxtaposition").cooldown), 30.0),
+		"treasures.json should expose 并列 as an active 10s treasure with 0.5s replay delay")
+	_check(str(Data.treasure_by_id("invisibility_smoke").name) == "隐身烟雾"
+		and is_equal_approx(float(Data.treasure_by_id("invisibility_smoke").opacity), 0.2)
+		and is_equal_approx(float(Data.treasure_by_id("invisibility_smoke").stealth_duration), 5.0)
+		and is_equal_approx(float(Data.treasure_by_id("invisibility_smoke").cooldown), 10.0),
+		"Treasure 隐身烟雾 config values mismatch")
 	_check(Data.enemies().size() == 9, "Expected 9 enemies in enemies.json")
 	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")

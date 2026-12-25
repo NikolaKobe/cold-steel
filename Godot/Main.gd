@@ -15,6 +15,8 @@ const MUTED := Color("#b4a9c1")
 const EDGE := Color("#42374e")
 const CYAN := Color("#9ee7ed")
 const GOLD := Color("#edc581")
+# PC 端 HUD 上的宝物按钮（绑定 N，也可鼠标点按）；手机端改用右下触屏「宝」键
+const TREASURE_BUTTON := Rect2(82, 118, 216, 36)
 const ROOM_COLORS := [Color("#82b4e4"), Color("#9b88bb"), GOLD,
 	Color("#9fd2a9"), Color("#e4828b"), CYAN, Color("#d9a6f0")]
 const CARD_RECTS := [Rect2(173, 221, 286, 204), Rect2(501, 221, 286, 204)]
@@ -221,6 +223,7 @@ func _ready() -> void:
 	_register_keys(&"toggle_armed_motion", [KEY_F6])
 	_register_keys(&"dash", [KEY_SHIFT, KEY_L])
 	_register_keys(&"charge", [KEY_K])
+	_register_keys(&"treasure", [KEY_N])
 	var mouse := InputEventMouseButton.new()
 	mouse.button_index = MOUSE_BUTTON_LEFT
 	InputMap.action_add_event(&"confirm", mouse)
@@ -314,6 +317,7 @@ func _physics_process(dt: float) -> void:
 	var meta_pressed := Input.is_action_just_pressed(&"meta")
 	var dash_pressed := Input.is_action_just_pressed(&"dash")
 	var dash_held := Input.is_action_pressed(&"dash")
+	var treasure_pressed := Input.is_action_just_pressed(&"treasure")
 	# 按住 Shift 奔跑时再按 L（或按住 L 时再按 Shift）：单独跟踪两个实体键的按下沿，任一键新按下都触发闪避
 	var dash_shift_down := Input.is_physical_key_pressed(KEY_SHIFT)
 	var dash_l_down := Input.is_physical_key_pressed(KEY_L)
@@ -354,6 +358,30 @@ func _physics_process(dt: float) -> void:
 			dash_pressed = true
 		if touch.dash_held:
 			dash_held = true
+		if touch.treasure_pressed:
+			treasure_pressed = true
+		var owns_smoke: bool = run.has_treasure(Run.TREASURE_SMOKE)
+		var owns_jux: bool = run.has_treasure(Run.TREASURE_JUXTAPOSITION)
+		var jux_active: bool = run.player.jux_time > 0.0
+		var smoke_active: bool = run.player.stealth_time > 0.0
+		touch.treasure_owned = owns_smoke or owns_jux
+		touch.treasure_active = jux_active or smoke_active
+		if jux_active and (not smoke_active or run.player.jux_time >= run.player.stealth_time):
+			touch.treasure_time = run.player.jux_time
+			touch.treasure_ratio = clampf(run.player.jux_time / maxf(0.01, run.juxtaposition_duration()), 0.0, 1.0)
+		elif smoke_active:
+			touch.treasure_time = run.player.stealth_time
+			touch.treasure_ratio = clampf(run.player.stealth_time / maxf(0.01, run.stealth_duration()), 0.0, 1.0)
+		else:
+			touch.treasure_time = 0.0
+			touch.treasure_ratio = 0.0
+		var cd_id: String = Run.TREASURE_SMOKE
+		if owns_jux and owns_smoke:
+			cd_id = Run.TREASURE_JUXTAPOSITION if run.treasure_cooldown(Run.TREASURE_JUXTAPOSITION) >= run.treasure_cooldown(Run.TREASURE_SMOKE) else Run.TREASURE_SMOKE
+		elif owns_jux:
+			cd_id = Run.TREASURE_JUXTAPOSITION
+		touch.treasure_cd = run.treasure_cooldown(cd_id)
+		touch.treasure_cd_ratio = clampf(1.0 - touch.treasure_cd / maxf(0.01, run.treasure_cooldown_total(cd_id)), 0.0, 1.0)
 		touch.dash_ratio = clampf(1.0 - run.player.dash_cooldown / Run.DASH_COOLDOWN, 0.0, 1.0)
 		touch.charge_unlocked = run.player.level >= Data.move(Data.move_index("wave")).level
 		touch.demon_mode = run.player.branch == Run.BRANCH_DEMON
@@ -444,7 +472,14 @@ func _physics_process(dt: float) -> void:
 		dash_pressed = false
 		dash_held = false
 		charge_held = false
+		treasure_pressed = false
 		tap = Vector2(-1.0, -1.0)
+	# PC：鼠标点 HUD 上的宝物按钮等同按 N（不让这次左键同时触发出刀）
+	if touch == null and run.mode == Run.Mode.PLAY and confirm and treasure_pressed == false \
+			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and TREASURE_BUTTON.has_point(mouse_pos):
+		treasure_pressed = true
+		confirm = false
+		attack = false
 	var entered_meta := false
 	if run.mode == Run.Mode.TITLE:
 		if _is_pc_title():
@@ -576,7 +611,7 @@ func _physics_process(dt: float) -> void:
 	var previous_room_revision := run.room_revision
 	var simulation_dt := combat_feedback.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
-		dash_pressed, dash_held, charge_held)
+		dash_pressed, dash_held, charge_held, treasure_pressed)
 	_sync_pc_title_scale_mode()
 	if touch != null:
 		_sync_touch_buy_button()
@@ -902,6 +937,7 @@ func _draw_hud() -> void:
 		_draw_breath_bar(Rect2(128, 68, 204, 9), p.breath_dragon, Color("#f0c66b"), "龙息")
 		_draw_breath_bar(Rect2(664, 68, 208, 9), p.breath_demon, Color("#dd6259"), "魔息")
 	_draw_items()
+	_draw_treasure_button()
 	_draw_minimap()
 	_draw_shop_hint()
 	for enemy in run.enemies:
@@ -955,6 +991,91 @@ func _draw_items() -> void:
 			var bx := cell.end.x - bw - 1.0
 			hud.draw_rect(Rect2(bx - 2.0, cell.end.y - 12.0, bw + 4.0, 12.0), Color(0.07, 0.06, 0.10, 0.95))
 			_label(badge, Vector2(bx, cell.end.y - 2.0), 11, GOLD)
+
+## PC 端宝物按钮：已拥有的主动宝物（不消耗次数，10 秒冷却，按 N 或鼠标点按钮激活）。
+## 同时拥有「并列」与「隐身烟雾」时按 N 会把就绪的宝物一起激活；按钮优先显示剩余时间最长的那项状态。
+func _draw_treasure_button() -> void:
+	if touch != null:
+		return
+	var rect := TREASURE_BUTTON
+	var owns_smoke := run.has_treasure(Run.TREASURE_SMOKE)
+	var owns_jux := run.has_treasure(Run.TREASURE_JUXTAPOSITION)
+	var owned := owns_smoke or owns_jux
+	var display_id: String = Run.TREASURE_JUXTAPOSITION if (owns_jux and not owns_smoke) else Run.TREASURE_SMOKE
+	var data := Data.treasure_by_id(display_id)
+	var accent: Color = data.color_val
+	var jux_active: bool = run.player.jux_time > 0.0
+	var smoke_active: bool = run.player.stealth_time > 0.0
+	var active := jux_active or smoke_active
+	var acting: bool = run.player.smoke_time >= 0.0
+	var jux_cd := run.treasure_cooldown(Run.TREASURE_JUXTAPOSITION) if owns_jux else 0.0
+	var smoke_cd := run.treasure_cooldown(Run.TREASURE_SMOKE) if owns_smoke else 0.0
+	var jux_ready := owns_jux and jux_cd <= 0.0 and not jux_active
+	var smoke_ready := owns_smoke and smoke_cd <= 0.0 and not smoke_active and not acting
+	var any_ready := jux_ready or smoke_ready
+	var cd := maxf(jux_cd, smoke_cd)
+	var cd_total := maxf(0.01, run.treasure_cooldown_total(Run.TREASURE_SMOKE))
+	if owns_jux and jux_cd >= smoke_cd:
+		cd_total = maxf(0.01, run.treasure_cooldown_total(Run.TREASURE_JUXTAPOSITION))
+	var cooling := owned and cd > 0.0
+	var ready := any_ready and not active and not acting
+	var outline: Color = Color(accent.r, accent.g, accent.b, 0.92 if (ready or active or acting) else (0.52 if owned else 0.35))
+	_panel(rect, outline)
+	var icon_center := rect.position + Vector2(19.0, 18.0)
+	hud.draw_circle(icon_center, 12.0, Color(0.10, 0.18, 0.17, 0.92))
+	var icon_alpha := 0.95 if (any_ready or active or acting) else (0.55 if owned else 0.42)
+	hud.draw_arc(icon_center, 12.0, 0.0, TAU, 24, Color(accent.r, accent.g, accent.b, icon_alpha), 1.6, true)
+	var icon_text := "宝"
+	if owns_smoke and owns_jux:
+		icon_text = "双"
+	elif owns_jux:
+		icon_text = "并"
+	elif owns_smoke:
+		icon_text = "烟"
+	_center(icon_text, icon_center + Vector2(0.0, 5.0), 13, Color(0.90, 1.0, 0.97, 0.96) if owned else MUTED)
+	var title := "宝物 · 空"
+	if owns_smoke and owns_jux:
+		title = "并列+烟雾"
+	elif owned:
+		title = str(data.name)
+	_label(title, rect.position + Vector2(37.0, 24.0), 14 if not (owns_smoke and owns_jux) else 12, TEXT if owned else MUTED)
+	# 右上角键帽 [N]
+	var key_rect := Rect2(rect.end.x - 38.0, rect.position.y + 7.0, 30.0, 22.0)
+	hud.draw_rect(key_rect, Color(0.08, 0.07, 0.11, 0.95))
+	hud.draw_rect(key_rect, Color(accent.r, accent.g, accent.b, 0.9 if (ready or active or acting) else 0.35), false, 1.0)
+	_center("N", key_rect.get_center() + Vector2(0.0, 5.0), 14, Color(0.92, 1.0, 0.97, 0.96) if (ready or active or acting) else MUTED)
+	# 右侧状态文字 + 底边进度条
+	var status_text := ""
+	var status_col: Color = accent
+	var frac := -1.0
+	if active:
+		if jux_active and smoke_active:
+			status_text = "并%.1f 隐%.1f" % [run.player.jux_time, run.player.stealth_time]
+		elif jux_active:
+			status_text = "并列 %.1fs" % run.player.jux_time
+		else:
+			status_text = "隐身 %.1fs" % run.player.stealth_time
+		if jux_active:
+			frac = clampf(run.player.jux_time / maxf(0.01, run.juxtaposition_duration()), 0.0, 1.0)
+		else:
+			frac = clampf(run.player.stealth_time / maxf(0.01, run.stealth_duration()), 0.0, 1.0)
+	elif acting:
+		status_text = "下砸中"
+		frac = clampf(run.player.smoke_time / maxf(0.01, run.smoke_impact_time()), 0.0, 1.0)
+	elif cooling:
+		status_text = "冷却 %.1fs" % cd
+		status_col = Color(accent.r, accent.g, accent.b, 0.88)
+		frac = clampf(1.0 - cd / cd_total, 0.0, 1.0)
+	elif any_ready:
+		status_text = "就绪"
+		status_col = Color(accent.r, accent.g, accent.b, 0.92)
+		frac = 1.0
+	if frac >= 0.0:
+		var bar_col := accent if (active or acting) else Color(accent.r, accent.g, accent.b, 0.78)
+		hud.draw_rect(Rect2(rect.position + Vector2(4.0, rect.size.y - 3.0), Vector2((rect.size.x - 8.0) * frac, 2.5)), bar_col)
+	if status_text != "":
+		_center(status_text, Vector2(rect.end.x - 88.0, rect.position.y + 19.0), 12 if status_text.length() <= 10 else 11, status_col)
+
 
 func _draw_breath_bar(bar: Rect2, value: float, color: Color, title: String) -> void:
 	_label(title, bar.position + Vector2(-34, 10), 13, Color(color.r, color.g, color.b, 0.88))
@@ -1016,7 +1137,11 @@ func _draw_shop_hint() -> void:
 	var best_distance := 140.0
 	for pickup in run.dungeon.rooms[run.dungeon.index].pickups:
 		var item: int = pickup.item
-		if item < 0:
+		if item < 0 and item != Run.Pickup.TREASURE:
+			continue
+		if item == Run.Pickup.TREASURE \
+				and run.has_treasure(str(Data.treasure(int(pickup.get("treasure", 0))).id)):
+			# 已永久拥有的宝物不再显示购买提示（商品本体仍显示「已拥有」）
 			continue
 		var distance := run.player.pos.distance_to(pickup.pos)
 		if distance < best_distance:
@@ -1024,9 +1149,11 @@ func _draw_shop_hint() -> void:
 			best = pickup
 	if best.is_empty():
 		return
-	var data: Dictionary = Data.item(best.item)
+	var data: Dictionary = Data.treasure(int(best.get("treasure", 0))) \
+		if int(best.item) == Run.Pickup.TREASURE else Data.item(best.item)
 	var affordable: bool = run.player.coins >= best.price
-	var text := "%s　%s　%d 金币" % [data.name, data.effect, best.price]
+	var prefix := "宝物 · " if int(best.item) == Run.Pickup.TREASURE else ""
+	var text := "%s%s　%s　%d 金币" % [prefix, data.name, data.effect, best.price]
 	if touch != null:
 		if best_distance < Run.SHOP_BUY_RADIUS:
 			text += "　按右下「购买」键" if affordable else "　金币不足"

@@ -33,6 +33,17 @@ const BLADE_TIP := Vector3(0.0, 0.085, -0.757)
 const BLADE_EDGE := Vector3.DOWN
 const SAMPLE_RATE := 15.0
 const SAMPLE_COUNT := 36
+# 隐身烟雾宝物动作（Smoke_Slam，30fps，已过审版本）：
+# 过顶下砸烟雾弹；游戏内只播到 f13（0.4333 秒）下砸瞬间就结束动作（无收招硬直），
+# 因此 3D 只负责 f0–f12 手持罐体；落地罐与烟雾由 battlefield 的 2D 像素特效在世界坐标里绘制。
+const SMOKE_CLIP := &"smoke/Smoke_Slam"
+const SMOKE_FPS := 30.0
+const SMOKE_RELEASE_FRAME := 13
+const SMOKE_LAST_FRAME := 40
+const SMOKE_GRENADE = preload("res://assets/smoke_grenade.glb")
+# 握持挂点（相对 hand.R，与过审渲染预览同一组参数）
+const SMOKE_POS := Vector3(0.0, 0.036, -0.008)
+const SMOKE_ROT_DEG := Vector3(-90.0, 10.0, 0.0)
 
 var ready_to_draw := false
 var pixel_view: SubViewport
@@ -68,6 +79,10 @@ var _turn_length := 0.0
 var _turn_from := 0.0
 var _turn_to := 0.0
 var _swing_from := 0.0
+var _model: Node
+var _smoke_ok := false
+var _smoke_attach: BoneAttachment3D
+var _grenade_held: Node3D
 
 func _ready() -> void:
 	pixel_view = _make_view(Vector2i(80, 80))
@@ -75,6 +90,7 @@ func _ready() -> void:
 	_model_view = _make_view(Vector2i(320, 320))
 	_model_view.own_world_3d = true
 	var model: Node = MODEL.instantiate()
+	_model = model
 	_model_view.add_child(model)
 	_skeleton = model.find_children("*", "Skeleton3D", true, false)[0]
 	_weapon = _skeleton.get_node("hand_R/Moonlit")
@@ -91,6 +107,7 @@ func _ready() -> void:
 	_forearm_length = _skeleton.get_bone_rest(_hand).origin.length()
 	_animation = model.find_children("*", "AnimationPlayer", true, false)[0]
 	_animation.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	_setup_smoke()
 
 	_camera = Camera3D.new()
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -114,6 +131,46 @@ func _ready() -> void:
 	rectangle.material = _material
 	pixel_view.add_child(rectangle)
 
+func _setup_smoke() -> void:
+	var anim: Animation = load("res://assets/anim/Smoke_Slam.tres")
+	if anim == null:
+		push_warning("ArmedMotion: missing res://assets/anim/Smoke_Slam.tres")
+		return
+	var lib := AnimationLibrary.new()
+	lib.add_animation(&"Smoke_Slam", anim)
+	_animation.add_animation_library(&"smoke", lib)
+	_smoke_ok = _animation.get_animation(SMOKE_CLIP) != null
+	if not _smoke_ok:
+		push_warning("ArmedMotion: Smoke_Slam library failed to register")
+		return
+	# 手持烟雾弹：挂在 hand.R 上，正常状态隐藏，只在 Smoke_Slam 的 f0–f12 显示
+	_smoke_attach = BoneAttachment3D.new()
+	_smoke_attach.name = "SmokeAttach"
+	_smoke_attach.bone_name = "hand.R"
+	_skeleton.add_child(_smoke_attach)
+	_grenade_held = SMOKE_GRENADE.instantiate()
+	_grenade_held.name = "SmokeGrenade"
+	_smoke_attach.add_child(_grenade_held)
+	_grenade_held.position = SMOKE_POS
+	_grenade_held.rotation_degrees = SMOKE_ROT_DEG
+	_grenade_held.visible = false
+
+
+func _update_smoke_props(is_smoke: bool, playback_time: float) -> void:
+	if not _smoke_ok or _smoke_attach == null:
+		return
+	if not is_smoke:
+		if not _weapon.visible or _smoke_attach.visible or _grenade_held.visible:
+			_weapon.visible = true
+			_smoke_attach.visible = false
+			_grenade_held.visible = false
+		return
+	_weapon.visible = false
+	_smoke_attach.visible = true
+	var frame := clampi(floori(playback_time * SMOKE_FPS + 0.0001), 0, SMOKE_LAST_FRAME)
+	_grenade_held.visible = frame < SMOKE_RELEASE_FRAME
+
+
 func _make_view(size: Vector2i) -> SubViewport:
 	var view := SubViewport.new()
 	view.size = size
@@ -123,7 +180,7 @@ func _make_view(size: Vector2i) -> SubViewport:
 	return view
 
 func update_pose(active: bool, heading: float, distance: float, moving: bool, sprinting: bool,
-		dt: float, skin: Color, run: Run = null, travel_heading := 0.0, attack_grip := Vector2.ZERO) -> void:
+		dt: float, skin: Color, run = null, travel_heading := 0.0, attack_grip := Vector2.ZERO) -> void:
 	if not active:
 		if _active:
 			_model_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -148,14 +205,22 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 	var delta := angle_difference(_heading, heading)
 	var clip := IDLE
 	var playback := 0.0
-	var defeated := run != null and run.player.hp <= 0.0
-	var attacking := run != null and run.swing.active and not defeated
+	var defeated: bool = run != null and run.player.hp <= 0.0
+	# 隐身烟雾：下砸动作优先于受击/闪避/普攻/蓄力，整段动作期间保持主角当前朝向（罐子朝瞄准方向砸出）
+	var smoking: bool = run != null and run.player.smoke_time >= 0.0 and not defeated and _smoke_ok
+	var attacking: bool = run != null and run.swing.active and not defeated and not smoking
 	# 攻击动作期间受击不播 Hurt（主角改由 battlefield 闪烁提示），攻击姿态优先于受击姿态
-	var hurt := run != null and run.player.hurt > 0.0 and not defeated and not attacking
-	var dodging := run != null and run.player.dash_time > 0.0 and not attacking and not defeated
-	var charging := run != null and run.player.charging and not defeated and not hurt and not dodging
-	var reacting := defeated or dodging or hurt
-	if reacting:
+	var hurt: bool = run != null and run.player.hurt > 0.0 and not defeated and not attacking and not smoking
+	var dodging: bool = run != null and run.player.dash_time > 0.0 and not attacking and not defeated and not smoking
+	var charging: bool = run != null and run.player.charging and not defeated and not hurt and not dodging and not smoking
+	var reacting: bool = defeated or dodging or hurt
+	if smoking:
+		_turn_length = 0.0
+		_idle_time = 0.0
+		clip = SMOKE_CLIP
+		playback = clampf(run.player.smoke_time / run.smoke_duration(), 0.0, 1.0)
+		_heading = run.player.smoke_angle
+	elif reacting:
 		_turn_length = 0.0
 		_idle_time = 0.0
 		if defeated:
@@ -169,32 +234,32 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 			clip = HURT
 			playback = 1.0 - run.player.hurt
 	elif attacking:
-		var swing := run.swing
-		var move := swing.move
-		var side := 0 if swing.direction < 0 else 1
+		var swing = run.swing
+		var move: int = int(swing.move)
+		var side: int = 0 if int(swing.direction) < 0 else 1
 		var wave_move: int = Run.Data.move_index("wave")
-		if move == wave_move and swing.charged:
+		if move == wave_move and bool(swing.charged):
 			clip = CHARGED_ATTACKS[side]
-		elif run.player.branch == Run.BRANCH_DEMON:
+		elif int(run.player.branch) == Run.BRANCH_DEMON:
 			clip = HEAVY_ATTACKS[clampi(move, 0, HEAVY_ATTACKS.size() - 1)]
 		else:
 			clip = ATTACKS[move]
 		if clip != _clip:
 			_swing_from = _heading
-		playback = run.swing_progress()
+		playback = float(run.swing_progress())
 		# 三连动画自带完整挥刀轨迹（刀身不再做 IK 对齐）；出招瞬间转向瞄准方向，收势再转回移动朝向
-		_heading = lerp_angle(_swing_from, swing.angle, smoothstep(0.0, 0.16, playback))
+		_heading = lerp_angle(_swing_from, float(swing.angle), smoothstep(0.0, 0.16, playback))
 		_heading = lerp_angle(_heading, heading, smoothstep(0.86, 1.0, playback))
 		_turn_length = 0.0
 		_idle_time = 0.0
 	elif charging:
 		_turn_length = 0.0
 		_idle_time = 0.0
-		_heading = rotate_toward(_heading, run.player.aim, dt * 14.0 * TURN_SPEED_SCALE)
+		_heading = rotate_toward(_heading, float(run.player.aim), dt * 14.0 * TURN_SPEED_SCALE)
 		clip = CHARGE_STAND
-		playback = clampf(run.player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
+		playback = clampf(float(run.player.charge_time) / Run.CHARGE_TIME, 0.0, 1.0)
 		if moving:
-			var step_index := posmod(roundi(angle_difference(run.player.aim, travel_heading) / (PI / 2.0)), 4)
+			var step_index: int = posmod(roundi(angle_difference(float(run.player.aim), travel_heading) / (PI / 2.0)), 4)
 			clip = CHARGE_STEPS[step_index]
 			_phase = fposmod(_phase + distance / CHARGE_STRIDE, 1.0)
 			playback = _phase
@@ -213,7 +278,7 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		_turn_time = 0.0
 		_turn_length = clampf(absf(delta) / 8.0, 0.23, 0.48) / TURN_SPEED_SCALE
 
-	if not moving and not attacking and not charging and not reacting:
+	if not moving and not attacking and not charging and not reacting and not smoking:
 		if _turn_length > 0.0:
 			_turn_time = minf(_turn_time + dt, _turn_length)
 			var progress := _turn_time / _turn_length
@@ -259,6 +324,7 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		_animation.seek(playback_time, true)
 	else:
 		_animation.seek(playback_time, true)
+	_update_smoke_props(clip == SMOKE_CLIP, playback_time)
 	if not _blend_from.is_empty():
 		_blend_age = run.swing.elapsed if attacking else _blend_age + dt
 		var weight := smoothstep(0.0, 0.035 if attacking or dodging else 0.09, _blend_age)
