@@ -36,6 +36,8 @@ var _eggs: Array[Array] = []                      ## 可击碎的卵：[Dungeon.
 var _flicker: Array[Dictionary] = []
 var _hero_light := OmniLight3D.new()
 var _dust: GPUParticles3D
+var _spores: MultiMeshInstance3D
+var _near_spores: MultiMeshInstance3D            ## 飘在镜头跟前的几颗，画在前景层
 var _lights: Array[Dictionary] = []              ## 给角色染色用：{at, radius, color, energy, node}
 var front_view: SubViewport                      ## 洞顶垂挂物单独画一层，盖在角色上面
 var _front_camera: Camera3D
@@ -67,6 +69,8 @@ func _ready() -> void:
 	_hero_light.light_specular = 0.0
 	add_child(_hero_light)
 	_build_dust()
+	_spores = _spore_cloud(false)
+	_near_spores = _spore_cloud(true)
 	_build_canopy()
 	var vp := get_viewport()
 	_saved = {"msaa": vp.msaa_3d, "taa": vp.use_taa}
@@ -322,7 +326,7 @@ func _build_dust() -> void:
 	quad.size = Vector2(0.05, 0.05)
 	quad.material = mat
 	_dust = GPUParticles3D.new()
-	_dust.amount = 90 if fplus else 40
+	_dust.amount = 36 if fplus else 18
 	_dust.lifetime = 7.0
 	_dust.preprocess = 7.0
 	_dust.local_coords = false
@@ -330,6 +334,64 @@ func _build_dust() -> void:
 	_dust.draw_pass_1 = quad
 	_dust.visibility_aabb = AABB(Vector3(-20, -4, -16), Vector3(40, 10, 32))
 	add_child(_dust)
+
+
+func _spore_cloud(near: bool) -> MultiMeshInstance3D:
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://cavern/spores.gdshader")
+	mat.set_shader_parameter("near", near)
+	for key: String in ["size", "gain", "push", "roam_far"]:
+		mat.set_shader_parameter(key, float(look.spores[key]))
+	mat.set_shader_parameter("life", Vector2(look.spores.life[0], look.spores.life[1]))
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = quad
+	mm.custom_aabb = AABB(Vector3(-200, -20, -200), Vector3(400, 60, 400))   # 位置在着色器里算，不能按出生点剔除
+	var cloud := MultiMeshInstance3D.new()
+	cloud.multimesh = mm
+	cloud.material_override = mat
+	cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if near:
+		cloud.layers = 1 << (FRONT_LAYER - 1)
+	add_child(cloud)
+	return cloud
+
+
+## 每丛荧光菇按配置冒孢子，颜色随菇；镜头跟前那几颗从这间房的菇里取色
+func _seed_spores(room: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7919 + room
+	var share := 1.0 if fplus else 0.5
+	var sources: Array[Dictionary] = []
+	var total := 0
+	for prop: Dictionary in _props.values():
+		if prop.spec.has("spores"):
+			var count := int(float(prop.spec.spores[0]) * share)
+			prop.spores = Vector2i(total, total + count)
+			total += count
+			sources.append(prop)
+	var mm := _spores.multimesh
+	mm.instance_count = total
+	var tints: Array[Color] = []
+	for prop in sources:
+		var spec: Array = prop.spec.spores
+		var tint := Color(prop.spec.light[0]).lerp(Color(prop.spec.glow[1]), 0.45).srgb_to_linear()
+		tints.append(tint)
+		var spread := Basis.from_scale(Vector3(float(spec[1]), float(spec[2]), 1.0))
+		for i in range(prop.spores.x, prop.spores.y):
+			mm.set_instance_transform(i, Transform3D(spread, world(prop.at, float(prop.spec.light[3]) * 0.8)))
+			mm.set_instance_color(i, tint)
+			mm.set_instance_custom_data(i, Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+	var front := _near_spores.multimesh
+	front.instance_count = 0 if tints.is_empty() else int(float(look.spores.near) * share)
+	for i in front.instance_count:
+		front.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(rng.randf() * 20.0, rng.randf() * 10.0, rng.randf_range(17.0, 30.0))))
+		front.set_instance_color(i, tints[rng.randi() % tints.size()])
+		front.set_instance_custom_data(i, Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
 
 
 # ---------------------------------------------------------------- 房间
@@ -373,6 +435,7 @@ func build(dungeon: Dungeon) -> void:
 	for i in layout.decor.size():
 		var item := layout.decor[i]
 		_track(1000 + i, str(item.kind), Dungeon.ORIGIN + (item.pos as Vector2) * Dungeon.TILE_SIZE, bool(item.flip), float(item.scale))
+	_seed_spores(dungeon.index)
 	for f in dungeon.fixtures:
 		if f.broken:
 			_vanish(_props[f.id])
@@ -380,6 +443,7 @@ func build(dungeon: Dungeon) -> void:
 	for mat in _shared.values():
 		if mat is ShaderMaterial and mat.has_meta("bend"):
 			_bendable.append(mat)
+	_bendable.append(_spores.material_override)
 	for i in mini(2, layout.pools.size()):
 		var pool := layout.pools[i]
 		_add_shaft(Vector3(pool.x, 0.0, pool.y * stretch))
@@ -938,6 +1002,9 @@ func _vanish(prop: Dictionary) -> void:
 		glow.energy = 0.0
 	for t: Dictionary in prop.talls:
 		talls.erase(t)
+	if prop.has("spores"):                           # 菇没了，孢子也不再冒
+		for i in range(prop.spores.x, prop.spores.y):
+			_spores.multimesh.set_instance_color(i, Color(0, 0, 0, 0))
 	prop.gone = true
 
 

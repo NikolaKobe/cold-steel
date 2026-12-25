@@ -1,5 +1,12 @@
 # 开发记录
 
+## 2026-12-25 蛛巢深渊的荧光菇持续飘散孢子
+
+- **原因**：空中只有白色浮尘，孢子只在人碰到菇时散一小撮，和满洞荧光菇不相称。
+- **做法**：新增 `cavern/spores.gdshader`，每丛荧光菇按 `cavern.json` 里 `props` 的 `spores` 持续冒出同色孢子，一半绕着菇升起，一半飘到最远约 7 米外；镜头跟前另有 34 颗大而虚的，画在前景层，会从角色前面飘过。角色和怪物经过时孢子会被拨开；菇被砍掉，那一丛就不再冒。
+- **开销**：一间房的孢子用一个 MultiMesh 画完，位置在着色器里按时间计算；Mobile 渲染器数量减半。白色浮尘由 90 颗减到 36 颗（Mobile 40 → 18）。
+- **验证**：`data_system_test`、`migration_smoke`、`treasure_smoke_test`、`cavern_layout_test`、`cavern_props_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`town_ui_test` 通过；`cavern_flow_test` 在 PC 和触屏 + Mobile 渲染器下通过。抽查一间房 884 颗孢子，60 帧，GPU 每帧 4.7 ms。未在真机手机上测试，未打包。
+
 ## 2026-12-25 蛛巢深渊补齐小镇的移轴、暗角和投影，改成天然洞窟，摆件可互动
 
 - **原因**：上一版景深强度只有小镇的三分之一，没有暗角、色散和颗粒；主光从镜头方向照来，影子都落在物体背后；同一款素材反复出现；满地石板像广场；摆件只是布景。
