@@ -273,9 +273,12 @@ static func _decorate(layout: Layout, spec: Dictionary, props: Dictionary, used:
 			if not (north or west or east or south):
 				continue
 			var at := Vector2(cell) + Vector2(0.5, 0.5)
-			if north and (west or east) and rng.randf() < float(spec.corner_webs):
+			var tall := north                       # 挂网要有够高的岩壁；中间的矮岩丘不挂
+			for i in range(2, 5):
+				tall = tall and not layout.open(cell + Vector2i.UP * i)
+			if tall and (west or east) and rng.randf() < float(spec.corner_webs):
 				_add(layout, taken, "web_corner", Vector2(cell) + Vector2(0.0 if west else 1.0, 0.0), rng, 1.6, east and not west)
-			elif north and not lanes.has(cell) and rng.randf() < float(spec.wall_webs):
+			elif tall and not lanes.has(cell) and rng.randf() < float(spec.wall_webs):
 				_add(layout, taken, _pick(hang, rng), Vector2(at.x, cell.y), rng, 2.6)
 			if lanes.has(cell):
 				continue

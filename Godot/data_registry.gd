@@ -601,7 +601,7 @@ static func _check_cavern(id: String, raw: Dictionary) -> Dictionary:
 		for key: String in ["width", "height", "floor", "clear", "mounds", "pools"]:
 			if (spec.get(key, []) as Array).size() != 2:
 				_errors.append("Cavern '%s' room '%s' needs a [min, max] %s" % [id, role, key])
-	var kinds: Array = ["brazier", "web_corner", "web_floor"]
+	var kinds: Array = ["brazier", "web_corner", "web_floor", "banner", "seal", "eggs_b"]
 	for group: String in ["solid", "edge", "wall", "ground"]:
 		var table: Dictionary = raw.get("props", {}).get(group, {})
 		if table.is_empty():
@@ -614,8 +614,12 @@ static func _check_cavern(id: String, raw: Dictionary) -> Dictionary:
 		var prop: Dictionary = look.get("props", {}).get(kind, {})
 		if prop.is_empty():
 			_errors.append("Cavern prop '%s' is missing from cavern.json" % kind)
-		elif prop.has("tex") and not ResourceLoader.exists("res://cavern/props/%s.png" % prop.tex):
-			_errors.append("Cavern prop '%s' texture '%s' not found" % [kind, prop.tex])
+		elif prop.has("model") == prop.has("tex"):
+			_errors.append("Cavern prop '%s' needs either a model or a tex" % kind)
+		else:
+			for tex: String in prop.get("tex", []):
+				if not ResourceLoader.exists("res://cavern/flora/%s.png" % tex):
+					_errors.append("Cavern prop '%s' texture '%s' not found" % [kind, tex])
 	return raw
 
 

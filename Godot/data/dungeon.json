@@ -41,7 +41,8 @@
             "column": {"weight": 3, "size": [2, 1]},
             "stalag": {"weight": 3, "size": [2, 1]},
             "stalag2": {"weight": 2, "size": [1, 1]},
-            "cocoon": {"weight": 4, "size": [1, 1]}
+            "cocoon": {"weight": 2, "size": [1, 1]},
+            "mush_tree": {"weight": 2, "size": [1, 1]}
           },
           "edge": {
             "rocks": {"weight": 4}, "fern": {"weight": 3}, "roots": {"weight": 2},

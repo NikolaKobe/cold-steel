@@ -1,5 +1,17 @@
 # 开发记录
 
+## 2026-12-25 蛛巢深渊场景按小镇标准全部重做，镜头改为斜视
+
+- **原因**：上一版俯角 50°，地面贴图又随坐标一起拉长，看着像正俯视；岩壁是高度网格，石柱、祭坛等硬物是 2D 立牌，都不合小镇的规矩。只保留青蓝冷调、荧光菌、蛛丝和火光的风格，场景全部重做。格局生成、战斗数值不变，仅「裹尸茧」权重 4 → 2，新增「巨菇」。
+- **镜头**：俯角 24°、视场角 22°，与小镇相同；地面贴图按真实地面铺，远处自然收窄。北侧多露一段岩壁，拱门不被顶部界面挡住。
+- **角色透视**：`entities.gdshader` 不再逐顶点变形；`Battlefield.plant()` 按脚底远近整体缩放角色、剑气和飘字，画面边缘的人物不再歪斜。可击碎的卵改为 3D 场景里的面片，会被前面的石柱正确挡住。
+- **硬质物件 = Blender 模块**（`cavern/cavern_kit.glb`，由仓库外 `art/cavern/cavern_kit.py` 生成，沿用小镇的部件写法）：崖壁高/中/低各 4 款、岩顶、碎石、神殿残墙、石柱、石笋、枯树、火盆、祭坛、行李、门墩和拱门。崖壁用 MultiMesh 按格摆放，贴着地面的一圈压低，不挡战斗。
+- **贴图**：石板、湿泥、岩壁、石料重新用本地 Qwen-Image 生成，80 纹素/米带法线，切缝拼成无缝（`art/cavern/gen.py`、`prep.py`）。
+- **2D 件 = 像素面片**（`cavern/flora/`，32 纹素/米、硬边、体积法线）：菌菇、蕨、茧、骨、卵；蛛网和神殿长幡逐像素画，8 帧循环。
+- **水洼**：地面镂空，水面直接用小镇的 `river.gdshader`。
+- **删除**：`terrain.gdshader`、`cavern/props/` 旧立牌、旧岩壁贴图。`data_registry.gd` 校验每个摆件恰有 `model` 或 `tex` 之一，且贴图存在。
+- **验证**：`data_system_test`、`migration_smoke`、`treasure_smoke_test`、`cavern_layout_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`town_ui_test`、`town_life_test`、`town_sky_test`、`demon_heavy_shop_test`、`skeleton_soldier_scene`、`armed_combat_scene` 通过；`cavern_flow_test` 在 PC 和触屏 + Mobile 渲染器下通过。截图时帧时间 16.7 ms，GPU 每帧 2.3～5.8 ms。未在真机手机上测试，未打包。
+
 ## 2026-12-25 蛛巢深渊改为 HD-2D 大房间，格局由种子生成
 
 - **原因**：第 1 层蛛巢深渊还是单屏平面房，和 HD-2D 的蔓芭小镇画风脱节。保留过门切换；普通房地面为旧房间（190 格）的 2～3 倍，Boss 房 3～4 倍，用怪物、卵囊和洞窟摆件填满。其余主题不变。
