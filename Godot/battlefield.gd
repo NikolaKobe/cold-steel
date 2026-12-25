@@ -281,7 +281,7 @@ func _sync_cavern(dt: float) -> void:
 	view_focus = view_focus.lerp(goal, 1.0 - exp(-float(cavern.look.camera.follow) * dt))
 	cavern.update(dt, run.dungeon.door_open, run.player.pos)
 	var bodies := []
-	if run.player.hp > 0.0 and run.smoke_opacity() > 0.5:
+	if run.player.hp > 0.0 and run.player.stealth_time <= 0.0:
 		bodies.append([run.player.pos, 9.0, 1.55])
 	for enemy in run.enemies:
 		if enemy.hp > 0.0:
