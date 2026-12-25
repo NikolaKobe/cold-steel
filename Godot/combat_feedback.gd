@@ -182,6 +182,8 @@ func draw_impacts(canvas: Node2D) -> void:
 		var has_spark := spark_size > 0.0 and impact.age < spark_duration
 		if not has_blood and not has_spark:
 			continue
+		if canvas.has_method("plant"):
+			canvas.plant(impact.position)
 		if has_blood:
 			_draw_blood(canvas, impact)
 		if has_spark:

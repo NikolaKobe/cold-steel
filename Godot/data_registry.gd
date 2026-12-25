@@ -28,6 +28,7 @@ static var _boss_variants: Array[Dictionary] = []
 static var _themes: Array[Dictionary] = []
 static var _themes_by_id: Dictionary = {}
 static var _egg_weights: Array[int] = []
+static var _cavern_look := {}
 
 static var _materials: Array[Dictionary] = []
 static var _materials_by_id: Dictionary = {}
@@ -213,6 +214,20 @@ static func theme_blockers(index: int) -> Array[Rect2i]:
 	if index < 0 or index >= _themes.size():
 		return []
 	return _themes[index]["blockers_rect"]
+
+
+## HD-2D 大房间的参数；没有的主题返回空字典，仍用 21×12 的单屏房间
+static func theme_cavern(index: int) -> Dictionary:
+	_ensure_loaded()
+	if index < 0 or index >= _themes.size():
+		return {}
+	return _themes[index]["cavern"]
+
+
+## 蛛巢场景的素材、灯光和镜头（cavern.json），原样返回，只做校验
+static func cavern_look() -> Dictionary:
+	_ensure_loaded()
+	return _cavern_look
 
 
 static func egg_weights() -> Array[int]:
@@ -576,6 +591,45 @@ static func _load_enemies() -> void:
 		})
 
 
+static func _check_cavern(id: String, raw: Dictionary) -> Dictionary:
+	if raw.is_empty():
+		return {}
+	var look := _read_json("cavern.json")
+	_cavern_look = look
+	for role: String in ["fight", "small", "boss"]:
+		var spec: Dictionary = raw.get("rooms", {}).get(role, {})
+		for key: String in ["width", "height", "floor", "clear", "mounds", "pools"]:
+			if (spec.get(key, []) as Array).size() != 2:
+				_errors.append("Cavern '%s' room '%s' needs a [min, max] %s" % [id, role, key])
+	var kinds: Array = ["brazier", "web_corner", "web_floor", "banner", "seal", "eggs_b"]
+	for group: String in ["solid", "edge", "wall", "ground"]:
+		var table: Dictionary = raw.get("props", {}).get(group, {})
+		if table.is_empty():
+			_errors.append("Cavern '%s' has no '%s' props" % [id, group])
+		kinds.append_array(table.keys())
+	for kind: String in raw.get("fixtures", {}):
+		var fixture = raw.fixtures[kind]
+		if not fixture is Dictionary:
+			continue
+		kinds.append(kind)
+		if fixture.has("material") and not _materials_by_id.has(str(fixture.material)):
+			_errors.append("Cavern fixture '%s' uses unknown material '%s'" % [kind, fixture.material])
+	for list: Array in raw.get("center", {}).values():
+		for item: Array in list:
+			kinds.append(str(item[0]))
+	for kind: String in kinds:
+		var prop: Dictionary = look.get("props", {}).get(kind, {})
+		if prop.is_empty():
+			_errors.append("Cavern prop '%s' is missing from cavern.json" % kind)
+		elif prop.has("model") == prop.has("tex"):
+			_errors.append("Cavern prop '%s' needs either a model or a tex" % kind)
+		else:
+			for tex: String in prop.get("tex", []):
+				if not ResourceLoader.exists("res://cavern/flora/%s.png" % tex):
+					_errors.append("Cavern prop '%s' texture '%s' not found" % [kind, tex])
+	return raw
+
+
 static func _load_dungeon() -> void:
 	_themes.clear()
 	_themes_by_id.clear()
@@ -612,6 +666,7 @@ static func _load_dungeon() -> void:
 			"wall_material": wall_material,
 			"egg_material": egg_material,
 			"blockers_rect": blockers,
+			"cavern": _check_cavern(id, raw.get("cavern", {})),
 		})
 
 

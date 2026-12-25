@@ -82,6 +82,8 @@ const META_CARDS := [
 
 var run := Run.new()
 var battlefield := Battlefield.new()
+var _room_fade := ColorRect.new()
+var _fade_revision := -1
 var hud := Node2D.new()
 var pc_title_art := Node2D.new()
 var pc_hub := PcHubUi.new()
@@ -235,6 +237,10 @@ func _ready() -> void:
 	run.material_hit.connect(combat_feedback.on_material_hit)
 	run.branch_awakened.connect(_on_run_branch_awakened)
 	add_child(battlefield)
+	_room_fade.color = Color(0.01, 0.015, 0.025, 0.0)
+	_room_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_room_fade.visible = false
+	add_child(_room_fade)
 	pc_title_art.show_behind_parent = true
 	pc_title_art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_setup_title_art_layers()
@@ -328,7 +334,7 @@ func _physics_process(dt: float) -> void:
 	var charge_held := Input.is_action_pressed(&"charge") \
 		or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	var mouse_pos := get_local_mouse_position()
-	var aim_point := mouse_pos
+	var aim_point := battlefield.to_map(mouse_pos)
 	# 键盘攻击 / 蓄力（J、空格、K）不再跟鼠标瞄准，而是朝主角面前的方向出刀；
 	# 鼠标左键 / 右键攻击仍保持鼠标瞄准。触屏路径在下面会覆盖 aim_point。
 	if run.mode == Run.Mode.PLAY and _keyboard_attack_pressed():
@@ -418,7 +424,7 @@ func _physics_process(dt: float) -> void:
 			elif run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN:
 				restart = true
 			elif run.mode == Run.Mode.PLAY:
-				run.buy_target = tap
+				run.buy_target = battlefield.to_map(tap)
 	if run.mode == Run.Mode.BRANCH:
 		var hit2 := Vector2(-1.0, -1.0)
 		if tap.x >= 0.0:
@@ -898,9 +904,40 @@ func _process(dt: float) -> void:
 		title_anim_time += dt
 		_update_title_pose(title_anim_time)
 		pc_title_art.queue_redraw()
-	battlefield.position = combat_feedback.shake_offset()
 	battlefield.refresh(dt)
+	battlefield.place(combat_feedback.shake_offset())
+	_step_room_fade(dt)
 	hud.queue_redraw()
+
+## 大房间过门：画面从黑里亮起来，盖住场景重建的那一帧
+func _step_room_fade(dt: float) -> void:
+	if _fade_revision != run.room_revision:
+		_fade_revision = run.room_revision
+		if battlefield.cavern != null:
+			_room_fade.color.a = 1.0
+	_room_fade.color.a = move_toward(_room_fade.color.a, 0.0, minf(dt, 1.0 / 30.0) / 0.35)
+	_room_fade.visible = _room_fade.color.a > 0.0 and battlefield.cavern != null
+	if _room_fade.visible:
+		_room_fade.position = -position
+		_room_fade.size = get_viewport_rect().size
+
+## 大房间里敌人可能在画面外：剩下不多时在屏幕边缘标出方向
+func _draw_enemy_arrows() -> void:
+	if battlefield.cavern == null or run.mode != Run.Mode.PLAY:
+		return
+	var alive: Array = run.enemies.filter(func(e: Run.Enemy) -> bool: return e.hp > 0.0)
+	if alive.is_empty() or alive.size() > 3:
+		return
+	var frame := Rect2(26, 104, 908, 396)
+	for enemy: Run.Enemy in alive:
+		var at := battlefield.to_screen(enemy.pos)
+		if frame.grow(18).has_point(at):
+			continue
+		var tip := at.clamp(frame.position, frame.end)
+		var dir := (at - tip).normalized()
+		var side := dir.orthogonal() * 7.0
+		var pulse := 0.65 + 0.25 * sin(run.time * 5.0)
+		hud.draw_colored_polygon(PackedVector2Array([tip + dir * 12.0, tip + side, tip - side]), Color(0.93, 0.46, 0.42, pulse))
 
 func _draw_hud() -> void:
 	if run.mode == Run.Mode.META:
@@ -939,6 +976,7 @@ func _draw_hud() -> void:
 	_draw_items()
 	_draw_treasure_button()
 	_draw_minimap()
+	_draw_enemy_arrows()
 	_draw_shop_hint()
 	for enemy in run.enemies:
 		if enemy.type == Run.EnemyType.BOSS and enemy.hp > 0.0:
@@ -1181,7 +1219,8 @@ func _sync_pc_title_scale_mode() -> void:
 	var win := get_tree().root
 	if win == null:
 		return
-	var want_canvas := (run.mode == Run.Mode.TITLE or (run.mode == Run.Mode.META and touch == null))
+	# HD-2D 房间和小镇一样按窗口分辨率渲染，手机仍用低分辨率视口
+	var want_canvas: bool = run.mode == Run.Mode.TITLE or (touch == null and (run.mode == Run.Mode.META or battlefield.cavern != null))
 	if want_canvas == _pc_canvas_scale_active:
 		return
 	_pc_canvas_scale_active = want_canvas
@@ -2489,6 +2528,7 @@ func _load_city(tab: int, after: Callable) -> void:
 		await get_tree().process_frame
 	var scene: PackedScene = ResourceLoader.load_threaded_get(CITY_SCENE)
 	battlefield.visible = false
+	battlefield.drop_cavern()
 	pc_title_art.visible = false
 	_add_city(true, scene)
 	if not city.is_built:
@@ -2504,6 +2544,7 @@ func _load_city(tab: int, after: Callable) -> void:
 
 
 func _add_city(staged: bool, scene: PackedScene = null) -> void:
+	battlefield.drop_cavern()
 	city = (scene if scene != null else load(CITY_SCENE) as PackedScene).instantiate()
 	city.set(&"ui_font", font)
 	city.set(&"staged", staged)
@@ -2529,6 +2570,7 @@ func _exit_city() -> void:
 	if city != null:
 		city.queue_free()
 		city = null
+		battlefield.cavern_hold = Engine.get_process_frames() + 1
 	pc_hub.city_mode = false
 	battlefield.visible = true
 

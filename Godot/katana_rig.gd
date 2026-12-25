@@ -30,6 +30,7 @@ const SWEEP_OFFSETS: Array[Vector2] = [
 const SMEAR_PIXEL := 2.0
 const SMEAR_ALPHA_LEVELS: Array[float] = [0.0, 0.12, 0.24, 0.40, 0.56, 0.72]
 
+var base := Transform2D.IDENTITY          ## 斜视场景里整个角色的透视缩放，由 battlefield.plant() 设置
 var skeleton := Skeleton2D.new()
 var shoulder: Bone2D
 var elbow: Bone2D
@@ -111,8 +112,8 @@ static func blade_in_front(direction: int) -> bool:
 
 func draw_blade(canvas: Node2D, projection: Vector2, part: BladePart = BladePart.WHOLE,
 		tint := Color(1.0, 1.0, 1.0, 1.0)) -> void:
-	canvas.draw_set_transform(canvas.to_local(blade.global_position),
-		blade.global_rotation - canvas.global_rotation, projection)
+	canvas.draw_set_transform_matrix(base * Transform2D(blade.global_rotation - canvas.global_rotation, projection, 0.0,
+		canvas.to_local(blade.global_position)))
 	if part == BladePart.WHOLE:
 		canvas.draw_texture_rect(BLADE, Rect2(-GRIP_PIVOT, BLADE.get_size()), false, tint)
 	else:
@@ -123,7 +124,7 @@ func draw_blade(canvas: Node2D, projection: Vector2, part: BladePart = BladePart
 			source.position.x = GUARD_START_X
 			source.size.x -= GUARD_START_X
 		canvas.draw_texture_rect_region(BLADE, Rect2(source.position - GRIP_PIVOT, source.size), source, tint)
-	canvas.draw_set_transform(Vector2.ZERO)
+	canvas.draw_set_transform_matrix(base)
 
 func draw_arm(canvas: Node2D, tint: Color) -> void:
 	var root := canvas.to_local(shoulder.global_position).round()

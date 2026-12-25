@@ -74,7 +74,7 @@ func _test() -> void:
 	_check(Data.enemies().size() == 9, "Expected 9 enemies in enemies.json")
 	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
-	_check(Data.materials().size() == 7, "Expected 7 materials in materials.json")
+	_check(Data.materials().size() == 10, "Expected 10 materials in materials.json")
 	_check(Data.boss_variants().size() == 3, "Expected 3 boss variants in enemies.json")
 	_check(Data.spawn_pool().size() == 11, "Expected 11 entries in spawn_pool")
 	_check(Data.spawn_pool().has(Run.EnemyType.SKELETON), "Skeleton must be included in spawn_pool")
@@ -402,7 +402,7 @@ func _test() -> void:
 			break
 	_check(event_idx >= 0, "Floor 1 must contain an EVENT room")
 	if event_idx >= 0:
-		run._enter_room(event_idx, Dungeon.CENTER)
+		run._enter_room(event_idx, run.dungeon.center(event_idx))
 		_check(run.mode == Run.Mode.EVENT and run.event_index >= 0, "Entering event room must open EVENT mode")
 		var before_breath := run.player.breath_dragon + run.player.breath_demon
 		run.tick(Run.DT, Vector2.ZERO, Vector2.ZERO, false, true, false, false, false, -1)

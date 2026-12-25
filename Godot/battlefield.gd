@@ -7,6 +7,7 @@ const ArmedMotion = preload("res://armed_motion.gd")
 const SideRun = preload("res://side_run.gd")
 const KatanaRig = preload("res://katana_rig.gd")
 const CombatFeedback = preload("res://combat_feedback.gd")
+const Cavern = preload("res://cavern/cavern.gd")
 const ATLAS = preload("res://tilemap/RPG_Fantasy_Starter_Pack.png")
 const BLOODSTONE_ROOM = preload("res://assets/bloodstone-room.png")
 const BLOODSTONE_PROPS = preload("res://assets/bloodstone-obstacles.png")
@@ -200,6 +201,19 @@ var phantom_charge_dir := 0
 # 幻影整体不透明度系数（在当前显示透明度基础上再降到 50%）
 const PHANTOM_OPACITY_SCALE := 0.5
 var skeleton_squad: SkeletonSquad
+## 大房间的 HD-2D 场景；单屏房间、无渲染环境下为 null
+var cavern: Cavern
+var cavern_hold := 0                  ## 主城刚退出时，等它把视口设置还回来再建洞窟
+var view_focus := Vector2.ZERO        ## 镜头对准的地图位置
+var _view_revision := -1
+var _over := Node2D.new()             ## 高物层：半透明地盖在被挡住的角色上
+var _over_alpha := 0.0
+var _front := ColorRect.new()         ## 洞顶垂挂的前景：盖在角色上、后期之下
+var _post := ColorRect.new()          ## 移轴、暗角、色散、颗粒：盖在场景和角色上、界面之下
+var _entity_mat := ShaderMaterial.new()
+var _base := Transform2D.IDENTITY     ## 当前正在画的东西的透视，见 plant()
+const SCREEN_CENTER := Vector2(480, 300)
+const OVER_ALPHA := 0.55
 
 func _ready() -> void:
 	texture_filter = TEXTURE_FILTER_NEAREST
@@ -216,6 +230,170 @@ func _ready() -> void:
 	side_run.position = Vector2(36, 34)
 	side_run_view.add_child(side_run)
 	run.notice.connect(_add_message)
+	_entity_mat.shader = preload("res://cavern/entities.gdshader")
+	_over.visible = false
+	_over.draw.connect(_draw_over)
+	add_child(_over)
+	_front.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_front.visible = false
+	var front_mat := ShaderMaterial.new()
+	front_mat.shader = preload("res://cavern/front.gdshader")
+	_front.material = front_mat
+	add_child(_front)
+	_post.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_post.visible = false
+	var post_mat := ShaderMaterial.new()
+	post_mat.shader = preload("res://shaders/hub_tilt_shift.gdshader")
+	_post.material = post_mat
+	add_child(_post)
+
+# ---------------------------------------------------------------- HD-2D 大房间
+
+## 场景该在就建、不该在就拆；换房间时重建并把镜头直接对到玩家身上
+func _sync_cavern(dt: float) -> void:
+	var wanted: bool = visible and run.dungeon.layout != null and run.mode != Run.Mode.TITLE \
+		and DisplayServer.get_name() != "headless" and Engine.get_process_frames() > cavern_hold
+	if not wanted:
+		drop_cavern()
+		return
+	if cavern == null:
+		cavern = Cavern.new()
+		add_child(cavern)
+		_view_revision = -1
+		run.fixture_hit.connect(cavern.hit_fixture)
+		(_front.material as ShaderMaterial).set_shader_parameter("front", cavern.front_view.get_texture())
+		_front.visible = true
+		material = _entity_mat
+		katana.use_parent_material = true
+		background.visible = false
+		var post: Dictionary = cavern.look.post
+		for key: String in post:
+			if not key.begins_with("_") and key != "canvas_radius_px":
+				(_post.material as ShaderMaterial).set_shader_parameter(key, post[key])
+		if cavern.fplus:                     # 场景已有相机景深，这里只补画布上的角色
+			(_post.material as ShaderMaterial).set_shader_parameter("max_radius_px", post.canvas_radius_px)
+		_post.visible = true
+	var goal := cavern.camera_goal(run.player.pos, run.dungeon.bounds(), get_viewport_rect().size)
+	if _view_revision != run.room_revision:
+		_view_revision = run.room_revision
+		cavern.build(run.dungeon)
+		view_focus = goal
+	view_focus = view_focus.lerp(goal, 1.0 - exp(-float(cavern.look.camera.follow) * dt))
+	cavern.update(dt, run.dungeon.door_open, run.player.pos)
+	var bodies := []
+	if run.player.hp > 0.0 and run.player.stealth_time <= 0.0:
+		bodies.append([run.player.pos, 9.0, 1.55])
+	for enemy in run.enemies:
+		if enemy.hp > 0.0:
+			bodies.append([enemy.pos + Vector2(0, enemy.radius * 0.3), enemy.radius, 1.5 if enemy.ai == "soldier" else enemy.radius / Dungeon.TILE_SIZE * 1.5])
+	cavern.update_shades(bodies)
+
+func drop_cavern() -> void:
+	if cavern == null:
+		return
+	remove_child(cavern)                 # 立刻离开场景树：环境、镜头和视口设置当场还回去
+	cavern.queue_free()
+	cavern = null
+	material = null
+	_base = Transform2D.IDENTITY
+	katana.base = _base
+	katana.use_parent_material = false
+	background.visible = true
+	_over.visible = false
+	_post.visible = false
+	_front.visible = false
+	_over_alpha = 0.0
+	position = Vector2.ZERO
+
+## 由 Main 每帧调用：shake 为打击震动。之后 3D 镜头按画布的实际位置对齐
+func place(shake: Vector2) -> void:
+	position = shake
+	if cavern == null:
+		return
+	position += (SCREEN_CENTER - view_focus)
+	cavern.aim_camera(SCREEN_CENTER - position)
+	var origin: Vector2 = get_parent().get_global_transform().origin if get_parent() is CanvasItem else Vector2.ZERO
+	_entity_mat.set_shader_parameter("depth", cavern.stretch * 0.8)
+	_entity_mat.set_shader_parameter("ambient", _rgb(Color(cavern.look.entity_ambient)))
+	var spots := PackedVector4Array()
+	var colors := PackedVector4Array()
+	for light in cavern.entity_lights(view_focus):
+		var at: Vector2 = to_screen(light.at) + origin
+		spots.append(Vector4(at.x, at.y, light.radius * _near(light.at), light.energy))
+		var c: Color = light.color
+		colors.append(Vector4(c.r, c.g, c.b, 1.0))
+	_entity_mat.set_shader_parameter("light_count", spots.size())
+	spots.resize(Cavern.MAX_ENTITY_LIGHTS)
+	colors.resize(Cavern.MAX_ENTITY_LIGHTS)
+	_entity_mat.set_shader_parameter("lights", spots)
+	_entity_mat.set_shader_parameter("light_colors", colors)
+	_refresh_over()
+	_post.size = get_viewport_rect().size
+	_post.position = -(origin + position)
+	_front.size = _post.size
+	_front.position = _post.position
+	# 清晰带跟着主角走：镜头停在房间边上时，主角也不会虚
+	(_post.material as ShaderMaterial).set_shader_parameter("focus_center", clampf((to_screen(run.player.pos).y + origin.y - 20.0) / _post.size.y, 0.0, 1.0))
+
+static func _rgb(c: Color) -> Vector3:
+	return Vector3(c.r, c.g, c.b)
+
+## 屏幕上的一点（Main 的局部坐标）→ 地图像素；与 to_screen 互逆
+func to_map(at: Vector2) -> Vector2:
+	if cavern == null:
+		return at
+	var q := at - SCREEN_CENTER
+	var far := cavern.distance_px()
+	var y := q.y * far / maxf(1.0, far + q.y * cavern.slope())
+	return Vector2(q.x * (far - y * cavern.slope()) / far, y) + SCREEN_CENTER - position
+
+## 地图像素 → 屏幕（Main 的局部坐标）
+func to_screen(at: Vector2) -> Vector2:
+	if cavern == null:
+		return at
+	return SCREEN_CENTER + (at + position - SCREEN_CENTER) * _near(at)
+
+## 这个位置的东西在画面上放大几倍：离镜头越近越大
+func _near(at: Vector2) -> float:
+	var far := cavern.distance_px()
+	return far / maxf(1.0, far - (at.y + position.y - SCREEN_CENTER.y) * cavern.slope())
+
+## 接下来画的东西站在 foot（地图像素）：整体移到透视后的位置、按远近缩放，自身不变形
+func plant(foot: Vector2) -> void:
+	if cavern == null:
+		return
+	var k := _near(foot)
+	_base = Transform2D(0.0, Vector2(k, k), 0.0, to_screen(foot) - position - foot * k)
+	katana.base = _base
+	draw_set_transform_matrix(_base)
+
+## 角色内部的局部变换，叠在 plant 之上
+func _local(at := Vector2.ZERO, angle := 0.0, grow := Vector2.ONE) -> void:
+	draw_set_transform_matrix(_base * Transform2D(angle, grow, 0.0, at))
+
+func _refresh_over() -> void:
+	var others: Array[Vector2] = []
+	for enemy in run.enemies:
+		others.append(enemy.pos)
+	var active := cavern.update_occluders(run.player.pos, others)
+	_over_alpha = move_toward(_over_alpha, OVER_ALPHA if active else 0.0, get_process_delta_time() * 5.0)
+	_over.visible = _over_alpha > 0.0
+	var view := cavern.over_view
+	if not _over.visible:
+		view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		return
+	var size: Vector2i = get_viewport().size
+	if view.size != size:
+		view.size = size
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_over.queue_redraw()
+
+func _draw_over() -> void:
+	if cavern == null:
+		return
+	var rect := get_viewport_rect()
+	_over.draw_texture_rect(cavern.over_view.get_texture(),
+		Rect2(-_over.get_global_transform().origin, rect.size), false, Color(1, 1, 1, _over_alpha))
 
 func update_walk_animation(previous_room_revision: int) -> void:
 	if previous_room_revision != run.room_revision:
@@ -254,7 +432,9 @@ func update_walk_animation(previous_room_revision: int) -> void:
 
 func refresh(dt: float) -> void:
 	if run.dungeon.rooms.is_empty():
+		drop_cavern()
 		return
+	_sync_cavern(dt)
 	if revision != run.room_revision:
 		revision = run.room_revision
 		messages.clear()
@@ -560,24 +740,33 @@ func _draw() -> void:
 		return
 	_draw_eggs()
 	for pickup: Dictionary in run.dungeon.rooms[run.dungeon.index].pickups:
+		plant(pickup.pos)
 		_draw_pickup(pickup)
 	for enemy in run.enemies:
+		plant(enemy.pos)
 		_draw_enemy(enemy)
 	for bullet in run.bullets:
 		if bullet.life > 0.0:
+			plant(bullet.pos)
 			draw_circle(bullet.pos, 8, Color(bullet.color, 0.20), true, -1, true)
 			draw_circle(bullet.pos, 5, bullet.color, true, -1, true)
 	for wave in run.waves:
+		plant(wave.pos)
 		_draw_wave(wave)
+	plant(run.phantom_pos)
 	_draw_phantom()
+	plant(run.player.afterimage_pos if run.player.blink > 0.0 and run.player.hp > 0.0 else run.player.pos)
 	_draw_player()
+	plant(run.smoke_fx_pos)
 	_draw_smoke_fx()
+	plant(run.player.pos)
 	_draw_branch_fx()
 	if run.player.charging:
 		_draw_charge_bar()
 	combat_feedback.draw_impacts(self)
 	for message in messages:
 		var color := Color(message.color, 1.0 - message.age / 0.8)
+		plant(message.pos)
 		var position: Vector2 = message.pos - Vector2(0, 22 + message.age * 30)
 		_caption(message.text, position, color, 16)
 
@@ -929,10 +1118,10 @@ func _draw_player() -> void:
 		if landed > 0.0:
 			var shadow := armed_motion.defeat_shadow_transform()
 			shadow.origin += pos.round()
-			draw_set_transform_matrix(shadow)
+			draw_set_transform_matrix(_base * shadow)
 			draw_circle(Vector2.ZERO, 1.12, Color(0.03, 0.02, 0.05, 0.24 * landed))
 			draw_circle(Vector2.ZERO, 0.86, Color(0.03, 0.02, 0.05, 0.49 * landed))
-			draw_set_transform(Vector2.ZERO)
+			_local(Vector2.ZERO)
 		var defeat_tint := Color.WHITE.lerp(Color("#957b8c"), smoothstep(0.0, 0.38, player.death_time))
 		draw_texture_rect(armed_motion.pixel_view.get_texture(),
 			Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), false, defeat_tint)
@@ -962,9 +1151,9 @@ func _draw_player() -> void:
 		draw_circle(pos - heading * 19.0 - side * 6.0, 1.9, Color(0.72, 0.78, 0.88, 0.15), true, -1.0, true)
 	var direction := _player_direction()
 	if player.hp <= 0.0:
-		draw_set_transform(pos + Vector2(-11, 0), PI * 0.5)
+		_local(pos + Vector2(-11, 0), PI * 0.5)
 		_draw_swordsman(Vector2.ZERO, direction, 0, Color("#957b8c"))
-		draw_set_transform(Vector2.ZERO)
+		_local(Vector2.ZERO)
 		return
 	if player.invulnerable > 0.0 and not invisible and int(player.invulnerable * 20) % 2 == 0:
 		draw_arc(pos, 17, 0, TAU, 24, Color("#da7377"), 2, true)
@@ -992,10 +1181,10 @@ func _draw_player() -> void:
 		katana.pose(grip, KatanaRig.held_angle(direction))
 		var projection := KatanaRig.held_projection(direction)
 		katana.draw_blade(self, projection, KatanaRig.BladePart.HANDLE, run.blade_skin())
-		draw_set_transform(center, 0.0, Vector2(mirror, 1.0))
+		_local(center, 0.0, Vector2(mirror, 1.0))
 		draw_texture_rect(side_run_view.get_texture(),
 			Rect2(-side_run.position * 2.0, Vector2(side_run_view.size) * 2.0), false, _player_tint())
-		draw_set_transform(Vector2.ZERO)
+		_local(Vector2.ZERO)
 		katana.draw_blade(self, projection, KatanaRig.BladePart.GUARD_AND_EDGE, run.blade_skin())
 		return
 	var frame := _swordsman_frame()
@@ -1156,9 +1345,9 @@ func _draw_blink_afterimage() -> void:
 	var center := player.afterimage_pos + Vector2(0, -16)
 	draw_circle(center, 42.0 + 8.0 * flash, Color(0.95, 0.16, 0.20, 0.18 * pulse * fade), true, -1.0, true)
 	draw_circle(center, 28.0 + 5.0 * flash, Color(1.0, 0.30, 0.28, 0.24 * pulse * fade), true, -1.0, true)
-	draw_set_transform(player.afterimage_pos + Vector2(0, 10), 0.0, Vector2(1.0, 0.40))
+	_local(player.afterimage_pos + Vector2(0, 10), 0.0, Vector2(1.0, 0.40))
 	draw_circle(Vector2.ZERO, 24.0, Color(0.02, 0.01, 0.03, 0.34 * pulse * fade))
-	draw_set_transform(Vector2.ZERO)
+	_local(Vector2.ZERO)
 	var tex: Texture2D = null
 	if armed_motion != null and armed_motion.pixel_view != null:
 		tex = armed_motion.pixel_view.get_texture()
@@ -1319,6 +1508,8 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 		frame = int(enemy.walk_time * fps) % frames
 	var tint := Color.WHITE.lerp(Data.enemy_color(enemy.type), tint_mix)
 	# 地砖偏暗：整体提亮，让蜘蛛从背景里衬出来
+	if cavern != null and enemy.type != Run.EnemyType.BOSS:
+		boost *= float(cavern.look.enemy_boost)
 	tint = Color(tint.r * boost.r, tint.g * boost.g, tint.b * boost.b, fade)
 	# 受击帧提亮一点，配合肉质受击反馈
 	if hit_flash > 0.0:
@@ -1395,15 +1586,16 @@ func _draw_enemy(enemy: Run.Enemy) -> void:
 		draw_rect(bar, color)
 
 func draw_ellipse_shadow(pos: Vector2, radius: float, opacity := 0.7) -> void:
-	draw_set_transform(pos + Vector2(0, radius * 0.45), 0.0, Vector2(1.0, 0.46))
+	_local(pos + Vector2(0, radius * 0.45), 0.0, Vector2(1.0, 0.46))
 	draw_circle(Vector2.ZERO, radius, Color(0.03, 0.02, 0.05, opacity))
-	draw_set_transform(Vector2.ZERO)
+	_local(Vector2.ZERO)
 
 func _draw_eggs() -> void:
 	var tex: Texture2D = ROOM_PROP[1]
 	if tex == null:
 		return
 	for egg: Dungeon.Egg in run.dungeon.rooms[run.dungeon.index].eggs:
+		plant(egg.pos)
 		if egg.broken:
 			if egg.break_time > 0.0:
 				# 打碎：扩散的体液环 + 溅出的卵壳
@@ -1421,16 +1613,18 @@ func _draw_eggs() -> void:
 			continue
 		var big: bool = egg.area.size.x > 0
 		var near: bool = egg.pos.distance_to(run.player.pos) < 150.0
-		_draw_local_shadow(egg.pos, egg.side * 0.34, egg.side * 0.12, 0.26)
+		if cavern == null:
+			_draw_local_shadow(egg.pos, egg.side * 0.34, egg.side * 0.12, 0.26)
 		if not big:
 			# 小卵给一圈极淡的活性光，大卵只当环境物，靠裂纹和白闪表态
 			var pulse := 0.5 + 0.5 * sin(run.time * 3.0 + egg.pos.x * 0.05)
 			draw_arc(egg.pos, egg.side * 0.40, 0.0, TAU, 26,
 				Color(0.70, 0.92, 0.62, 0.07 + 0.07 * pulse), 1.3, true)
-		var factor := egg.side / float(tex.get_width())
-		draw_set_transform(egg.pos, egg.spin, Vector2(factor, factor))
-		draw_texture(tex, -tex.get_size() * 0.5)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		if cavern == null:                     # 斜视场景里卵是 3D 场景的面片，见 cavern.gd
+			var factor := egg.side / float(tex.get_width())
+			_local(egg.pos, egg.spin, Vector2(factor, factor))
+			draw_texture(tex, -tex.get_size() * 0.5, Color.WHITE)
+			_local(Vector2.ZERO, 0.0, Vector2.ONE)
 		# 每挨一刀补一道裂纹
 		var cracks: int = 4 - egg.hp
 		for i in cracks:
