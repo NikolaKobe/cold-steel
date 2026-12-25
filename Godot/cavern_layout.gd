@@ -15,6 +15,8 @@ class Layout:
 	var obstacles: Array[Dictionary] = []        ## 挡路的摆件：{kind, area}
 	var egg_spots: Array[Rect2i] = []            ## 大卵可用的 2×2 位置
 	var decor: Array[Dictionary] = []            ## 不挡路的摆件：{kind, pos（格）, flip, scale}
+	var slabs: Array[Vector3] = []               ## 残留的神殿石板：格坐标圆心和半径
+	var gardens: Array[Vector3] = []             ## 苔藓花圃：格坐标圆心和半径，长满矮草和菌菇
 	var pools: Array[Vector3] = []               ## 浅水洼：格坐标圆心和半径
 
 	func open(cell: Vector2i) -> bool:
@@ -43,6 +45,8 @@ static func build(size: Vector2i, doors: Dictionary, spec: Dictionary, theme_pro
 	for i in TRIES:
 		var layout := _carve(size, doors, maxi(0, rng.randi_range(int(spec.mounds[0]), int(spec.mounds[1])) - i / 6), rng)
 		var miss := maxf(float(spec.floor[0]) - layout.floor_cells, layout.floor_cells - float(spec.floor[1]))
+		if spec.get("roomy", false):                 # Boss 块头大：岩丘和墙之间不能只剩窄缝
+			miss += maxf(0.0, 0.62 - _roomy_share(layout)) * 1000.0
 		if miss < best_miss:
 			best = layout
 			best_miss = miss
@@ -50,6 +54,21 @@ static func build(size: Vector2i, doors: Dictionary, spec: Dictionary, theme_pro
 			break
 	_furnish(best, doors, spec, theme_props, rng)
 	return best
+
+
+## 5×5 都空着的地方连成一片，占地面的几成
+static func _roomy_share(layout: Layout) -> float:
+	var middle := Vector2i(layout.size / 2)
+	var seen := {middle: true}
+	var queue: Array[Vector2i] = [middle]
+	while not queue.is_empty():
+		var cell: Vector2i = queue.pop_back()
+		for step: Vector2i in DIRECTIONS:
+			var next := cell + step
+			if not seen.has(next) and layout.open_rect(Rect2i(next - Vector2i(2, 2), Vector2i(5, 5))):
+				seen[next] = true
+				queue.append(next)
+	return float(seen.size()) / layout.floor_cells
 
 
 ## 房间中部的岩丘：把大空地分成几块，能绕着打；四周留 2 格通路
@@ -203,8 +222,9 @@ static func _furnish(layout: Layout, doors: Dictionary, spec: Dictionary, props:
 		if area.size.x > 0:
 			layout.egg_spots.append(area)
 	var solids: Dictionary = props.solid
+	var seen := {}
 	for i in roundi(per / float(spec.cells_per_solid)):
-		var kind := _pick(solids, rng)
+		var kind := _pick(solids, rng, seen)
 		var foot: Array = solids[kind].size
 		var area := _find_spot(layout, Vector2i(int(foot[0]), int(foot[1])), used, lanes, clear, rng)
 		if area.size.x > 0:
@@ -217,6 +237,20 @@ static func _furnish(layout: Layout, doors: Dictionary, spec: Dictionary, props:
 			dry = dry and Vector2(other - cell).length() > wide + 0.9
 		if dry:
 			layout.pools.append(Vector3(cell.x + 0.5, cell.y + 0.5, wide))
+	for direction: Vector2i in doors:              # 门里一段石板路，场中再剩几块
+		var gate: Array = doors[direction]
+		var inside := (Vector2(gate[0]) + Vector2(gate[1])) * 0.5 + Vector2(0.5, 0.5) - Vector2(direction) * 1.0
+		layout.slabs.append(Vector3(inside.x, inside.y, 3.2))
+	for i in 2:
+		var cell := _random_floor(layout, rng)
+		layout.slabs.append(Vector3(cell.x, cell.y, rng.randf_range(1.8, 3.0)))
+	for i in rng.randi_range(int(spec.gardens[0]), int(spec.gardens[1])):
+		var cell := _random_floor(layout, rng)
+		var wide := rng.randf_range(1.5, 2.6)
+		if (Vector2(cell - middle) / clear).length() > 1.0:
+			layout.gardens.append(Vector3(cell.x + 0.5, cell.y + 0.5, wide))
+	for pool in layout.pools:                      # 水边总是绿的
+		layout.gardens.append(Vector3(pool.x, pool.y, pool.z + 1.3))
 	_decorate(layout, spec, props, used, lanes, clear, rng)
 
 
@@ -249,6 +283,7 @@ static func _decorate(layout: Layout, spec: Dictionary, props: Dictionary, used:
 		clear: Vector2, rng: RandomNumberGenerator) -> void:
 	var middle := Vector2(layout.size) * 0.5
 	var taken: Array[Vector2] = []
+	var seen := {}
 	# 蛛丝铺在卵和茧的脚下，尸骨散在旁边：这里是母蛛存粮的地方
 	for spot in layout.egg_spots:
 		_add(layout, taken, "web_floor", Vector2(spot.position) + Vector2(1.0, 1.1), rng, 0.0)
@@ -258,6 +293,24 @@ static func _decorate(layout: Layout, spec: Dictionary, props: Dictionary, used:
 			_add(layout, taken, "web_floor", at + Vector2(0, 0.3), rng, 0.0)
 			if ob.kind == "cocoon":
 				_scatter_near(layout, taken, "bones", at, used, rng)
+	# 每件大东西脚边散几样小的，成组才像有人来过、有东西住着
+	var foot: Dictionary = props.foot
+	for ob in layout.obstacles.duplicate():
+		if ob.kind == "brazier":
+			continue
+		var area := Rect2(ob.area)
+		for i in rng.randi_range(2, 4):
+			var side := Vector2.from_angle(rng.randf_range(-0.3, PI + 0.3))
+			var at := area.get_center() + side * (area.size * 0.5 + Vector2(0.45, 0.25))
+			if layout.open(Vector2i(at)) and not used.has(Vector2i(at)):
+				_add(layout, taken, _pick(foot, rng, seen), at, rng, 0.55)
+	# 花圃：密密一片矮草、蕨和菌菇
+	var garden: Dictionary = props.garden
+	for g in layout.gardens:
+		for i in roundi(g.z * g.z * float(spec.garden_density)):
+			var at := Vector2(g.x, g.y) + Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * g.z * 0.92
+			if layout.open(Vector2i(at)) and not used.has(Vector2i(at)):
+				_add(layout, taken, _pick(garden, rng, {}), at, rng, 0.42)
 	# 靠墙：蛛网挂在墙角和北墙上，蕨、碎石、树根、蘑菇贴着墙根
 	var edge: Dictionary = props.edge
 	var hang: Dictionary = props.wall
@@ -279,12 +332,12 @@ static func _decorate(layout: Layout, spec: Dictionary, props: Dictionary, used:
 			if tall and (west or east) and rng.randf() < float(spec.corner_webs):
 				_add(layout, taken, "web_corner", Vector2(cell) + Vector2(0.0 if west else 1.0, 0.0), rng, 1.6, east and not west)
 			elif tall and not lanes.has(cell) and rng.randf() < float(spec.wall_webs):
-				_add(layout, taken, _pick(hang, rng), Vector2(at.x, cell.y), rng, 2.6)
+				_add(layout, taken, _pick(hang, rng, seen), Vector2(at.x, cell.y), rng, 2.6)
 			if lanes.has(cell):
 				continue
 			if rng.randf() < float(spec.edge_density):
 				var push := Vector2(float(west) - float(east), float(north) - float(south)) * -0.22
-				_add(layout, taken, _pick(edge, rng), at + push, rng, 0.9)
+				_add(layout, taken, _pick(edge, rng, seen), at + push, rng, 0.9)
 	# 空地：每隔一段放一件矮的，不挡路，免得大房间中间发空
 	var ground: Dictionary = props.ground
 	for i in roundi(layout.floor_cells / float(spec.cells_per_ground)):
@@ -292,7 +345,7 @@ static func _decorate(layout: Layout, spec: Dictionary, props: Dictionary, used:
 		var at := Vector2(cell) + Vector2(rng.randf_range(0.25, 0.75), rng.randf_range(0.25, 0.75))
 		if used.has(cell) or ((at - middle) / (clear * 0.75)).length() < 1.0:
 			continue
-		_add(layout, taken, _pick(ground, rng), at, rng, 1.8)
+		_add(layout, taken, _pick(ground, rng, seen), at, rng, 1.8)
 	for pool in layout.pools:
 		for i in 2:
 			var at := Vector2(pool.x, pool.y) + Vector2.from_angle(rng.randf_range(PI, TAU)) * (pool.z + 0.3)
@@ -337,14 +390,17 @@ static func _random_floor(layout: Layout, rng: RandomNumberGenerator) -> Vector2
 	return Vector2i(layout.size / 2)
 
 
-## 按 weight 抽一种
-static func _pick(table: Dictionary, rng: RandomNumberGenerator) -> String:
+## 按 weight 抽一种；seen 记着这间房里每种已抽中几次，抽得越多越不容易再中
+static func _pick(table: Dictionary, rng: RandomNumberGenerator, seen: Dictionary) -> String:
 	var total := 0.0
 	for kind: String in table:
-		total += float(table[kind].weight)
+		total += float(table[kind].weight) / (1.0 + int(seen.get(kind, 0)))
 	var roll := rng.randf() * total
+	var picked: String = table.keys().back()
 	for kind: String in table:
-		roll -= float(table[kind].weight)
+		roll -= float(table[kind].weight) / (1.0 + int(seen.get(kind, 0)))
 		if roll <= 0.0:
-			return kind
-	return table.keys().back()
+			picked = kind
+			break
+	seen[picked] = int(seen.get(picked, 0)) + 1
+	return picked

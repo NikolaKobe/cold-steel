@@ -607,6 +607,13 @@ static func _check_cavern(id: String, raw: Dictionary) -> Dictionary:
 		if table.is_empty():
 			_errors.append("Cavern '%s' has no '%s' props" % [id, group])
 		kinds.append_array(table.keys())
+	for kind: String in raw.get("fixtures", {}):
+		var fixture = raw.fixtures[kind]
+		if not fixture is Dictionary:
+			continue
+		kinds.append(kind)
+		if fixture.has("material") and not _materials_by_id.has(str(fixture.material)):
+			_errors.append("Cavern fixture '%s' uses unknown material '%s'" % [kind, fixture.material])
 	for list: Array in raw.get("center", {}).values():
 		for item: Array in list:
 			kinds.append(str(item[0]))

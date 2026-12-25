@@ -2,6 +2,7 @@ extends RefCounted
 
 signal notice(position: Vector2, message: String, color: Color)
 signal enemy_hit(enemy: Enemy, position: Vector2, direction: Vector2, armored: bool)
+signal fixture_hit(fixture: RefCounted, direction: Vector2)     ## 场景摆件挨了一下；fixture.broken 说明碎没碎
 signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, material_id: String, apply_hit_stop: bool)
 signal branch_awakened(branch: int)
 
@@ -522,6 +523,7 @@ class Shot:
 	var width := 1.0
 	var hits: Array[Enemy] = []
 	var egg_hits: Array = []
+	var fixture_hits: Array = []
 
 	func to_save_dict(enemy_list: Array[Enemy], egg_list: Array[Dungeon.Egg]) -> Dictionary:
 		var hit_idx: Array[int] = []
@@ -596,6 +598,7 @@ class Swing:
 	var boost := false
 	var hits: Array[Enemy] = []
 	var egg_hits: Array = []
+	var fixture_hits: Array = []
 
 	func to_save_dict(enemy_list: Array[Enemy], egg_list: Array[Dungeon.Egg]) -> Dictionary:
 		var hit_idx: Array[int] = []
@@ -634,6 +637,7 @@ class Swing:
 		boost = bool(data.get("boost", false))
 		hits.clear()
 		egg_hits.clear()
+		fixture_hits.clear()
 		var raw_hits = data.get("hits", [])
 		if typeof(raw_hits) == TYPE_ARRAY:
 			for raw_idx in raw_hits:
@@ -1166,7 +1170,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			if movement.length() > 0.2:
 				player.move_dir = movement.normalized()
 			var stride := SPRINT_MULTIPLIER if player.sprinting else 1.0
-			player.pos = _move_player(movement.normalized() * 148.0 * player.speed * stride * dt)
+			player.pos = _move_player(movement.normalized() * 148.0 * player.speed * stride * _web_drag() * dt)
 		movement_delta = player.pos - before_movement
 		# 蓄力时锁定方向：起手按住蓄力键那一刻的朝向就是这一刀的方向，蓄力期间转鼠标/划屏都不再改朝向
 		if not player.charging:
@@ -1625,6 +1629,7 @@ func _try_use_smoke(aim_point: Vector2) -> bool:
 	swing.active = false
 	swing.hits.clear()
 	swing.egg_hits.clear()
+	swing.fixture_hits.clear()
 	pursuit_target = null
 	player.charging = false
 	player.charge_time = 0.0
@@ -1716,6 +1721,7 @@ func _reset_phantom_state() -> void:
 	phantom_swing.active = false
 	phantom_swing.hits.clear()
 	phantom_swing.egg_hits.clear()
+	phantom_swing.fixture_hits.clear()
 	phantom_progress = -1.0
 	_phantom_swing_serial = -1
 	_phantom_last_progress = -1.0
@@ -1864,6 +1870,7 @@ func _phantom_blink_strike(snap: Dictionary) -> void:
 		if _segment_distance(egg.pos, path_from, to) <= egg.radius + 18.0:
 			_damage_egg(egg, path_dir)
 			struck = true
+	_strike_fixtures(func(at: Vector2, radius: float) -> bool: return _segment_distance(at, path_from, to) <= radius + 18.0, [], path_from)
 	if struck:
 		phantom_slash_from = path_from
 		phantom_slash_to = to
@@ -1883,6 +1890,7 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 			phantom_swing.active = false
 			phantom_swing.hits.clear()
 			phantom_swing.egg_hits.clear()
+			phantom_swing.fixture_hits.clear()
 		phantom_progress = -1.0
 		_phantom_last_progress = -1.0
 		return
@@ -1891,6 +1899,7 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 			phantom_swing.active = false
 			phantom_swing.hits.clear()
 			phantom_swing.egg_hits.clear()
+			phantom_swing.fixture_hits.clear()
 		phantom_progress = -1.0
 		_phantom_last_progress = -1.0
 		return
@@ -1905,6 +1914,7 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 		phantom_swing.boost = bool(snap.boost)
 		phantom_swing.hits.clear()
 		phantom_swing.egg_hits.clear()
+		phantom_swing.fixture_hits.clear()
 		phantom_swing.fired = false
 		_phantom_swing_serial = serial
 		_phantom_last_progress = -1.0
@@ -1945,6 +1955,8 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 			if _in_phantom_swing(origin, egg.pos, egg.radius, reach, half_arc, arc_offset):
 				phantom_swing.egg_hits.append(egg)
 				_damage_egg(egg, origin.direction_to(egg.pos))
+		_strike_fixtures(func(at: Vector2, radius: float) -> bool: return _in_phantom_swing(origin, at, radius, reach, half_arc, arc_offset),
+			phantom_swing.fixture_hits, origin)
 	var release_at: float = WAVE_RELEASE_PROGRESS if phantom_swing.charged else float(move.wave_release)
 	var wave_finisher: bool = phantom_swing.move == Data.move_index("wave") and int(snap.branch) != BRANCH_DEMON and not phantom_swing.boost
 	var dragon: bool = int(snap.branch) == BRANCH_DRAGON
@@ -1965,6 +1977,7 @@ func _update_phantom(dt: float) -> void:
 		phantom_swing.active = false
 		phantom_swing.hits.clear()
 		phantom_swing.egg_hits.clear()
+		phantom_swing.fixture_hits.clear()
 		phantom_progress = -1.0
 		_phantom_last_progress = -1.0
 		phantom_start_clock = -1.0
@@ -1979,6 +1992,7 @@ func _update_phantom(dt: float) -> void:
 		phantom_swing.active = false
 		phantom_swing.hits.clear()
 		phantom_swing.egg_hits.clear()
+		phantom_swing.fixture_hits.clear()
 		phantom_progress = -1.0
 		_phantom_last_progress = -1.0
 		_phantom_history.clear()
@@ -2000,6 +2014,7 @@ func _update_phantom(dt: float) -> void:
 		phantom_swing.active = false
 		phantom_swing.hits.clear()
 		phantom_swing.egg_hits.clear()
+		phantom_swing.fixture_hits.clear()
 		phantom_progress = -1.0
 		_phantom_last_progress = -1.0
 	else:
@@ -2035,6 +2050,7 @@ func start_swing(move: int) -> void:
 	swing.charged = false
 	swing.hits.clear()
 	swing.egg_hits.clear()
+	swing.fixture_hits.clear()
 	swing.speed = attack_speed_factor()
 	player.cooldown = move_data(move).cooldown / swing.speed * (0.72 if demon_finisher else 1.0)
 	player.next_move = (move + 1) % combo_move_count()
@@ -2099,6 +2115,7 @@ func update_swing(dt: float) -> void:
 				continue
 			swing.egg_hits.append(egg)
 			_damage_egg(egg, player.pos.direction_to(egg.pos))
+		_strike_fixtures(func(at: Vector2, radius: float) -> bool: return _in_swing(at, radius, reach, half_arc, arc_offset), swing.fixture_hits, player.pos)
 	if pursuit_target != null and (pursuit_target.hp <= 0.0 or not enemies.has(pursuit_target)):
 		pursuit_target = null
 	if pursuit_target != null:
@@ -2185,6 +2202,37 @@ func _damage_egg(egg: Dungeon.Egg, direction := Vector2.RIGHT) -> void:
 			player.coins += 1
 		save_crash_snapshot()
 
+## 砍到场景里的摆件：罐子、茧、晶体会碎，火盆窜火，草木被割断。done 记着这一刀已经碰过的
+func _strike_fixtures(touches: Callable, done: Array, from: Vector2) -> void:
+	for f: Dungeon.Fixture in dungeon.fixtures:
+		if f.broken or f in done or not touches.call(f.pos, minf(f.radius, 30.0)):
+			continue
+		done.append(f)
+		_damage_fixture(f, from.direction_to(f.pos))
+
+func _damage_fixture(f: Dungeon.Fixture, direction: Vector2) -> void:
+	if f.hp > 0:
+		f.hp -= 1
+		if f.hp == 0:
+			f.broken = true
+			var room := dungeon.rooms[dungeon.index]
+			room.broken_fixtures.append(f.id)
+			if f.area.size.x > 0:
+				dungeon.open_area(f.area)
+			# 掉不掉钱由地图种子定，不动用战斗随机数
+			if posmod(hash([dungeon.map_seed, dungeon.depth, room.cell, f.id]), 100) < int(f.spec.get("coin_chance", 0)):
+				player.coins += 1
+	if f.spec.has("material"):                    # 草木没有材质：割断只有画面，不出声、不震屏
+		material_hit.emit(f, f.pos - direction * f.radius * 0.5 + Vector2.UP * f.radius * 0.4, direction, str(f.spec.material), false)
+	fixture_hit.emit(f, direction)
+
+## 踩在没割掉的蛛网上走得慢；冲刺不受影响
+func _web_drag() -> float:
+	for f: Dungeon.Fixture in dungeon.fixtures:
+		if f.spec.has("slow") and not f.broken and ((player.pos - f.pos) / Vector2(f.radius, f.radius * 0.42)).length() < 1.0:
+			return float(f.spec.slow)
+	return 1.0
+
 func _egg_blocks(position: Vector2, radius := PLAYER_RADIUS) -> bool:
 	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 		if egg.broken:
@@ -2266,6 +2314,7 @@ func _blink_strike() -> void:
 		if _segment_distance(egg.pos, path_from, to) <= egg.radius + 18.0:
 			_damage_egg(egg, path_dir)
 			struck = true
+	_strike_fixtures(func(at: Vector2, radius: float) -> bool: return _segment_distance(at, path_from, to) <= radius + 18.0, [], path_from)
 	# 砍中了才留一道斩痕，没中就直接现身
 	if struck:
 		player.slash_from = path_from
@@ -2300,6 +2349,7 @@ func _cancel_attack_for_dodge() -> bool:
 		swing.boost = false
 		swing.hits.clear()
 		swing.egg_hits.clear()
+		swing.fixture_hits.clear()
 		pursuit_target = null
 		canceled = true
 	return canceled
@@ -2498,6 +2548,11 @@ func update_waves(dt: float) -> void:
 				continue
 			wave.egg_hits.append(egg)
 			_damage_egg(egg, heading)
+		_strike_fixtures(func(at: Vector2, radius: float) -> bool:
+			for poly in sweep:
+				if _arc_polygon_touches_circle(poly, at, radius):
+					return true
+			return false, wave.fixture_hits, wave.pos - heading * 60.0)
 
 
 func hurt_player(damage: float) -> void:

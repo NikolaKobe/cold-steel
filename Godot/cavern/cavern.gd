@@ -11,6 +11,7 @@ const TEXEL := 32.0                              ## 2D 面片的纹素/格，与
 const FIRE: Shader = preload("res://town/fire.gdshader")
 const WATER: Shader = preload("res://town/river.gdshader")
 const TALL_LAYER := 2                            ## 会挡住角色的高物额外画一遍用的渲染层
+const FRONT_LAYER := 3                           ## 画面最前面的洞顶垂挂物
 const DESIGN_HEIGHT := 600.0
 const MAX_ENTITY_LIGHTS := 24
 
@@ -22,6 +23,7 @@ var pitch: float
 var stretch: float                               ## 地面纵向拉伸
 var reach: float                                 ## 镜头距离（格）
 var talls: Array[Dictionary] = []                ## {node, at（地图像素）, half, height, on}
+var _dof: CameraAttributesPractical              ## 对焦跟着主角
 var over_view: SubViewport                       ## 单独画高物的一层，盖在被挡住的角色上面
 var fplus := RenderingServer.get_current_rendering_method() == "forward_plus"
 
@@ -35,7 +37,19 @@ var _flicker: Array[Dictionary] = []
 var _hero_light := OmniLight3D.new()
 var _dust: GPUParticles3D
 var _lights: Array[Dictionary] = []              ## 给角色染色用：{at, radius, color, energy, node}
+var front_view: SubViewport                      ## 洞顶垂挂物单独画一层，盖在角色上面
+var _front_camera: Camera3D
+var _hanging: Array[Dictionary] = []             ## {node, x, distance, span, lift, sway}
+var _props: Dictionary = {}                      ## 摆件 id → {nodes, rest（原位）, lights, talls, spec, at, pulse, push, cool}
+var _bendable: Array[ShaderMaterial] = []
+var _ripples: Array[MeshInstance3D] = []
+var _ripple_next := 0
+var _pools: Array[Vector3] = []
+var _wet := {}                                   ## 谁在水里、上次溅起涟漪的位置
+var _drip := 1.0
 var _saved := {}
+var _shades: Array[MeshInstance3D] = []          ## 替画布上的角色投影的隐形身体
+var _dealt := {}                                 ## 这间房里每款素材用了几次
 var _clock := 0.0
 
 
@@ -52,6 +66,7 @@ func _ready() -> void:
 	_hero_light.light_specular = 0.0
 	add_child(_hero_light)
 	_build_dust()
+	_build_canopy()
 	var vp := get_viewport()
 	_saved = {"msaa": vp.msaa_3d, "taa": vp.use_taa}
 	if fplus:
@@ -98,6 +113,7 @@ func camera_goal(target: Vector2, bounds: Rect2, view: Vector2) -> Vector2:
 func aim_camera(focus: Vector2) -> void:
 	camera.position = world(focus) + Vector3(0, sin(pitch), cos(pitch)) * reach
 	_over_camera.global_transform = camera.global_transform
+	_aim_canopy()
 	_dust.position = world(focus, 2.0)
 
 
@@ -110,13 +126,14 @@ func _build_camera() -> void:
 		var dof: Dictionary = look.environment.dof
 		var attr := CameraAttributesPractical.new()
 		attr.dof_blur_far_enabled = true
-		attr.dof_blur_far_distance = reach + float(dof.far_offset) * slope()
-		attr.dof_blur_far_transition = float(dof.far_transition) * slope()
+		attr.dof_blur_far_distance = reach + float(dof.far_offset)
+		attr.dof_blur_far_transition = float(dof.far_transition)
 		attr.dof_blur_near_enabled = true
-		attr.dof_blur_near_distance = reach - float(dof.near_offset) * slope()
-		attr.dof_blur_near_transition = float(dof.near_transition) * slope()
+		attr.dof_blur_near_distance = reach - float(dof.near_offset)
+		attr.dof_blur_near_transition = float(dof.near_transition)
 		attr.dof_blur_amount = float(dof.amount)
 		camera.attributes = attr
+		_dof = attr
 	add_child(camera)
 	camera.make_current()
 	# 高物层：同一个世界、同一个机位，只看 TALL_LAYER，背景透明
@@ -135,6 +152,20 @@ func _build_camera() -> void:
 	_over_camera.environment = env
 	over_view.add_child(_over_camera)
 	_over_camera.make_current()
+	camera.cull_mask &= ~(1 << (FRONT_LAYER - 1))
+	front_view = SubViewport.new()                 # 本来就要虚化，半分辨率足够
+	front_view.transparent_bg = true
+	front_view.msaa_3d = Viewport.MSAA_2X
+	front_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(front_view)
+	_front_camera = Camera3D.new()
+	_front_camera.fov = camera.fov
+	_front_camera.near = 4.0
+	_front_camera.far = 60.0
+	_front_camera.cull_mask = 1 << (FRONT_LAYER - 1)
+	_front_camera.environment = env
+	front_view.add_child(_front_camera)
+	_front_camera.make_current()
 
 
 # ---------------------------------------------------------------- 光照
@@ -189,9 +220,22 @@ func _build_environment() -> void:
 	sun.light_angular_distance = float(key.angular)
 	sun.light_volumetric_fog_energy = float(key.volumetric)
 	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = reach + 45.0
+	sun.shadow_blur = float(key.shadow_blur)
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_split_1 = 0.45          # 镜头前 30 多米是空的，近的一档贴图留给主角附近
+	sun.directional_shadow_max_distance = reach + 35.0
 	add_child(sun)
+	if fplus:                                      # 与小镇同档的软阴影：半影随距离变宽
+		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_ULTRA)
+		RenderingServer.positional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_HIGH)
+	# 主光从侧后方来，影子朝镜头铺开；镜头这边补一盏不投影的弱光，正面才看得清
+	var fill := DirectionalLight3D.new()
+	fill.light_color = Color(look.fill.color)
+	fill.light_energy = float(look.fill.energy)
+	fill.rotation_degrees = Vector3(-float(look.fill.pitch), float(look.fill.yaw), 0.0)
+	fill.light_volumetric_fog_energy = 0.0
+	fill.light_specular = 0.0
+	add_child(fill)
 
 
 func _build_fog(size: Vector2i) -> void:
@@ -235,10 +279,14 @@ func _add_light(at: Vector2, spec: Array, phase: float) -> void:
 	o.omni_range = float(spec[2])
 	o.omni_attenuation = 1.3
 	o.light_volumetric_fog_energy = 0.8
-	o.shadow_enabled = fplus and float(spec[2]) > 5.5
+	o.shadow_enabled = fplus and float(spec[2]) >= 4.0
+	o.distance_fade_enabled = true
+	o.distance_fade_begin = reach + 26.0
+	o.distance_fade_shadow = reach + 14.0
+	o.distance_fade_length = 6.0
 	o.shadow_blur = 1.5
 	_room.add_child(o)
-	_flicker.append({"node": o, "base": o.light_energy, "amp": float(spec[4]), "phase": phase})
+	_flicker.append({"node": o, "base": o.light_energy, "boost": 0.0, "amp": float(spec[4]), "phase": phase})
 	_lights.append({"at": at, "radius": float(spec[2]) * Dungeon.TILE_SIZE, "color": Color(spec[0]), "energy": float(spec[1]) * 0.16})
 
 
@@ -267,7 +315,7 @@ func _build_dust() -> void:
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	mat.vertex_color_use_as_albedo = true
-	mat.albedo_color = Color("#9fdcea")
+	mat.albedo_color = Color("#9fdcea") * 2.2     # 亮过 1 才会泛光，像小镇夜里的萤火
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.05, 0.05)
 	quad.material = mat
@@ -294,26 +342,42 @@ func build(dungeon: Dungeon) -> void:
 	_eggs.clear()
 	_flicker.clear()
 	_lights.clear()
+	_dealt.clear()
+	_props.clear()
+	_wet.clear()
+	_pools = dungeon.layout.pools
 	var layout := dungeon.layout
 	_build_terrain(dungeon)
 	_build_fog(layout.size)
-	for ob in layout.obstacles:
+	for i in layout.obstacles.size():
+		var ob := layout.obstacles[i]
 		var area: Rect2i = ob.area
 		var at := Dungeon.ORIGIN + (Vector2(area.position) + Vector2(area.size.x * 0.5, area.size.y * 0.82)) * Dungeon.TILE_SIZE
-		_add_prop(str(ob.kind), at, posmod(area.position.x * 7 + area.position.y * 3, 2) == 0, 1.0)
+		_track(i, str(ob.kind), at, posmod(area.position.x * 7 + area.position.y * 3, 2) == 0, 1.0)
 	var spec: Dictionary = look.props["eggs"]
 	for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
-		var tex: Texture2D = load(DIR + "flora/eggs.png")
-		var mi := _stand(spec, "eggs", world(egg.pos + Vector2(0, egg.side * 0.30)), 0.0, false, egg.side * 1.05 / Dungeon.TILE_SIZE * TEXEL / tex.get_width())
-		if not _shared.has("egg"):                 # 比布景里的卵堆偏黄，一眼认得出能打碎
-			_shared["egg"] = _shared["eggs"].duplicate()
-			_shared["egg"].set_shader_parameter("tint", Color(look.egg_tint))
-			_shared["egg"].set_shader_parameter("gain", 0.85)
-		mi.material_override = _shared["egg"]
+		var clutch := _deal(["eggs", "eggs_c"], fposmod(egg.pos.x * 0.0137, 1.0))
+		var tex: Texture2D = load(DIR + "flora/%s.png" % clutch)
+		var skin := "break_" + clutch
+		var mi := _stand(spec, clutch, world(egg.pos + Vector2(0, egg.side * 0.30)), 0.0, false, egg.side * (1.05 if clutch == "eggs" else 0.72) / Dungeon.TILE_SIZE * TEXEL / tex.get_width())
+		if not _shared.has(skin):                 # 比布景里的卵堆偏黄，一眼认得出能打碎
+			_shared[skin] = _shared[clutch].duplicate()
+			_shared[skin].set_shader_parameter("tint", Color(look.egg_tint))
+			_shared[skin].set_shader_parameter("gain", 0.85)
+		mi.material_override = _shared[skin]
 		mi.visible = not egg.broken
+		_ground_blob(mi.position, mi.scale.x * 1.15, mi.scale.x * 0.62)
 		_eggs.append([egg, mi])
-	for item in layout.decor:
-		_add_prop(str(item.kind), Dungeon.ORIGIN + (item.pos as Vector2) * Dungeon.TILE_SIZE, bool(item.flip), float(item.scale))
+	for i in layout.decor.size():
+		var item := layout.decor[i]
+		_track(1000 + i, str(item.kind), Dungeon.ORIGIN + (item.pos as Vector2) * Dungeon.TILE_SIZE, bool(item.flip), float(item.scale))
+	for f in dungeon.fixtures:
+		if f.broken:
+			_vanish(_props[f.id])
+	_bendable.clear()
+	for mat in _shared.values():
+		if mat is ShaderMaterial and mat.has_meta("bend"):
+			_bendable.append(mat)
 	for i in mini(2, layout.pools.size()):
 		var pool := layout.pools[i]
 		_add_shaft(Vector3(pool.x, 0.0, pool.y * stretch))
@@ -370,7 +434,13 @@ func _build_terrain(dungeon: Dungeon) -> void:
 	for y in span.y:
 		for x in span.x:
 			var k := y * span.x + x
-			image.set_pixel(x, y, Color(0.0 if open[k] == 1 else 1.0, 0.0, 0.0, dark[k] if open[k] == 1 else 0.5))
+			var slab := 0.0
+			for g in layout.slabs:
+				slab = maxf(slab, 1.0 - Vector2(x - margin + 0.5 - g.x, y - margin + 0.5 - g.y).length() / g.z)
+			var green := 0.0
+			for g in layout.gardens:
+				green = maxf(green, 1.0 - Vector2(x - margin + 0.5 - g.x, y - margin + 0.5 - g.y).length() / (g.z * 1.5))
+			image.set_pixel(x, y, Color(0.0 if open[k] == 1 else 1.0, clampf(green * 1.4, 0.0, 1.0), clampf(slab * 1.5, 0.0, 1.0), dark[k] if open[k] == 1 else 0.5))
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(span.x, span.y * stretch)
 	plane.center_offset = Vector3(span.x * 0.5 - margin, 0.0, (span.y * 0.5 - margin) * stretch)
@@ -379,9 +449,13 @@ func _build_terrain(dungeon: Dungeon) -> void:
 	mat.set_shader_parameter("cells", ImageTexture.create_from_image(image))
 	mat.set_shader_parameter("area", Vector4(-margin, -margin * stretch, span.x, span.y * stretch))
 	mat.set_shader_parameter("noise", load(DIR + "tex/noise.png"))
+	mat.set_shader_parameter("cave_tint", Color(look.terrain.cave_tint))
 	mat.set_shader_parameter("floor_tint", Color(look.terrain.floor_tint))
 	mat.set_shader_parameter("soil_tint", Color(look.terrain.soil_tint))
-	for t: Array in [["floor_tex", "floor"], ["floor_nrm", "floor_n"], ["soil_tex", "soil"], ["soil_nrm", "soil_n"]]:
+	mat.set_shader_parameter("moss_tint", Color(look.terrain.moss_tint))
+	mat.set_shader_parameter("moss_tex", load("res://town/tex/grass.png"))
+	mat.set_shader_parameter("moss_nrm", load("res://town/tex/grass_n.png"))
+	for t: Array in [["cave_tex", "cave"], ["cave_nrm", "cave_n"], ["floor_tex", "floor"], ["floor_nrm", "floor_n"], ["soil_tex", "soil"], ["soil_nrm", "soil_n"]]:
 		mat.set_shader_parameter(t[0], load(DIR + "tex/%s.png" % t[1]))
 	_build_pools(layout, mat)
 	var ground := MeshInstance3D.new()
@@ -488,8 +562,10 @@ func _ruin_bays(dungeon: Dungeon) -> Dictionary:
 			break
 		var at: Vector2i = spots[(pick + n * 13) % spots.size()]
 		var mid := Vector3(at.x + 2.0, 0.0, at.y * stretch - 0.12)
-		_place("ruin_%d" % ((pick + n) % 2), mid)
-		_stand(look.props["eggs_b"], "eggs_b", mid + Vector3(0, 0.92, -0.02), 0.3, false, 1.0)       # 壁龛被蜘蛛占了
+		var ruin := (pick + n) % 4
+		_place("ruin_%d" % ruin, mid)
+		if ruin < 2:                               # 0、1 带壁龛；2 是蜘蛛浮雕，3 是封死的拱门
+			_stand(look.props["eggs_b"], "eggs_b", mid + Vector3(0, 0.92, -0.02), 0.3, false, 1.0)       # 壁龛被蜘蛛占了
 		for i in 4:
 			taken[at + Vector2i(i, -1)] = true
 		for i in range(spots.size() - 1, -1, -1):
@@ -520,7 +596,7 @@ func _build_cliffs(layout: Dungeon.CavernLayout.Layout, span: Vector2i, margin: 
 				if (above or beside) and dark[k] < 0.1 and rng.randf() < (0.55 if above else 0.3):
 					var side := -0.42 if x > 0 and open[k - 1] == 0 else 0.42
 					var at := Vector3(x + 0.5 - margin + (0.0 if above else side), 0.0, (y - margin + (0.05 if above else 0.5)) * stretch)
-					put.call("scree_%d" % rng.randi_range(0, 3), Basis(Vector3.UP, rng.randf_range(-0.3, 0.3) + (0.0 if above else PI * 0.5)).scaled(Vector3.ONE * rng.randf_range(0.7, 1.05)), at, 0.0)
+					put.call("scree_%d" % rng.randi_range(0, 7), Basis(Vector3.UP, rng.randf_range(-0.3, 0.3) + (0.0 if above else PI * 0.5)).scaled(Vector3.ONE * rng.randf_range(0.7, 1.05)), at, 0.0)
 				continue
 			gap += 1
 			var ring := steps[k]
@@ -542,7 +618,7 @@ func _build_cliffs(layout: Dungeon.CavernLayout.Layout, span: Vector2i, margin: 
 				pull = Vector2.ZERO
 			var dim := clampf(maxf(dark[k], (ring - 1) * 0.19), 0.0, 0.95)
 			if ring > 2:
-				put.call("cap_%d" % rng.randi_range(0, 2), Basis.from_scale(Vector3(rng.randf_range(0.8, 1.0), high, rng.randf_range(0.9, 1.1))),
+				put.call("cap_%d" % rng.randi_range(0, 4), Basis.from_scale(Vector3(rng.randf_range(0.8, 1.0), high, rng.randf_range(0.9, 1.1))),
 					Vector3(cell.x + 0.5, 0.0, (cell.y + 0.5) * stretch), dim)
 				continue
 			var kind: Array = ["hi", 5.2] if high > 3.4 else (["mid", 2.7] if high > 1.5 else ["low", 1.15])
@@ -558,7 +634,7 @@ func _build_cliffs(layout: Dungeon.CavernLayout.Layout, span: Vector2i, margin: 
 					continue
 				var at := Vector3(cell.x + 0.5 + pull.x + rng.randf_range(-0.14, 0.14), 0.0, (cell.y + 0.5 + half * (0.7 if bare >= 2 else 1.0) + pull.y) * stretch + rng.randf_range(-0.18, 0.12))
 				var lift := high * (rng.randf_range(0.92, 1.06))
-				put.call("%s_%d" % [kind[0], rng.randi_range(0, 3)],
+				put.call("%s_%d" % [kind[0], rng.randi_range(0, 7 if kind[0] == "hi" else 5)],
 					Basis(Vector3.UP, face + rng.randf_range(-0.28, 0.28)).scaled(Vector3(rng.randf_range(0.78, 0.92), lift / float(kind[1]), 0.86)), at, dim)
 	for part: String in sets:
 		var list: Array = sets[part]
@@ -584,7 +660,7 @@ func _add_prop(kind: String, at: Vector2, flip: bool, scale_by: float) -> void:
 		return
 	var phase := fposmod(at.x * 0.0137 + at.y * 0.0171, 1.0)
 	var names: Array = spec.tex
-	var tex_name := str(names[int(phase * 89.0) % names.size()])
+	var tex_name := _deal(names, phase)
 	if spec.get("flat", false):
 		# 平铺在真实地面上，转个角度：同一张蛛丝不会一眼看出是重复的
 		var side := float(spec.get("size", 4.5)) * scale_by
@@ -596,12 +672,25 @@ func _add_prop(kind: String, at: Vector2, flip: bool, scale_by: float) -> void:
 	if spec.has("hang"):
 		base += Vector3(0, float(spec.hang), 0.42)
 	var mi := _stand(spec, tex_name, base, phase, flip, 1.0)
+	if not spec.has("hang"):
+		_ground_blob(base, mi.scale.x * 1.15, maxf(0.55, mi.scale.x * 0.62))
 	if spec.get("corner", false):
 		mi.position.x += mi.scale.x * (-0.5 if flip else 0.5) + (0.2 if flip else -0.2)
 	if spec.get("tall", false):
 		talls.append({"node": mi, "at": at, "half": mi.scale.x * 0.30 * Dungeon.TILE_SIZE, "height": mi.scale.y * cos(pitch) * 0.95 * Dungeon.TILE_SIZE, "on": false})
 	if spec.has("light"):
 		_add_light(at, spec.light, phase)
+
+
+## 从几款里挑一款：先挑这间房用得最少的，一样少时按位置定，各房间起头的款式不同
+func _deal(names: Array, phase: float) -> String:
+	var least := 1 << 30
+	for name in names:
+		least = mini(least, int(_dealt.get(name, 0)))
+	var free := names.filter(func(name) -> bool: return int(_dealt.get(name, 0)) == least)
+	var pick := str(free[int(phase * 97.0) % free.size()])
+	_dealt[pick] = least + 1
+	return pick
 
 
 ## 竖着的像素面片：不缩放，纹素密度才与主角一致；at 为底边中点
@@ -653,6 +742,9 @@ static func _card_material(tex_name: String, spec: Dictionary) -> ShaderMaterial
 		for key: String in ["frames", "fps", "sway_px", "gain", "sat", "up_light"]:
 			if spec.has(key):
 				mat.set_shader_parameter(key, float(spec[key]))
+		if spec.has("bend"):
+			mat.set_shader_parameter("bend", float(spec.bend))
+			mat.set_meta("bend", true)
 		if spec.has("glow"):
 			mat.set_shader_parameter("glow", float(spec.glow[0]))
 			mat.set_shader_parameter("glow_color", Color(spec.glow[1]))
@@ -666,9 +758,10 @@ func _add_model(spec: Dictionary, at: Vector2, flip: bool, scale_by: float) -> v
 	var names: Array = spec.model
 	var yaw := (fposmod(phase * 7.3, 1.0) * 2.0 - 1.0) * float(spec.get("turn", 0.0)) + (PI if flip and names.size() > 1 else 0.0)
 	var grow := float(spec.get("size", 1.0)) * scale_by
-	var mi := _place(str(names[int(phase * 97.0) % names.size()]), world(at), yaw, grow)
+	var mi := _place(_deal(names, phase), world(at), yaw, grow)
+	var box := mi.mesh.get_aabb()
+	_ground_blob(world(at), box.size.x * grow * 1.35, box.size.z * grow * 1.45)
 	if spec.get("tall", false):
-		var box := mi.mesh.get_aabb()
 		talls.append({"node": mi, "at": at, "half": box.size.x * grow * 0.32 * Dungeon.TILE_SIZE,
 			"height": box.end.y * grow * cos(pitch) * Dungeon.TILE_SIZE, "on": false})
 	if spec.has("light"):
@@ -761,7 +854,7 @@ func _build_door(dungeon: Dungeon, direction: Vector2i) -> void:
 				continue                       # 崖壁在这里往外凸，幡会埋进石头
 			var at := world(mid - Vector2(direction) * 4.0) + Vector3(side * 2.55, 3.9, 1.25)
 			_place("bracket", at + Vector3(0, 0, 0.0))
-			var cloth := "banner_a" if side < 0.0 else "banner_b"
+			var cloth := _deal(look.props["banner"].tex, 0.3 if side < 0.0 else 0.6)
 			var tex: Texture2D = load(DIR + "flora/%s.png" % cloth)
 			_stand(look.props["banner"], cloth, at + Vector3(0, -tex.get_height() / TEXEL, 0.25), 0.2 + side * 0.17, false, 1.0)
 	var spec: Dictionary = look.props["seal"]
@@ -794,12 +887,334 @@ func update(dt: float, door_open: bool, hero: Vector2) -> void:
 	if _seal_open != goal:
 		_seal_open = move_toward(_seal_open, goal, dt / 0.7)
 		_apply_seals()
+	if _dof != null:                           # 焦平面落在主角胸口，前后连续变虚，与小镇相同
+		var focus := (world(hero, 0.9) - camera.position).dot(-camera.global_basis.z)
+		_dof.dof_blur_far_distance = focus + float(look.environment.dof.far_offset)
+		_dof.dof_blur_near_distance = maxf(1.0, focus - float(look.environment.dof.near_offset))
 	for pair in _eggs:
 		pair[1].visible = not pair[0].broken
 	_hero_light.position = world(hero, 1.7) + Vector3(0, 0, 1.2)
 	for f in _flicker:
 		var wave := sin(_clock * 9.0 + f.phase * 40.0) * 0.6 + sin(_clock * 23.0 + f.phase * 90.0) * 0.4
-		(f.node as OmniLight3D).light_energy = f.base * (1.0 + wave * f.amp)
+		(f.node as OmniLight3D).light_energy = f.base * (1.0 + wave * f.amp + f.boost)
+	_step_props(dt, hero)
+	_step_ripples(dt)
+
+
+# ---------------------------------------------------------------- 互动
+
+## 摆一件东西，并记住它带来的面片、灯和遮挡，挨刀时一起反应
+func _track(id: int, kind: String, at: Vector2, flip: bool, scale_by: float) -> void:
+	var from := _room.get_child_count()
+	var lamps := _flicker.size()
+	var glows := _lights.size()
+	var high := talls.size()
+	_add_prop(kind, at, flip, scale_by)
+	var nodes := _room.get_children().slice(from)
+	_props[id] = {"nodes": nodes, "rest": nodes.map(func(n: Node3D) -> Transform3D: return n.transform),
+		"lamps": _flicker.slice(lamps), "glows": _lights.slice(glows), "talls": talls.slice(high),
+		"spec": look.props[kind], "at": at, "pulse": 0.0, "push": 0.0, "cool": 0.0}
+
+
+func hit_fixture(f: Dungeon.Fixture, direction: Vector2) -> void:
+	if not _props.has(f.id):
+		return
+	var prop: Dictionary = _props[f.id]
+	prop.pulse = 1.0
+	prop.push = -1.0 if direction.x > 0.0 else 1.0
+	_burst(prop, direction, 1.0 if f.broken or f.hp == 0 else 0.45)
+	if f.broken:
+		_vanish(prop)
+
+
+func _vanish(prop: Dictionary) -> void:
+	for node: Node3D in prop.nodes:
+		node.visible = false
+	for glow: Dictionary in prop.glows:
+		glow.energy = 0.0
+	for t: Dictionary in prop.talls:
+		talls.erase(t)
+	prop.gone = true
+
+
+## 挨刀晃一下、灯光猛亮一下；荧光的东西有人走近时亮起、散出孢子
+func _step_props(dt: float, hero: Vector2) -> void:
+	for prop: Dictionary in _props.values():
+		if prop.has("gone"):
+			continue
+		if prop.cool > 0.0:
+			prop.cool -= dt
+		elif prop.spec.has("touch") and absf(prop.at.x - hero.x) < 30.0 and absf(prop.at.y - hero.y) < 16.0:
+			prop.cool = 2.6
+			prop.pulse = maxf(prop.pulse, 0.6)
+			_burst(prop, Vector2.ZERO, 0.6)
+		if prop.pulse <= 0.0:
+			continue
+		prop.pulse = maxf(0.0, prop.pulse - dt / 0.45)
+		for lamp: Dictionary in prop.lamps:
+			lamp.boost = 1.6 * prop.pulse
+		var tilt: float = sin(prop.pulse * 15.0) * prop.pulse * 0.10 * prop.push
+		for i in prop.nodes.size():
+			var node: Node3D = prop.nodes[i]
+			if node is OmniLight3D or prop.spec.get("flat", false):
+				continue
+			var rest: Transform3D = prop.rest[i]
+			node.transform = Transform3D(Basis(Vector3.BACK, tilt) * rest.basis, rest.origin)
+
+
+## 碎屑：落地的碎片、飘起的孢子和蛛丝、往上窜的火星
+func _burst(prop: Dictionary, direction: Vector2, amount: float) -> void:
+	if not prop.spec.has("debris"):
+		return
+	var spec: Array = prop.spec.debris
+	var style := str(spec[3]) if spec.size() > 3 else ""
+	var id := "debris_%s_%s" % [spec[0], spec[2]]
+	if not _shared.has(id):
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(spec[0]) * (1.0 if style == "" else 1.8)
+		if style != "":
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var box := BoxMesh.new()
+		box.size = Vector3(1.0, 0.8, 0.5) * float(spec[2])
+		box.material = mat
+		_shared[id] = box
+	var p := CPUParticles3D.new()
+	p.mesh = _shared[id]
+	p.one_shot = true
+	p.explosiveness = 0.95
+	p.amount = maxi(4, int(float(spec[1]) * amount))
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.28
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.3
+	p.direction = Vector3(direction.x, 1.1, direction.y)
+	var fade := Curve.new()
+	fade.add_point(Vector2(0, 1))
+	fade.add_point(Vector2(0.7, 0.9))
+	fade.add_point(Vector2(1, 0))
+	p.scale_amount_curve = fade
+	match style:
+		"float":
+			p.lifetime = 1.8
+			p.spread = 80.0
+			p.gravity = Vector3(0, 0.25, 0)
+			p.initial_velocity_min = 0.25
+			p.initial_velocity_max = 0.9
+			p.damping_min = 0.5
+			p.damping_max = 0.9
+		"ember":
+			p.lifetime = 1.1
+			p.spread = 28.0
+			p.gravity = Vector3(0, 0.6, 0)
+			p.initial_velocity_min = 1.2
+			p.initial_velocity_max = 3.4
+		_:
+			p.lifetime = 0.75
+			p.spread = 55.0
+			p.gravity = Vector3(0, -10.0, 0)
+			p.initial_velocity_min = 1.8
+			p.initial_velocity_max = 4.2
+	p.position = world(prop.at, 1.05 if style == "ember" else 0.4)
+	p.finished.connect(p.queue_free)
+	_room.add_child(p)
+	p.emitting = true
+
+
+## 在水洼里走动会一圈圈荡开涟漪；没人时偶尔有洞顶的水滴落下
+func _wade(who: int, at: Vector2) -> void:
+	var cell := (at - Dungeon.ORIGIN) / Dungeon.TILE_SIZE
+	for pool in _pools:
+		if ((cell - Vector2(pool.x, pool.y)) / Vector2(pool.z, pool.z * 0.6)).length() < 1.0:
+			if not _wet.has(who) or (_wet[who] as Vector2).distance_to(at) > 15.0:
+				_wet[who] = at
+				_ripple(world(at, 0.02), 1.5)
+			return
+	_wet.erase(who)
+
+
+func _ripple(at: Vector3, size: float) -> void:
+	if _ripples.size() < 14:
+		var mi := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2.ONE
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://cavern/ripple.gdshader")
+		mi.mesh = plane
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.set_meta("age", 1.0)
+		add_child(mi)
+		_ripples.append(mi)
+	var ring := _ripples[_ripple_next % _ripples.size()]
+	_ripple_next += 1
+	ring.position = at
+	ring.scale = Vector3(size, 1.0, size)
+	ring.set_meta("age", 0.0)
+
+
+func _step_ripples(dt: float) -> void:
+	_drip -= dt
+	if _drip <= 0.0 and not _pools.is_empty():
+		_drip = randf_range(0.5, 1.6)
+		var pool: Vector3 = _pools.pick_random()
+		var at := Vector2(pool.x, pool.y) + Vector2.from_angle(randf() * TAU) * randf() * pool.z * 0.5
+		_ripple(Vector3(at.x, 0.0, at.y * stretch), 1.0)
+	for ring in _ripples:
+		var age := minf(1.0, float(ring.get_meta("age")) + dt / 1.1)
+		ring.set_meta("age", age)
+		ring.visible = age < 1.0
+		ring.set_instance_shader_parameter("age", age)
+
+
+# ---------------------------------------------------------------- 前景：洞顶垂下来的东西
+
+## 钟乳石、树根和茧挂在离镜头很近的地方，跟着镜头横向循环；越近滑得越快，和远处的场景拉开纵深
+func _build_canopy() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261225
+	const ROCKS := ["stalag_a", "stalag_b", "stalag_h", "stalag_e", "stalag_f", "stalag_d", "stalag_c"]
+	for layer: Dictionary in look.canopy:
+		var stone := StandardMaterial3D.new()
+		stone.albedo_color = Color(layer.tint)
+		stone.roughness = 0.85
+		stone.emission_enabled = true              # 洞顶照不到光，垫一点底色才看得出石头的轮廓
+		stone.emission = Color(layer.tint) * 0.16
+		stone.rim_enabled = true
+		stone.rim = 0.7
+		var count := int(layer.count)
+		for i in count:
+			var length := rng.randf_range(float(layer.length[0]), float(layer.length[1]))
+			var mi := MeshInstance3D.new()
+			var sway := 0.0
+			if i % 5 == 3:                         # 每几根石头夹一截树根
+				mi.mesh = _kit()["dead_%d" % [3, 5, 0][i % 3]]
+			else:
+				mi.mesh = _kit()[ROCKS[(i * 3 + int(layer.distance)) % ROCKS.size()]]
+			mi.material_override = stone
+			var grow := length / mi.mesh.get_aabb().end.y
+			mi.scale = Vector3(grow * rng.randf_range(1.0, 1.5), grow, grow)
+			if i % 5 == 1:                          # 吊着的茧：绕着洞顶轻轻荡
+				mi.material_override = null
+				mi.mesh = _unit_quad()
+				mi.material_override = _card_material("cocoon_h", look.props["cocoon_hang"])
+				mi.scale = Vector3(length * 0.27, length, 1.0)
+				sway = 0.05
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.layers = 1 << (FRONT_LAYER - 1)
+			add_child(mi)
+			_hanging.append({"node": mi, "x": (i + rng.randf_range(-0.3, 0.3)) * float(layer.span) / count, "distance": float(layer.distance),
+				"span": float(layer.span), "length": length, "sway": sway, "scale": mi.scale, "turn": rng.randf_range(-0.12, 0.12), "card": i % 5 == 1})
+
+
+func _aim_canopy() -> void:
+	_front_camera.global_transform = camera.global_transform
+	var size := Vector2(get_viewport().get_visible_rect().size)
+	var want := Vector2i(get_viewport().size) / 2
+	if front_view.size != want:
+		front_view.size = want
+	var half := tan(deg_to_rad(camera.fov) * 0.5)
+	for h in _hanging:
+		var top: float = half * h.distance
+		var x := wrapf(h.x - camera.position.x, -h.span * 0.5, h.span * 0.5)
+		# 画面正上方要看得清打斗：越靠中间收得越短，两侧垂得长
+		var middle := 1.0 - smoothstep(0.35, 1.0, absf(x) / (top * size.x / size.y))
+		var y: float = top + h.length * 0.06 + middle * h.length * 0.45
+		var node: MeshInstance3D = h.node
+		var angle: float = h.turn + sin(_clock * 0.9 + h.x) * h.sway
+		var turn := Basis(Vector3.BACK, angle if h.card else PI + angle)
+		var at := Vector3(x, y - (h.length if h.card else 0.0), -h.distance)
+		node.global_transform = camera.global_transform * Transform3D(turn * Basis.from_scale(h.scale), at)
+
+
+## 角色画在画布上，三维灯光照不到：给每个角色配一个只投影、不显示的身体。bodies：[脚底, 半径（像素）, 身高（格）]
+func update_shades(bodies: Array) -> void:
+	while _shades.size() < bodies.size():
+		var mi := MeshInstance3D.new()
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		add_child(mi)
+		_shades.append(mi)
+	var walkers := PackedVector4Array()
+	for i in mini(8, bodies.size()):
+		var p := world(bodies[i][0])
+		walkers.append(Vector4(p.x, p.z, 0.45 + float(bodies[i][1]) / Dungeon.TILE_SIZE, 0.0))
+	walkers.resize(8)
+	for mat in _bendable:
+		mat.set_shader_parameter("walkers", walkers)
+	for i in bodies.size():
+		_wade(i, bodies[i][0])
+	for i in _shades.size():
+		var mi := _shades[i]
+		mi.visible = i < bodies.size()
+		if not mi.visible:
+			continue
+		var tall := float(bodies[i][2])
+		var wide := float(bodies[i][1]) / Dungeon.TILE_SIZE
+		var person := tall > wide * 2.0
+		mi.mesh = _shade_mesh(person)
+		mi.scale = Vector3(1, tall, 1) if person else Vector3(wide, tall, wide)
+		mi.position = world(bodies[i][0])
+
+
+## 人形：两腿、躯干、头；虫形：离地的扁圆身体加八条腿。高、半径都是 1，用时缩放
+static func _shade_mesh(person: bool) -> ArrayMesh:
+	var id := "shade_person" if person else "shade_bug"
+	if _shared.has(id):
+		return _shared[id]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var add := func(mesh: Mesh, at: Transform3D) -> void: st.append_from(mesh, 0, at)
+	var ball := SphereMesh.new()
+	ball.radial_segments = 12
+	ball.rings = 6
+	var rod := CylinderMesh.new()
+	rod.radial_segments = 6
+	rod.rings = 0
+	if person:
+		for s: float in [-1.0, 1.0]:
+			add.call(rod, Transform3D(Basis.from_scale(Vector3(0.18, 0.24, 0.18)), Vector3(s * 0.11, 0.22, 0)))
+			add.call(rod, Transform3D(Basis(Vector3.BACK, s * 0.28) * Basis.from_scale(Vector3(0.13, 0.17, 0.13)), Vector3(s * 0.27, 0.55, 0)))
+		add.call(ball, Transform3D(Basis.from_scale(Vector3(0.46, 0.40, 0.32)), Vector3(0, 0.56, 0)))
+		add.call(ball, Transform3D(Basis.from_scale(Vector3(0.40, 0.28, 0.40)), Vector3(0, 0.86, 0)))
+	else:
+		add.call(ball, Transform3D(Basis.from_scale(Vector3(1.25, 0.8, 1.05)), Vector3(0, 0.6, 0)))
+		for i in 8:
+			var a := (i + 0.5) * TAU / 8.0
+			var knee := Vector3(cos(a) * 0.95, 0.85, sin(a) * 0.8)
+			var foot := Vector3(cos(a) * 1.35, 0.0, sin(a) * 1.1)
+			for leg: Array in [[Vector3(0, 0.55, 0), knee], [knee, foot]]:
+				var along: Vector3 = leg[1] - leg[0]
+				var side := along.cross(Vector3(-sin(a), 0, cos(a))).normalized() * 0.16
+				add.call(rod, Transform3D(Basis(side, along * 0.5, side.cross(along).normalized() * 0.16), (leg[0] + leg[1]) * 0.5))
+	_shared[id] = st.commit()
+	return _shared[id]
+
+
+## 物件脚下的一圈接触暗影，与小镇主角脚下的相同：没有它，再清楚的投影也像浮着
+func _ground_blob(at: Vector3, wide: float, deep: float) -> void:
+	if not _shared.has("blob"):
+		var fade := Gradient.new()
+		fade.set_color(0, Color(0, 0, 0, 0.62))
+		fade.set_color(1, Color(0, 0, 0, 0))
+		var tex := GradientTexture2D.new()
+		tex.gradient = fade
+		tex.fill = GradientTexture2D.FILL_RADIAL
+		tex.fill_from = Vector2(0.5, 0.5)
+		tex.fill_to = Vector2(1.0, 0.5)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = tex
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.render_priority = -1                    # 垫在平铺的蛛丝下面
+		var quad := PlaneMesh.new()
+		quad.size = Vector2.ONE
+		quad.material = mat
+		_shared["blob"] = quad
+	var mi := MeshInstance3D.new()
+	mi.mesh = _shared["blob"]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.scale = Vector3(wide, 1.0, deep)
+	mi.position = at + Vector3(0, 0.025, 0)
+	_room.add_child(mi)
 
 
 ## 哪些高物正挡在角色前面：放进高物层，由 battlefield 半透明地盖在角色身上

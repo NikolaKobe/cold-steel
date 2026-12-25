@@ -14,6 +14,23 @@ uniform float glow = 0.0;
 uniform vec3 glow_color : source_color = vec3(1.0);
 instance uniform float phase = 0.0;
 instance uniform float mirror = 0.0;
+uniform float bend = 0.0;                 // 被人推弯的幅度（米）
+uniform vec4 walkers[8];                  // 附近的人和怪：世界 x、z、半径
+
+void vertex() {
+	if (bend > 0.0) {
+		vec3 foot = MODEL_MATRIX[3].xyz;
+		float push = 0.0;
+		for (int i = 0; i < 8; i++) {
+			vec2 d = (foot.xz - walkers[i].xy) * vec2(1.0, 0.45);
+			float near = clamp(1.0 - length(d) / max(walkers[i].z, 0.001), 0.0, 1.0) * step(0.01, walkers[i].z);
+			push += (d.x >= 0.0 ? 1.0 : -1.0) * near;
+		}
+		push = clamp(push, -1.0, 1.0);
+		VERTEX.x += push * bend * (1.0 - UV.y) / length(MODEL_MATRIX[0].xyz);
+		VERTEX.y *= 1.0 - 0.45 * abs(push) * min(1.0, bend * 2.4);
+	}
+}
 
 void fragment() {
 	vec2 sz = vec2(textureSize(tex, 0)) / vec2(frames, 1.0);

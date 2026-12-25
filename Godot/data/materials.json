@@ -119,6 +119,9 @@
       "sound_path": "",
       "pitch_min": 0.94,
       "pitch_max": 1.04
-    }
+    },
+    {"id": "clay", "name": "陶器", "armored": false, "stop_duration": 0.05, "shake_scale": 0.6, "spark_scale": 0.8, "spark_color": "#b98a6a", "spark_core_color": "#f0dcc4", "blood": false, "sound_key": "clay", "fallback_sound_key": "metal", "sound_path": "", "pitch_min": 1.25, "pitch_max": 1.45},
+    {"id": "silk", "name": "蛛丝", "armored": false, "stop_duration": 0.05, "shake_scale": 0.5, "spark_scale": 0.7, "spark_color": "#c9d3da", "spark_core_color": "#ffffff", "blood": false, "sound_key": "silk", "fallback_sound_key": "flesh", "sound_path": "", "pitch_min": 1.2, "pitch_max": 1.35},
+    {"id": "crystal", "name": "晶体", "armored": true, "stop_duration": 0.07, "shake_scale": 0.8, "spark_scale": 1.0, "spark_color": "#7fe4f2", "spark_core_color": "#f2ffff", "blood": false, "sound_key": "crystal", "fallback_sound_key": "metal", "sound_path": "", "pitch_min": 1.5, "pitch_max": 1.8}
   ]
 }

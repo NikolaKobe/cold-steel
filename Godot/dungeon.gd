@@ -77,6 +77,17 @@ class Egg:
 		egg.break_time = float(data.get("break_time", 0.0))
 		return egg
 
+## 能碰能砍的摆件。参数在 data/dungeon.json 的 cavern.fixtures；id 由格局决定，存档只记碎掉的 id
+class Fixture:
+	var id := 0
+	var kind := ""
+	var pos := Vector2.ZERO
+	var radius := 14.0
+	var hp := 1                          ## 0 = 砍不坏，只有反应
+	var area := Rect2i()                 ## 挡路的摆件占的格子，碎了就能走
+	var broken := false
+	var spec: Dictionary
+
 class Room:
 	var cell: Vector2i
 	var size := SIZE
@@ -91,6 +102,7 @@ class Room:
 	var eggs: Array[Egg] = []
 	var eggs_rolled := false
 	var variant := 0
+	var broken_fixtures: Array[int] = []
 
 	func _init(location: Vector2i, room_kind: int) -> void:
 		cell = location
@@ -134,6 +146,7 @@ class Room:
 			"eggs": eggs_out,
 			"eggs_rolled": eggs_rolled,
 			"variant": variant,
+			"broken_fixtures": broken_fixtures.duplicate(),
 		}
 
 	static func from_save_dict(data: Dictionary) -> Room:
@@ -152,6 +165,10 @@ class Room:
 		room.spawned = bool(data.get("spawned", false))
 		room.eggs_rolled = bool(data.get("eggs_rolled", false))
 		room.variant = int(data.get("variant", 0))
+		var broken_raw = data.get("broken_fixtures", [])
+		if typeof(broken_raw) == TYPE_ARRAY:
+			for raw_id in broken_raw:
+				room.broken_fixtures.append(int(raw_id))
 		var pickups_raw = data.get("pickups", [])
 		if typeof(pickups_raw) == TYPE_ARRAY:
 			for raw_p in pickups_raw:
@@ -196,6 +213,7 @@ var forced_start_theme := -1
 var map_seed := 0
 var size := SIZE                         ## 当前房间的格数
 var layout: CavernLayout.Layout = null   ## 当前房间的洞窟格局；单屏房间为 null
+var fixtures: Array[Fixture] = []        ## 当前房间能碰能砍的摆件
 var _layouts := {}
 var _flow := PackedInt32Array()          ## 每格到玩家的步数，怪物绕路用
 var _flow_goal := Vector2i(-1, -1)
@@ -445,11 +463,13 @@ func enter(room_index: int) -> void:
 				_set_tile(cell, Tile.DOOR)
 
 	var room := rooms[index]
+	fixtures.clear()
 	if layout != null:
 		room.obstacles.clear()
 		for ob in layout.obstacles:
 			room.obstacles.append(Obstacle.new(ob.area, 0))
 			_fill(ob.area, Tile.WALL)
+		_build_fixtures(room)
 	elif theme == 1:
 		# 蛛巢的卵由 _ensure_eggs 决定摆几个、摆哪里
 		room.obstacles.clear()
@@ -479,6 +499,31 @@ func _broken_egg_at(room: Room, area: Rect2i) -> bool:
 		if egg.area == area and egg.broken:
 			return true
 	return false
+
+func _build_fixtures(room: Room) -> void:
+	var table: Dictionary = Data.theme_cavern(theme).fixtures
+	for i in layout.obstacles.size():
+		var ob := layout.obstacles[i]
+		if table.has(ob.kind):
+			_add_fixture(room, table[ob.kind], i, ob.kind, (Vector2(ob.area.position) + Vector2(ob.area.size) * 0.5), ob.area)
+	for i in layout.decor.size():
+		var item := layout.decor[i]
+		if table.has(item.kind):
+			_add_fixture(room, table[item.kind], 1000 + i, item.kind, item.pos, Rect2i())
+
+func _add_fixture(room: Room, spec: Dictionary, id: int, kind: String, at: Vector2, area: Rect2i) -> void:
+	var f := Fixture.new()
+	f.id = id
+	f.kind = kind
+	f.pos = ORIGIN + at * TILE_SIZE
+	f.radius = float(spec.radius)
+	f.hp = int(spec.hp)
+	f.area = area
+	f.spec = spec
+	f.broken = id in room.broken_fixtures
+	if f.broken and area.size.x > 0:
+		_fill(area, Tile.FLOOR)
+	fixtures.append(f)
 
 func open_area(area: Rect2i) -> void:
 	_fill(area, Tile.FLOOR)

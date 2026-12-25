@@ -74,7 +74,7 @@ func _test() -> void:
 	_check(Data.enemies().size() == 9, "Expected 9 enemies in enemies.json")
 	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
-	_check(Data.materials().size() == 7, "Expected 7 materials in materials.json")
+	_check(Data.materials().size() == 10, "Expected 10 materials in materials.json")
 	_check(Data.boss_variants().size() == 3, "Expected 3 boss variants in enemies.json")
 	_check(Data.spawn_pool().size() == 11, "Expected 11 entries in spawn_pool")
 	_check(Data.spawn_pool().has(Run.EnemyType.SKELETON), "Skeleton must be included in spawn_pool")

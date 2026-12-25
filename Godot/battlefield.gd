@@ -208,6 +208,8 @@ var view_focus := Vector2.ZERO        ## 镜头对准的地图位置
 var _view_revision := -1
 var _over := Node2D.new()             ## 高物层：半透明地盖在被挡住的角色上
 var _over_alpha := 0.0
+var _front := ColorRect.new()         ## 洞顶垂挂的前景：盖在角色上、后期之下
+var _post := ColorRect.new()          ## 移轴、暗角、色散、颗粒：盖在场景和角色上、界面之下
 var _entity_mat := ShaderMaterial.new()
 var _base := Transform2D.IDENTITY     ## 当前正在画的东西的透视，见 plant()
 const SCREEN_CENTER := Vector2(480, 300)
@@ -232,6 +234,18 @@ func _ready() -> void:
 	_over.visible = false
 	_over.draw.connect(_draw_over)
 	add_child(_over)
+	_front.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_front.visible = false
+	var front_mat := ShaderMaterial.new()
+	front_mat.shader = preload("res://cavern/front.gdshader")
+	_front.material = front_mat
+	add_child(_front)
+	_post.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_post.visible = false
+	var post_mat := ShaderMaterial.new()
+	post_mat.shader = preload("res://shaders/hub_tilt_shift.gdshader")
+	_post.material = post_mat
+	add_child(_post)
 
 # ---------------------------------------------------------------- HD-2D 大房间
 
@@ -246,9 +260,19 @@ func _sync_cavern(dt: float) -> void:
 		cavern = Cavern.new()
 		add_child(cavern)
 		_view_revision = -1
+		run.fixture_hit.connect(cavern.hit_fixture)
+		(_front.material as ShaderMaterial).set_shader_parameter("front", cavern.front_view.get_texture())
+		_front.visible = true
 		material = _entity_mat
 		katana.use_parent_material = true
 		background.visible = false
+		var post: Dictionary = cavern.look.post
+		for key: String in post:
+			if not key.begins_with("_") and key != "canvas_radius_px":
+				(_post.material as ShaderMaterial).set_shader_parameter(key, post[key])
+		if cavern.fplus:                     # 场景已有相机景深，这里只补画布上的角色
+			(_post.material as ShaderMaterial).set_shader_parameter("max_radius_px", post.canvas_radius_px)
+		_post.visible = true
 	var goal := cavern.camera_goal(run.player.pos, run.dungeon.bounds(), get_viewport_rect().size)
 	if _view_revision != run.room_revision:
 		_view_revision = run.room_revision
@@ -256,6 +280,13 @@ func _sync_cavern(dt: float) -> void:
 		view_focus = goal
 	view_focus = view_focus.lerp(goal, 1.0 - exp(-float(cavern.look.camera.follow) * dt))
 	cavern.update(dt, run.dungeon.door_open, run.player.pos)
+	var bodies := []
+	if run.player.hp > 0.0 and run.smoke_opacity() > 0.5:
+		bodies.append([run.player.pos, 9.0, 1.55])
+	for enemy in run.enemies:
+		if enemy.hp > 0.0:
+			bodies.append([enemy.pos + Vector2(0, enemy.radius * 0.3), enemy.radius, 1.5 if enemy.ai == "soldier" else enemy.radius / Dungeon.TILE_SIZE * 1.5])
+	cavern.update_shades(bodies)
 
 func drop_cavern() -> void:
 	if cavern == null:
@@ -269,6 +300,8 @@ func drop_cavern() -> void:
 	katana.use_parent_material = false
 	background.visible = true
 	_over.visible = false
+	_post.visible = false
+	_front.visible = false
 	_over_alpha = 0.0
 	position = Vector2.ZERO
 
@@ -295,6 +328,12 @@ func place(shake: Vector2) -> void:
 	_entity_mat.set_shader_parameter("lights", spots)
 	_entity_mat.set_shader_parameter("light_colors", colors)
 	_refresh_over()
+	_post.size = get_viewport_rect().size
+	_post.position = -(origin + position)
+	_front.size = _post.size
+	_front.position = _post.position
+	# 清晰带跟着主角走：镜头停在房间边上时，主角也不会虚
+	(_post.material as ShaderMaterial).set_shader_parameter("focus_center", clampf((to_screen(run.player.pos).y + origin.y - 20.0) / _post.size.y, 0.0, 1.0))
 
 static func _rgb(c: Color) -> Vector3:
 	return Vector3(c.r, c.g, c.b)
