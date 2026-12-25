@@ -45,12 +45,14 @@ func _test() -> void:
 	_check(Data.validate().is_empty(), "Data must validate: %s" % [Data.validate()])
 	var rooms := 0
 	var shapes := {}
+	var fills := {}                              ## 外形 → 地面占外框的几成 [最少, 最多]
 	var ratio := {"fight": [9.0, 0.0], "boss": [9.0, 0.0], "small": [9.0, 0.0]}
 	for seed_value in range(1, 61):
 		var run := Run.new()
 		run.meta.persist = false
 		run.start(seed_value)
 		var d := run.dungeon
+		var here := {}
 		for i in d.rooms.size():
 			d.door_open = true
 			run._enter_room(i, d.center(i))
@@ -59,7 +61,17 @@ func _test() -> void:
 			var tag := "seed %d room %d" % [seed_value, i]
 			var layout := d.layout
 			_check(layout != null, tag + " must be a cavern room")
-			shapes[layout.shape] = true
+			shapes[layout.shape] = int(shapes.get(layout.shape, 0)) + 1
+			_check(not here.has(layout.shape), tag + " repeats shape %s on the same floor" % layout.shape)
+			here[layout.shape] = true
+			var fill := layout.floor_cells / float(layout.size.x * layout.size.y)
+			var span: Array = fills.get(layout.shape, [1.0, 0.0])
+			fills[layout.shape] = [minf(span[0], fill), maxf(span[1], fill)]
+			if layout.shape == "ring":
+				_check(not layout.open(layout.size / 2), tag + " ring must have rock in the middle")
+			for direction: Vector2i in Dungeon.DIRECTIONS:
+				if d.neighbor_in(direction) >= 0:
+					_check(layout.open(d._door_cells(direction)[0]), tag + " door must join the floor")
 			var role := d._room_role(d.rooms[i])
 			var k := layout.floor_cells / OLD_FLOOR
 			ratio[role] = [minf(ratio[role][0], k), maxf(ratio[role][1], k)]
@@ -87,7 +99,11 @@ func _test() -> void:
 					var big := _reach(d, enemy.radius)
 					_check(big.size() > layout.floor_cells * 0.35, tag + " boss is boxed in: %d of %d" % [big.size(), layout.floor_cells])
 			_check(d.rooms[i].obstacles.size() + d.rooms[i].eggs.size() + layout.decor.size() + run.enemies.size() >= layout.floor_cells / 14, tag + " looks empty")
-	_check(shapes.size() == 5, "All shapes should appear, got %s" % [shapes.keys()])
+	print("shapes ", shapes)
+	print("fill ", fills)
+	for shape: String in ["cross", "ring", "twin", "gallery"]:
+		_check(fills[shape][1] < 0.60, "%s must be carved deep enough to read: %s" % [shape, fills[shape]])
+	_check(shapes.size() == 8, "All shapes should appear, got %s" % [shapes.keys()])
 	_test_repeat()
 	_test_wake_and_chase()
 	_test_saves()
@@ -156,9 +172,30 @@ func _test_saves() -> void:
 	var back := Dungeon.new()
 	_check(back.from_save_dict(saved), "Cavern save must load")
 	_check(back.size == run.dungeon.size and back.tiles == run.dungeon.tiles and back.layout.decor == run.dungeon.layout.decor, "Cavern save must restore the same room")
+	# 旧格局的存档：地形按新规则重算，人和怪不能陷在岩壁里
+	run.save_crash_snapshot()
+	var crash: Dictionary = JSON.parse_string(JSON.stringify(run.meta.crash_run))
+	crash.dungeon.erase("cavern_version")
+	var rock := Vector2(run.dungeon.ORIGIN) + Vector2(0.5, 0.5) * Dungeon.TILE_SIZE
+	var moved := Run.new()
+	moved.meta.persist = false
+	moved.meta.crash_run = crash
+	for raw: Dictionary in crash.enemies:
+		raw.asleep = true
+	_check(moved.restore_from_crash_save(), "Old layout save must load")
+	moved.player.pos = rock
+	crash.player = moved.player.to_save_dict()
+	var again := Run.new()
+	again.meta.persist = false
+	again.meta.crash_run = crash
+	_check(again.restore_from_crash_save() and again.dungeon.relaid and not again.dungeon.blocks_circle(again.player.pos, 4.0), "Player must be moved out of rock")
+	_check(again.dungeon.tiles == run.dungeon.tiles, "Old layout save must be rebuilt")
+	for enemy in again.enemies:
+		_check(not again.dungeon.blocks_circle(enemy.pos, 4.0), "Enemies must be moved out of rock")
 	# 旧存档：房间没有 size，仍是 21×12
 	for room: Dictionary in saved.rooms:
 		room.erase("size")
+		room.eggs = []                             # 小房间的旧存档里不会有大房间坐标的卵
 	saved.tiles = ""
 	var old := Dungeon.new()
 	_check(old.from_save_dict(saved) and old.size == Dungeon.SIZE and old.layout == null and not old.blocks_circle(Dungeon.START, 12.0), "Old saves must keep the single-screen room")

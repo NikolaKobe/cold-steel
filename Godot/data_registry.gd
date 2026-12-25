@@ -601,6 +601,9 @@ static func _check_cavern(id: String, raw: Dictionary) -> Dictionary:
 		for key: String in ["width", "height", "floor", "clear", "mounds", "pools"]:
 			if (spec.get(key, []) as Array).size() != 2:
 				_errors.append("Cavern '%s' room '%s' needs a [min, max] %s" % [id, role, key])
+	for shape: String in preload("res://cavern_layout.gd").SHAPES:
+		if (raw.get("shapes", {}).get(shape, {}).get("grow", []) as Array).size() != 2:
+			_errors.append("Cavern '%s' shape '%s' needs grow [width, height]" % [id, shape])
 	var kinds: Array = ["brazier", "web_corner", "web_floor", "banner", "seal", "eggs_b"]
 	for group: String in ["solid", "edge", "wall", "ground"]:
 		var table: Dictionary = raw.get("props", {}).get(group, {})
