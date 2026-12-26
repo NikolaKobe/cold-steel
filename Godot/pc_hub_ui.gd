@@ -856,6 +856,8 @@ func _current_items() -> Array[Dictionary]:
 			match sub_index:
 				0:
 					for e: Dictionary in Data.enemies():
+						if e.draft:                  # 还没进游戏的不列
+							continue
 						out.append({
 							"kind": "enemy",
 							"title": str(e.name),

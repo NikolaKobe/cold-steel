@@ -10,6 +10,7 @@ const DIR := "res://cavern/"
 const TEXEL := 32.0                              ## 2D 面片的纹素/格，与主角一致
 const FIRE: Shader = preload("res://town/fire.gdshader")
 const WATER: Shader = preload("res://town/river.gdshader")
+const TALL_LEAST := 26.0                         ## 画面上高过这么多像素的摆件都会挡住身后的角色
 const TALL_LAYER := 2                            ## 会挡住角色的高物额外画一遍用的渲染层
 const FRONT_LAYER := 3                           ## 画面最前面的洞顶垂挂物
 const DESIGN_HEIGHT := 600.0
@@ -763,8 +764,8 @@ func _add_prop(kind: String, at: Vector2, flip: bool, scale_by: float) -> void:
 		_ground_blob(base, mi.scale.x * 1.15, maxf(0.55, mi.scale.x * 0.62))
 	if spec.get("corner", false):
 		mi.position.x += mi.scale.x * (-0.5 if flip else 0.5) + (0.2 if flip else -0.2)
-	if spec.get("tall", false):
-		talls.append({"node": mi, "at": at, "half": mi.scale.x * 0.30 * Dungeon.TILE_SIZE, "height": mi.scale.y * cos(pitch) * 0.95 * Dungeon.TILE_SIZE, "on": false})
+	if not spec.has("hang") and not spec.has("web"):
+		_add_tall(mi, at, mi.scale.x * 0.30, mi.scale.y * 0.95)
 	if spec.has("light"):
 		_add_light(at, spec.light, phase)
 
@@ -848,13 +849,18 @@ func _add_model(spec: Dictionary, at: Vector2, flip: bool, scale_by: float) -> v
 	var mi := _place(_deal(names, phase), world(at), yaw, grow)
 	var box := mi.mesh.get_aabb()
 	_ground_blob(world(at), box.size.x * grow * 1.35, box.size.z * grow * 1.45)
-	if spec.get("tall", false):
-		talls.append({"node": mi, "at": at, "half": box.size.x * grow * 0.32 * Dungeon.TILE_SIZE,
-			"height": box.end.y * grow * cos(pitch) * Dungeon.TILE_SIZE, "on": false})
+	_add_tall(mi, at, box.size.x * grow * 0.32, box.end.y * grow)
 	if spec.has("light"):
 		_add_light(at, spec.light, phase)
 	for f: Array in spec.get("flames", []):
 		_add_fire(mi.transform * Vector3(f[0], f[1], f[2]), float(f[3]), fposmod(phase + float(f[0]) * 0.37 + float(f[2]) * 0.71, 1.0))
+
+
+## 半宽和高以格为单位
+func _add_tall(mi: MeshInstance3D, at: Vector2, half: float, height: float) -> void:
+	var rise := height * cos(pitch) * Dungeon.TILE_SIZE
+	if rise >= TALL_LEAST:
+		talls.append({"node": mi, "at": at, "half": half * Dungeon.TILE_SIZE, "height": rise, "on": false})
 
 
 func _place(part: String, at: Vector3, yaw := 0.0, grow := 1.0) -> MeshInstance3D:
@@ -1233,7 +1239,7 @@ func update_shades(bodies: Array) -> void:
 		_wade(i, bodies[i][0])
 	for i in _shades.size():
 		var mi := _shades[i]
-		mi.visible = i < bodies.size()
+		mi.visible = i < bodies.size() and float(bodies[i][2]) > 0.0
 		if not mi.visible:
 			continue
 		var tall := float(bodies[i][2])
@@ -1306,29 +1312,45 @@ func _ground_blob(at: Vector3, wide: float, deep: float) -> void:
 	_room.add_child(mi)
 
 
-## 哪些高物正挡在角色前面：放进高物层，由 battlefield 半透明地盖在角色身上
-func update_occluders(hero: Vector2, others: Array[Vector2]) -> bool:
-	var any := false
+## 开关每件高物的单独渲染层。hero 和 others 被挡住时整层半透明地盖上去，返回要不要盖；
+## masked 是 [位置, 半宽]，它们自己在着色器里按这一层挖掉被挡住的部分，见 covers()
+func update_occluders(hero: Vector2, others: Array[Vector2], masked: Array) -> bool:
+	var veil := false
+	var blocked := false                               # 玩家正站在某件前面时不盖，免得反过来把玩家遮住
 	for t in talls:
-		var on := _behind(t, hero)
-		if not on:
-			for p in others:
-				if _behind(t, p):
-					on = true
-					break
-			# 玩家正站在它前面时不盖，免得反过来把玩家遮住
-			if on and absf(hero.x - t.at.x) < t.half + 22.0 and hero.y >= t.at.y and hero.y - t.at.y < 60.0:
-				on = false
+		var hides_hero := _behind(t, hero, 14.0)
+		var hides_other := others.any(func(p: Vector2) -> bool: return _behind(t, p, 14.0))
+		var on: bool = hides_hero or hides_other or masked.any(func(m: Array) -> bool: return _behind(t, m[0], m[1]))
+		veil = veil or hides_hero or hides_other
+		blocked = blocked or (on and _before(t, hero, 22.0))
 		if on != t.on:
 			t.on = on
 			(t.node as MeshInstance3D).set_layer_mask_value(TALL_LAYER, on)
-		any = any or on
-	return any
+	return veil and not blocked
 
 
-func _behind(t: Dictionary, p: Vector2) -> bool:
+func any_occluder() -> bool:
+	return talls.any(func(t: Dictionary) -> bool: return t.on)
+
+
+## 站在 p、半宽 wide 的东西要不要被高物层挖掉一块；它同时站在另一件前面时不挖
+func covers(p: Vector2, wide: float) -> bool:
+	var out := false
+	for t in talls:
+		if t.on:
+			if _before(t, p, wide):
+				return false
+			out = out or _behind(t, p, wide)
+	return out
+
+
+func _behind(t: Dictionary, p: Vector2, wide: float) -> bool:
 	var ahead: float = t.at.y - p.y
-	return ahead > 0.0 and ahead < t.height and absf(p.x - t.at.x) < t.half + 14.0
+	return ahead > 0.0 and ahead < t.height and absf(p.x - t.at.x) < t.half + wide
+
+
+func _before(t: Dictionary, p: Vector2, wide: float) -> bool:
+	return p.y >= t.at.y and p.y - t.at.y < 60.0 and absf(p.x - t.at.x) < t.half + wide
 
 
 ## 离画面近的灯，给角色画布染色：[位置半径强度, 颜色]，位置为地图像素

@@ -41,6 +41,15 @@ static var _meta_settle: Dictionary = {}
 
 static var _hub_city: Dictionary = {}
 static var _town_sky: Dictionary = {}
+static var _spider_rig: Dictionary = {}
+static var _combat_fx: Dictionary = {}
+static var _combat_sounds: Dictionary = {}
+static var _hero_sounds_cfg: Dictionary = {}
+static var _hero_sounds: Array[Dictionary] = []
+static var _hero_sounds_by_id: Dictionary = {}
+static var _hero_move_sounds: Dictionary = {}
+static var _spider_kinds: Dictionary = {}
+static var _ailments: Dictionary = {}
 
 
 static func reload() -> void:
@@ -184,6 +193,29 @@ static func spawn_pool() -> Array[int]:
 	return _spawn_pool
 
 
+## 主角身上的持续状态：减速、定身、灼烧、中毒
+static func ailment(id: String) -> Dictionary:
+	_ensure_loaded()
+	return _ailments[id]
+
+
+static func has_ailment(id: String) -> bool:
+	_ensure_loaded()
+	return _ailments.has(id)
+
+
+## 这个主题自己的刷怪表 [{enemy, weight, max, cost}]；空的用公共的 spawn_pool
+static func theme_spawns(index: int) -> Array:
+	_ensure_loaded()
+	return _themes[index]["spawns"] if index >= 0 and index < _themes.size() else []
+
+
+## 每间房的刷怪名额 (最少, 最多)；没写的主题是零
+static func theme_spawn_budget(index: int) -> Vector2:
+	_ensure_loaded()
+	return _themes[index]["spawn_budget"] if index >= 0 and index < _themes.size() else Vector2.ZERO
+
+
 static func boss_variants() -> Array[Dictionary]:
 	_ensure_loaded()
 	return _boss_variants
@@ -254,6 +286,20 @@ static func material(id: String) -> Dictionary:
 	return _materials[0] if not _materials.is_empty() else {}
 
 
+## 这种材质的受击声文件；有几个变体时 sound_path 里的 %d 依次换成 1、2……
+static func material_sounds(mat: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	var path := str(mat.get("sound_path", ""))
+	if path.is_empty():
+		return out
+	if not "%d" in path:
+		out.append(path)
+		return out
+	for take in range(1, int(mat.get("sound_takes", 1)) + 1):
+		out.append(path % take)
+	return out
+
+
 static func default_material_id() -> String:
 	_ensure_loaded()
 	return _default_material
@@ -315,6 +361,76 @@ static func town_sky() -> Dictionary:
 	return _town_sky
 
 
+## 一个战斗特效的序列帧数据（combat_fx.json），图集是 combat_fx/<id>.png
+static func combat_fx(id: String) -> Dictionary:
+	_ensure_loaded()
+	return _combat_fx[id]
+
+
+## 一个战斗特效配的几层声音（combat_sounds.json），没配的是空的
+static func combat_sounds(id: String) -> Array:
+	_ensure_loaded()
+	return _combat_sounds.get(id, [])
+
+
+static func hero_sounds_config() -> Dictionary:
+	_ensure_loaded()
+	return _hero_sounds_cfg
+
+
+static func hero_sounds() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _hero_sounds
+
+
+static func hero_sound(id: String) -> Dictionary:
+	_ensure_loaded()
+	return _hero_sounds_by_id.get(id, {})
+
+
+static func hero_move_cue(move_id: String) -> Dictionary:
+	_ensure_loaded()
+	var raw: Variant = _hero_move_sounds.get(move_id, {})
+	if raw is Dictionary:
+		return {"sound": str(raw.get("sound", "")), "at": float(raw.get("at", 0.0))}
+	return {"sound": str(raw), "at": 0.0}
+
+
+static func hero_move_sound(move_id: String) -> String:
+	return str(hero_move_cue(move_id).sound)
+
+
+static func hero_sound_paths(spec: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	var path := str(spec.get("path", ""))
+	if path.is_empty():
+		return out
+	var takes := maxi(1, int(spec.get("takes", 1)))
+	if not path.contains("%d"):
+		out.append(path)
+		return out
+	for take in range(1, takes + 1):
+		out.append(path % take)
+	return out
+
+
+static func combat_fx_ids() -> Array:
+	_ensure_loaded()
+	return _combat_fx.keys()
+
+
+## 蜘蛛小怪的 2D 公共骨架、远程弹和种类表（spider_rig.json），原样返回，只做校验
+static func spider_rig() -> Dictionary:
+	_ensure_loaded()
+	return _spider_rig
+
+
+## 某一种蜘蛛合并了自己差异之后的完整骨架，另带 name、scale、actions、shot、fx
+static func spider_kind(id: String) -> Dictionary:
+	_ensure_loaded()
+	return _spider_kinds[id]
+
+
 static func _ensure_loaded() -> void:
 	if _loaded:
 		return
@@ -331,6 +447,11 @@ static func _ensure_loaded() -> void:
 	_load_meta()
 	_load_hub_city()
 	_load_town_sky()
+	_load_combat_fx()
+	_load_combat_sounds()
+	_load_hero_sounds()
+	_load_spider_rig()
+	_check_spiders()
 	for err in _errors:
 		push_error("DataRegistry: " + err)
 
@@ -493,6 +614,68 @@ static func _load_treasures() -> void:
 		_treasures.append(entry)
 
 
+## 蜘蛛的打法，补上没写的项。含义见 data/README.md
+static func _make_spider(raw: Dictionary) -> Dictionary:
+	var out := {"skin": "", "near": 0.0, "far": 0.0, "strafe": 0.0, "retreat": 0.0, "turn": 540.0, "rush": 1.0, "burst": {}}
+	out.merge(raw, true)
+	out.attacks = []
+	for source: Dictionary in raw.get("attacks", []):
+		var attack := {"act": "", "range": [0.0, 0.0], "cooldown": 1.0, "recover": 0.0, "damage": 1.0, "aim_degrees": 180.0, "when": "", "unless": "", "ailment": "",
+			"dash": 0.0, "reach": 0.0, "arc_degrees": 360.0, "turn": 0.0, "shot": "", "flight": 0.0, "lob": false, "pool": {}, "hold": 0.0, "tick": 0.0,
+			"ahead": 0.0, "radius": 0.0}
+		attack.merge(source, true)
+		if not attack.pool.is_empty():
+			var pool := {"fx": "", "radius": 0.0, "seconds": 0.0, "hold": 0.0, "most": 999}
+			pool.merge(attack.pool, true)
+			attack.pool = pool
+		out.attacks.append(attack)
+	return out
+
+
+## 打法里提到的皮肤、动作、弹体、特效、状态都要存在（骨架数据最后才读，所以单独查）
+static func _check_spiders() -> void:
+	for id: String in _ailments:
+		var spec: Dictionary = _ailments[id]
+		if spec.fx != "":
+			_check_fx("Ailment '%s'" % id, spec, ["fx"], [])
+		if spec.seconds <= 0.0 or (spec.damage > 0.0 and spec.interval <= 0.0):
+			_errors.append("Ailment '%s' needs seconds, and an interval if it hurts" % id)
+		if spec.again != "" and not _ailments.has(spec.again):
+			_errors.append("Ailment '%s' turns into unknown '%s'" % [id, spec.again])
+	for enemy in _enemies:
+		if not enemy.has("spider"):
+			continue
+		var at := "Enemy '%s'" % enemy.id
+		var spider: Dictionary = enemy.spider
+		if not _spider_kinds.has(spider.skin):
+			_errors.append("%s has unknown spider skin '%s'" % [at, spider.skin])
+			continue
+		var kind: Dictionary = _spider_kinds[spider.skin]
+		if spider.attacks.is_empty():
+			_errors.append("%s has no attacks" % at)
+		var used: Array = [spider.burst.get("ailment", "")]
+		if not spider.burst.is_empty():
+			_check_fx(at + " burst", spider.burst, ["fx"], [])
+		for attack: Dictionary in spider.attacks:
+			used.append_array([attack.ailment, attack.when, attack.unless])
+			if not attack.pool.is_empty():
+				_check_fx(at + " pool", attack.pool, ["fx"], [])
+				if attack.pool.radius <= 0.0 or attack.pool.seconds <= 0.0:
+					_errors.append("%s pool needs a radius and seconds" % at)
+			for action: String in [attack.act + "_windup", attack.act]:
+				if not action in kind.actions:
+					_errors.append("%s cannot '%s'" % [at, action])
+			if attack.act == "spit" and not _spider_rig.get("shots", {}).has(attack.shot):
+				_errors.append("%s spits unknown shot '%s'" % [at, attack.shot])
+			if attack.range.size() != 2 or attack.range[1] <= attack.range[0]:
+				_errors.append("%s attack '%s' needs a range [near, far]" % [at, attack.act])
+			if attack.hold > 0.0 and attack.tick <= 0.0:
+				_errors.append("%s attack '%s' needs a tick" % [at, attack.act])
+		for id: String in used:
+			if id != "" and not _ailments.has(id):
+				_errors.append("%s references unknown ailment '%s'" % [at, id])
+
+
 static func _load_enemies() -> void:
 	_enemies.clear()
 	_enemies_by_id.clear()
@@ -506,6 +689,12 @@ static func _load_enemies() -> void:
 		"damage_per_depth": float(scaling.get("damage_per_depth", 0.12)),
 		"damage_cap": float(scaling.get("damage_cap", 1.5)),
 	}
+	_ailments.clear()
+	for raw: Dictionary in root.get("ailments", []):
+		_ailments[str(raw.get("id", ""))] = {"id": str(raw.get("id", "")), "name": str(raw.get("name", "")), "color": Color(str(raw.get("color", "#ffffff"))),
+			"seconds": float(raw.get("seconds", 0.0)), "interval": float(raw.get("interval", 0.0)), "damage": float(raw.get("damage", 0.0)),
+			"move": float(raw.get("move", 1.0)), "again": str(raw.get("again", "")), "resist": float(raw.get("resist", 0.0)),
+			"fx": str(raw.get("fx", "")), "fade": float(raw.get("fade", 1.0)), "dash_frees": bool(raw.get("dash_frees", false)), "hit_frees": bool(raw.get("hit_frees", false))}
 	var raw_list: Array = root.get("enemies", [])
 	for i in raw_list.size():
 		var raw: Dictionary = raw_list[i]
@@ -528,11 +717,36 @@ static func _load_enemies() -> void:
 			"push_factor": float(raw.get("push_factor", 1.0)),
 			"sides": int(raw.get("sides", 5)),
 			"ai": str(raw.get("ai", "chaser")),
+			"draft": bool(raw.get("draft", false)),
 			"death_time": float(raw.get("death_time", 0.45)),
 			"weapons": raw.get("weapons", []),
+			"spawn_cost": float(raw.get("spawn_cost", 1.0)),          # 占房间几个刷怪名额
 		}
+		if entry["spawn_cost"] <= 0.0:
+			_errors.append("Enemy '%s' spawn_cost must be positive" % id)
+		if entry["ai"] == "spider":
+			if raw.has("spider"):
+				entry["spider"] = _make_spider(raw["spider"])
+			else:
+				_errors.append("Enemy '%s' uses ai 'spider' but has no spider block" % id)
 		if not _materials_by_id.has(entry["hit_material"]):
 			_errors.append("Enemy '%s' references unknown hit_material '%s'" % [id, entry["hit_material"]])
+		if raw.has("front"):
+			var front: Dictionary = raw["front"]
+			entry["front"] = {
+				"material": str(front.get("material", entry["hit_material"])),
+				"arc": deg_to_rad(float(front.get("arc_degrees", 180.0))),
+				"immune": bool(front.get("immune", false)),
+				"open_on_attack": bool(front.get("open_on_attack", false)),
+				"notice": str(front.get("notice", "无效")),
+				"blocks": int(front.get("blocks", 0)),                    # 连续挡几下就破防，0 不会破
+				"block_reset": float(front.get("block_reset", 2.0)),      # 隔多久没挨打重新算
+				"broken_time": float(front.get("broken_time", 2.5)),      # 破防多久
+			}
+			if not _materials_by_id.has(entry["front"]["material"]):
+				_errors.append("Enemy '%s' front references unknown material '%s'" % [id, entry["front"]["material"]])
+			if entry["front"]["arc"] <= 0.0 or entry["front"]["arc"] > TAU:
+				_errors.append("Enemy '%s' front.arc_degrees must be within 0..360" % id)
 		if raw.has("melee"):
 			var melee: Dictionary = raw["melee"]
 			entry["melee"] = {
@@ -567,6 +781,8 @@ static func _load_enemies() -> void:
 		var pool_id := str(pool_id_raw)
 		if not _enemies_by_id.has(pool_id):
 			_errors.append("spawn_pool references unknown enemy '%s'" % pool_id)
+		elif _enemies[_enemies_by_id[pool_id]]["draft"]:
+			_errors.append("spawn_pool must not contain draft enemy '%s'" % pool_id)
 		else:
 			_spawn_pool.append(int(_enemies_by_id[pool_id]))
 
@@ -633,6 +849,26 @@ static func _check_cavern(id: String, raw: Dictionary) -> Dictionary:
 	return raw
 
 
+static func _check_spawn_budget(id: String, raw: Array) -> Vector2:
+	if raw.is_empty():
+		return Vector2.ZERO
+	if raw.size() != 2 or float(raw[0]) <= 0.0 or float(raw[1]) < float(raw[0]):
+		_errors.append("Theme '%s' spawn_budget must be [least, most]" % id)
+		return Vector2.ZERO
+	return Vector2(raw[0], raw[1])
+
+
+static func _check_spawns(id: String, raw: Array) -> Array:
+	var out := []
+	for row: Dictionary in raw:
+		var index := int(_enemies_by_id.get(str(row.get("enemy", "")), -1))
+		if index < 0 or _enemies[index]["draft"] or float(row.get("weight", 0.0)) <= 0.0:
+			_errors.append("Theme '%s' spawns need a known enemy and a positive weight: %s" % [id, row])
+			continue
+		out.append({"enemy": index, "weight": float(row.weight), "max": int(row.get("max", 999)), "cost": _enemies[index]["spawn_cost"]})
+	return out
+
+
 static func _load_dungeon() -> void:
 	_themes.clear()
 	_themes_by_id.clear()
@@ -669,6 +905,8 @@ static func _load_dungeon() -> void:
 			"wall_material": wall_material,
 			"egg_material": egg_material,
 			"blockers_rect": blockers,
+			"spawns": _check_spawns(id, raw.get("spawns", [])),
+			"spawn_budget": _check_spawn_budget(id, raw.get("spawn_budget", [])),
 			"cavern": _check_cavern(id, raw.get("cavern", {})),
 		})
 
@@ -695,6 +933,8 @@ static func _load_materials() -> void:
 			"spark_scale": float(raw.get("spark_scale", 0.90)),
 			"spark_color": Color.from_string(str(raw.get("spark_color", "#f5a52a")), Color("#f5a52a")),
 			"spark_core_color": Color.from_string(str(raw.get("spark_core_color", "#fff4bd")), Color("#fff4bd")),
+			"living": bool(raw.get("living", false)),
+			"lifesteal": bool(raw.get("lifesteal", false)),
 			"blood": bool(raw.get("blood", true)),
 			"blood_color": Color.from_string(str(raw.get("blood_color", "#e3314c")), Color("#e3314c")),
 			"blood_dark_color": Color.from_string(str(raw.get("blood_dark_color", "#8c1631")), Color("#8c1631")),
@@ -702,11 +942,15 @@ static func _load_materials() -> void:
 			"sound_key": str(raw.get("sound_key", id)),
 			"fallback_sound_key": str(raw.get("fallback_sound_key", _default_material)),
 			"sound_path": str(raw.get("sound_path", "")),
+			"sound_takes": int(raw.get("sound_takes", 1)),
 			"pitch_min": float(raw.get("pitch_min", 1.0)),
 			"pitch_max": float(raw.get("pitch_max", 1.0)),
 		}
 		_materials_by_id[id] = _materials.size()
 		_materials.append(entry)
+		for path in material_sounds(entry):
+			if not ResourceLoader.exists(path):
+				_errors.append("Material '%s' is missing sound %s" % [id, path])
 	if not _materials_by_id.has(_default_material):
 		_errors.append("Default material '%s' is missing from materials.json" % _default_material)
 
@@ -1283,3 +1527,166 @@ static func _load_hub_city() -> void:
 	_hub_city = {"camera": camera, "post": post, "render_pc": render_pc, "lighting": lighting, "scatter": scatter, "fires": fires, "emit_follow": emit_follow, "water": water.duplicate(true), "emit_energy": emit, "alpha_cut": alpha_cut, "player_sprite": player_sprite, "boxes": boxes, "box_ids": box_ids, "ground": ground, "lights": lights, "points": points, "interact": interact,
 		"spawn": Vector2(spawn[0], spawn[1]) if spawn.size() == 2 else Vector2.ZERO,
 		"walk_bounds": Rect2(bx[0], bz[0], bx[1] - bx[0], bz[1] - bz[0]) if bx.size() == 2 and bz.size() == 2 else Rect2()}
+
+
+static func _load_combat_fx() -> void:
+	_combat_fx = _read_json("combat_fx.json")
+	_combat_fx.erase("_doc")
+	for id: String in _combat_fx:
+		var spec: Dictionary = _combat_fx[id]
+		if not ResourceLoader.exists("res://combat_fx/%s.png" % id):
+			_errors.append("Combat fx '%s' has no texture" % id)
+		if spec.get("angles", []).is_empty() or spec.get("turns", []).size() != spec.get("angles", []).size():
+			_errors.append("Combat fx '%s' needs one turn for each angle" % id)
+		for turn: Dictionary in spec.get("turns", []):
+			if turn.get("cell", []).size() != 2 or turn.get("origin", []).size() != 2 or float(turn.get("columns", 0)) <= 0.0:
+				_errors.append("Combat fx '%s' needs a cell, an origin and columns in every turn" % id)
+		for key: String in ["frames", "fps"]:
+			if float(spec.get(key, 0.0)) <= 0.0:
+				_errors.append("Combat fx '%s' needs a positive %s" % [id, key])
+
+
+static func _load_combat_sounds() -> void:
+	_combat_sounds = _read_json("combat_sounds.json")
+	_combat_sounds.erase("_doc")
+	for id: String in _combat_sounds:
+		if not _combat_fx.has(id):
+			_errors.append("Combat sound '%s' matches no combat fx" % id)
+		for layer: Dictionary in _combat_sounds[id]:
+			if layer.has("material"):
+				if not _materials_by_id.has(layer.material) or str(material(layer.material).get("sound_path", "")).is_empty():
+					_errors.append("Combat sound '%s' uses material '%s', which has no sound" % [id, layer.material])
+				continue
+			var takes := int(layer.get("takes", 0))
+			for take in range(mini(takes, 1), takes + 1):
+				var file := "%s%s" % [layer.get("file", ""), "_%d" % take if take > 0 else ""]
+				if not ResourceLoader.exists("res://combat_fx/sounds/%s.ogg" % file):
+					_errors.append("Combat sound '%s' has no file '%s'" % [id, file])
+
+
+static func _load_hero_sounds() -> void:
+	_hero_sounds_cfg = _read_json("hero_sounds.json")
+	_hero_sounds.clear()
+	_hero_sounds_by_id.clear()
+	_hero_move_sounds = _hero_sounds_cfg.get("move_sounds", {})
+	for raw: Dictionary in _hero_sounds_cfg.get("sounds", []):
+		var id := str(raw.get("id", ""))
+		if id.is_empty():
+			_errors.append("hero_sounds.json contains an entry without id")
+			continue
+		if _hero_sounds_by_id.has(id):
+			_errors.append("Duplicate hero sound id '%s'" % id)
+			continue
+		var entry := {
+			"id": id,
+			"path": str(raw.get("path", "")),
+			"takes": int(raw.get("takes", 1)),
+			"volume_db": float(raw.get("volume_db", -8.0)),
+			"pitch_min": float(raw.get("pitch_min", 0.96)),
+			"pitch_max": float(raw.get("pitch_max", 1.04)),
+			"cooldown": float(raw.get("cooldown", 0.06)),
+		}
+		for path: String in hero_sound_paths(entry):
+			if not ResourceLoader.exists(path):
+				_errors.append("Hero sound '%s' is missing file %s" % [id, path])
+		_hero_sounds.append(entry)
+		_hero_sounds_by_id[id] = entry
+	for move_id: String in _hero_move_sounds:
+		var raw: Variant = _hero_move_sounds[move_id]
+		var sid := str(raw.get("sound", "")) if raw is Dictionary else str(raw)
+		if not _hero_sounds_by_id.has(sid):
+			_errors.append("hero_sounds.json move_sounds '%s' references missing sound '%s'" % [move_id, sid])
+	var foot: Dictionary = _hero_sounds_cfg.get("footstep", {})
+	var foot_id := str(foot.get("sound_id", ""))
+	if not foot_id.is_empty() and not _hero_sounds_by_id.has(foot_id):
+		_errors.append("hero_sounds.json footstep references missing sound '%s'" % foot_id)
+
+
+## holder 的 slots 里写到的特效都要存在；必填的缺了也报
+static func _check_fx(at: String, holder: Dictionary, needed: Array, optional: Array) -> void:
+	for slot: String in needed + optional:
+		if (slot in needed or holder.has(slot)) and not _combat_fx.has(holder.get(slot, "")):
+			_errors.append("%s has an unknown %s effect '%s'" % [at, slot, holder.get(slot, "")])
+
+
+static func _load_spider_rig() -> void:
+	_spider_rig = _read_json("spider_rig.json")
+	_spider_kinds.clear()
+	var shots: Dictionary = _spider_rig.get("shots", {})
+	for shot: String in shots:
+		_check_fx("Spider shot '%s'" % shot, shots[shot], ["fx", "hit"], ["status"])
+		if float(shots[shot].get("speed", 0.0)) <= 0.0:
+			_errors.append("Spider shot '%s' needs a positive speed" % shot)
+	if _spider_rig.get("kinds", {}).is_empty():
+		_errors.append("spider_rig.json defines no kinds")
+	for kind: String in _spider_rig.get("kinds", {}):
+		var raw: Dictionary = _spider_rig.kinds[kind]
+		var spec := _overlay(_spider_rig, raw.get("rig", {}))
+		for key: String in ["name", "scale", "actions"]:
+			if not raw.has(key):
+				_errors.append("Spider kind '%s' has no %s" % [kind, key])
+			spec[key] = raw.get(key, {"name": kind, "scale": 1.0, "actions": []}[key])
+		spec["shot"] = raw.get("shot", "")
+		spec["fx"] = raw.get("fx", [])
+		_spider_kinds[kind] = spec
+		_check_spider_kind(kind, spec)
+
+
+## top 逐键盖在 base 上：字典往里合并，其余整个替换；不改动 base
+static func _overlay(base: Dictionary, top: Dictionary) -> Dictionary:
+	var out := base.duplicate()
+	for key: String in top:
+		out[key] = _overlay(base[key], top[key]) if top[key] is Dictionary and base.get(key) is Dictionary else top[key]
+	return out
+
+
+static func _check_spider_kind(kind: String, spec: Dictionary) -> void:
+	var at := "Spider kind '%s'" % kind
+	if not ResourceLoader.exists("res://spiders2d/skins/%s.png" % kind):
+		_errors.append("%s has no texture" % at)
+	if spec.shot != "" and not spec.shots.has(spec.shot):
+		_errors.append("%s has an unknown shot" % at)
+	if float(spec.scale) <= 0.0:
+		_errors.append("%s needs a positive scale" % at)
+	var parts: Array[String] = ["abdomen_front", "abdomen_back", "head_front", "head_back", "femur", "tibia", "claw"]
+	if spec.get("fangs", false):
+		parts.append("fang")
+	var legs: Array = spec.get("legs", [])
+	if legs.size() != 4:
+		_errors.append("%s must have exactly 4 leg pairs" % at)
+	for leg: Dictionary in legs:
+		if leg.has("tip"):
+			parts.append(str(leg.tip))
+	for extra: Dictionary in spec.get("extras", []):
+		_check_fx(at + " extra", extra, ["fx"], [])
+		if not extra.get("on", "") in ["head", "abdomen"] or extra.get("front", []).size() != 2 or extra.get("back", []).size() != 2:
+			_errors.append("%s has an extra without a body part or 2-number placement" % at)
+	for cue: Dictionary in spec.fx:
+		_check_fx(at, cue, ["fx"], ["status"])
+		if not cue.get("on", "") in spec.actions:
+			_errors.append("%s plays an effect on '%s' which it cannot do" % [at, cue.get("on", "")])
+		if not cue.get("mouth", false) and cue.get("at", []).size() != 2:
+			_errors.append("%s effect '%s' needs a 2-number placement" % [at, cue.get("fx", "")])
+	for part in parts:
+		if spec.get("parts", {}).get(part, {}).get("cell", []).size() != 4:
+			_errors.append("%s part '%s' needs a cell of 4 numbers" % [at, part])
+	for action: String in ["idle", "walk", "hurt", "death"]:
+		if not action in spec.actions:
+			_errors.append("%s cannot %s" % [at, action])
+	for action: String in spec.actions:
+		if spec.get("gaits", {}).has(action):
+			for key: String in ["period", "frames", "stride", "duty"]:
+				if float(spec.gaits[action].get(key, 0.0)) <= 0.0:
+					_errors.append("%s gait '%s' needs a positive %s" % [at, action, key])
+			continue
+		var clip: Dictionary = spec.get("clips", {}).get(action, {})
+		var keys: Array = clip.get("keys", [])
+		if float(clip.get("seconds", 0.0)) <= 0.0 or int(clip.get("frames", 0)) <= 0 or keys.size() < 2:
+			_errors.append("%s clip '%s' needs seconds, frames and at least 2 keys" % [at, action])
+			continue
+		if float(keys[0].get("t", -1.0)) != 0.0 or float(keys[-1].get("t", -1.0)) != 1.0:
+			_errors.append("%s clip '%s' keys must run from 0 to 1" % [at, action])
+		for key: Dictionary in keys:
+			for channel: String in key:
+				if not channel in ["t", "ease", "move", "pitch", "roll", "hop", "abdomen", "fang", "legs", "right", "curl"]:
+					_errors.append("%s clip '%s' has unknown channel '%s'" % [at, action, channel])

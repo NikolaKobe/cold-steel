@@ -1,0 +1,176 @@
+{
+  "_doc": "蜘蛛小怪的 2D 骨架（spiders2d/spider_rig.gd）。顶层是五种蜘蛛共用的公共骨架，kinds 里每种只写自己的差异：rig 逐项盖在公共骨架上（字典逐键合并，数组整条替换），scale 是体型倍率（连步幅一起放大），actions 是这种会用到的动作，shot 是远程弹。长度单位是体型 1 时的最终像素（1 像素 = 游戏里 2 个单位，与主角一致）；部件图是真像素（已乘体型），parts 的 cell 要除以 density 才是图里的位置。只画右下（front）、右上（back）两个视角，左下、左上镜像。parts：部件图里的格子 cell [x, y, 宽, 高]，width 画出来多宽，plain 拼图时抹掉亮色条纹，offset 贴图相对骨骼的位置 [x, y]。cell / anchor：图集里一格的大小和脚下中心。body：身体各节离地高度和前后位置 [前后, 高]，fang [前后, 左右, 高]。fangs：有没有单独的毒牙。legs：从前到后四对腿，hip 髋 [前后, 左右, 高]，foot 落脚点 [前后, 左右]，phase 左右两侧的步相，tip 末节用哪个部件（默认 claw），bones 单独的骨长，raise 举过头顶时末节的倾角（弧度，2.3 斜向外，3.14 竖直朝上）。extras：挂在身体某节上一直播的特效（如背火），fx 见 combat_fx.json，front / back 是相对那节骨骼的 [x, y]。far_shade 身体另一侧的腿压暗多少。gaits：period 一个循环的秒数，frames 帧数，stride 步幅，lift 抬脚高度，duty 着地时间占比，bob 身体起伏，lean 前倾，sway 左右摆（度），reach 前足前探。belly_shade 翻过来以后肚皮压暗多少。clips：关键姿势动作，seconds 总时长，frames 帧数，loop 循环，release 出手时刻（0～1）；keys 里 t 是时刻，没写的通道为默认值，ease 是到达该姿势的快慢（in 越来越快、out 越来越慢）。通道：move 身体 [前, 高]，pitch 仰头（度），roll 绕前后轴翻滚（度），hop 整只离地，abdomen 腹部 [前, 高, 大小倍率]，fang 毒牙多张开几度，legs 四对腿的脚各偏移 [前, 外, 抬高]，right 只加在右侧的偏移，curl 腿蜷缩 0～1。shots：远程弹，fx 弹体，hit 命中时的特效（under 画在目标脚下），status 打中后身上一直播的特效，speed 每秒多少单位。kinds 里的 fx：on 哪个动作出手时播，fx 播什么，at 离脚下 [朝前, 高]（像素），mouth 从嘴里出来，hold 整个动作期间循环播，under 画在蜘蛛身后，status 同上；出手时刻用动作的 release。",
+  "density": 8,
+  "sheet": [1024, 576],
+  "pitch": 24.0,
+  "cell": [72, 60],
+  "anchor": [36, 40],
+  "parts": {
+    "abdomen_front": {"cell": [0, 0, 256, 384], "width": 17.0},
+    "abdomen_back": {"cell": [256, 0, 256, 384], "width": 18.0},
+    "head_front": {"cell": [512, 0, 256, 384], "width": 13.0},
+    "head_back": {"cell": [768, 0, 256, 384], "width": 12.0},
+    "femur": {"cell": [0, 384, 176, 80], "length": 14.0, "thick": 3.8},
+    "tibia": {"cell": [176, 384, 176, 80], "length": 13.0, "thick": 3.1},
+    "claw": {"cell": [352, 384, 176, 80], "length": 11.0, "thick": 2.6},
+    "fang": {"cell": [528, 384, 128, 80], "length": 6.0, "thick": 4.0},
+    "scythe": {"cell": [656, 384, 224, 112], "length": 17.0, "thick": 7.0}
+  },
+  "fangs": true,
+  "extras": [],
+  "body": {"abdomen": [-10.0, 12.5], "waist": [-1.0, 9.0], "head": [5.0, 9.0], "fang": [10.0, 2.4, 6.5]},
+  "far_shade": 0.68,
+  "belly_shade": 0.84,
+  "bones": {"femur": 12.5, "tibia": 11.0, "claw": 9.5},
+  "legs": [
+    {"hip": [6.5, 5.5, 6.0], "foot": [14.0, 18.0], "phase": [0.0, 0.5]},
+    {"hip": [4.5, 6.0, 6.0], "foot": [5.5, 22.0], "phase": [0.5, 0.0]},
+    {"hip": [2.0, 6.0, 6.0], "foot": [-4.5, 21.0], "phase": [0.0, 0.5]},
+    {"hip": [0.0, 5.0, 6.0], "foot": [-15.0, 16.5], "phase": [0.5, 0.0]}
+  ],
+  "gaits": {
+    "walk": {"period": 0.72, "frames": 12, "stride": 10.0, "lift": 5.0, "duty": 0.6, "bob": 0.7, "lean": 0.0, "sway": 3.0, "reach": 0.0, "crouch": 0.0, "lag": 0.06},
+    "run": {"period": 0.42, "frames": 8, "stride": 17.0, "lift": 7.0, "duty": 0.42, "bob": 2.0, "lean": 1.5, "sway": 6.0, "reach": 3.0, "crouch": 1.5, "lag": 0.09}
+  },
+  "clips": {
+    "idle": {"seconds": 1.6, "frames": 8, "loop": true, "keys": [
+      {"t": 0.0},
+      {"t": 0.3, "move": [0, -1.2], "abdomen": [0, -0.6, 1.05]},
+      {"t": 0.5, "move": [0, -0.6], "abdomen": [0, 0.4, 1.02], "fang": 14, "right": [[2, 1, 5], [0, 0, 0], [0, 0, 0], [0, 0, 0]]},
+      {"t": 0.64, "move": [0, -0.2], "abdomen": [0, 0.6, 1.0], "fang": -4, "right": [[3, 1, 0.5], [0, 0, 0], [0, 0, 0], [0, 0, 0]]},
+      {"t": 1.0}]},
+    "pounce_windup": {"seconds": 0.6, "frames": 6, "keys": [
+      {"t": 0.0},
+      {"t": 0.35, "ease": "out", "move": [-3, -3.5], "pitch": 4, "abdomen": [0, 1, 1.0], "fang": 12, "legs": [[1, 1, 3], [0, 1, 0], [0, 1, 0], [0, 1, 0]]},
+      {"t": 0.75, "ease": "out", "move": [-5, 0], "pitch": 30, "abdomen": [1, 1.5, 1.0], "fang": 45, "legs": [[-6, 3, 25], [2, 0, 9], [1, 1.5, 0], [1, 1.5, 0]]},
+      {"t": 1.0, "move": [-6, -1], "pitch": 34, "abdomen": [1, 1.5, 1.0], "fang": 55, "legs": [[-9, 5, 30], [2, 1, 12], [1, 1.5, 0], [1, 1.5, 0]]}]},
+    "pounce": {"seconds": 0.42, "frames": 6, "release": 0.6, "keys": [
+      {"t": 0.0, "move": [-1, 0], "pitch": 28, "hop": 3, "fang": 50, "legs": [[-4, 3, 25], [5, -1, 8], [-3, 0, 0], [-4, 0, 0]]},
+      {"t": 0.35, "ease": "out", "move": [4, 1], "pitch": 14, "hop": 11, "fang": 50, "legs": [[10, -3, 13], [8, -4, 6], [-7, -6, 1], [-9, -5, 3]]},
+      {"t": 0.62, "move": [6, 0], "pitch": -14, "hop": 7, "fang": 35, "legs": [[10, -3, 4], [7, -3, 2], [-6, -5, 3], [-7, -4, 6]]},
+      {"t": 0.8, "ease": "in", "move": [7, -5], "pitch": -14, "fang": -12, "legs": [[7, 3, 0], [5, 3, 0], [-1, 2, 0], [-2, 2, 0]]},
+      {"t": 1.0, "move": [6, -5], "pitch": -9, "fang": -12, "legs": [[7, 3, 0], [5, 3, 0], [-1, 2, 0], [-2, 2, 0]]}]},
+    "pounce_recover": {"seconds": 0.55, "frames": 5, "keys": [
+      {"t": 0.0, "move": [5, -5], "pitch": -8, "fang": -12, "legs": [[7, 3, 0], [5, 3, 0], [-1, 2, 0], [-2, 2, 0]]},
+      {"t": 0.4, "move": [3, -3], "pitch": -4, "abdomen": [0, -1, 1.04], "legs": [[5, 2, 0], [3, 2, 0], [-1, 1, 2], [-1, 1, 0]]},
+      {"t": 0.75, "move": [0, 1], "pitch": 3, "legs": [[1, 0, 2], [0, 0, 0], [0, 0, 0], [0, 0, 1]]},
+      {"t": 1.0}]},
+    "hurt": {"seconds": 0.22, "frames": 3, "keys": [
+      {"t": 0.0, "move": [-6, 1], "pitch": 22, "hop": 2.5, "abdomen": [3, 0, 0.92], "fang": 50, "legs": [[-3, 2, 12], [-1, 2, 7], [1, 2, 2], [2, 1, 1]]},
+      {"t": 0.5, "move": [-7, -4], "pitch": 8, "abdomen": [1, -1, 1.04], "fang": 25, "legs": [[-2, 2, 3], [0, 3, 1], [0, 3, 0], [0, 3, 0]]},
+      {"t": 1.0, "move": [-2, -1], "pitch": 2, "fang": 8}]},
+    "death": {"seconds": 0.7, "frames": 8, "keys": [
+      {"t": 0.0, "move": [-4, 1], "pitch": 24, "hop": 3, "fang": 50, "legs": [[-3, 3, 14], [-1, 3, 8], [1, 3, 4], [2, 2, 4]]},
+      {"t": 0.2, "ease": "out", "move": [-3, 0], "pitch": 8, "roll": 70, "hop": 11, "fang": 40, "curl": 0.3, "legs": [[2, 2, 5], [0, 3, 5], [0, 3, 5], [-2, 2, 5]]},
+      {"t": 0.42, "ease": "in", "roll": 180, "hop": 3, "fang": 30, "curl": 0.45, "legs": [[2, 3, 2], [0, 4, 2], [0, 4, 2], [-2, 3, 2]]},
+      {"t": 0.56, "ease": "out", "roll": 170, "hop": 6.5, "fang": 25, "curl": 0.55, "legs": [[2, 3, 0], [0, 4, 0], [0, 4, 0], [-2, 3, 0]]},
+      {"t": 0.7, "ease": "in", "roll": 180, "hop": 3, "fang": 10, "curl": 0.75},
+      {"t": 0.86, "roll": 180, "hop": 3, "fang": 0, "curl": 1.0},
+      {"t": 1.0, "roll": 180, "hop": 3, "fang": 0, "curl": 0.94, "abdomen": [0, 0, 0.97]}]},
+    "spit_windup": {"seconds": 0.45, "frames": 5, "keys": [
+      {"t": 0.0},
+      {"t": 0.5, "ease": "out", "move": [-3, -1], "pitch": 17, "abdomen": [1, 1, 1.1], "fang": 25, "legs": [[0, 2, 0], [0, 2, 0], [0, 1, 0], [0, 1, 0]]},
+      {"t": 1.0, "move": [-6, 0], "pitch": 32, "abdomen": [3, 2, 1.2], "fang": 45, "legs": [[0, 4, 3], [0, 3, 0], [0, 2, 0], [0, 2, 0]]}]},
+    "bite_windup": {"seconds": 0.35, "frames": 4, "keys": [
+      {"t": 0.0},
+      {"t": 1.0, "ease": "out", "move": [-5, -1], "pitch": 20, "abdomen": [0, -1, 1.03], "fang": 55, "legs": [[1, 2, 7], [0, 1, 0], [0, 1, 0], [0, 1, 0]]}]},
+    "bite": {"seconds": 0.35, "frames": 5, "release": 0.25, "keys": [
+      {"t": 0.0, "move": [-1, 0], "pitch": 14, "fang": 60, "legs": [[4, 1, 6], [1, 1, 0], [0, 1, 0], [0, 1, 0]]},
+      {"t": 0.25, "ease": "in", "move": [8, -3], "pitch": -16, "abdomen": [1, 2, 1.0], "fang": -14, "legs": [[6, 2, 0], [2, 1, 0], [0, 1, 0], [0, 1, 0]]},
+      {"t": 0.5, "move": [7, -3], "pitch": -12, "abdomen": [0, 2, 1.0], "fang": -14, "legs": [[6, 2, 0], [2, 1, 0], [0, 1, 0], [0, 1, 0]]},
+      {"t": 1.0}]},
+    "slam_windup": {"seconds": 0.7, "frames": 6, "keys": [
+      {"t": 0.0},
+      {"t": 0.3, "ease": "out", "move": [-1, -2], "pitch": -4},
+      {"t": 0.8, "ease": "out", "move": [-4, 2], "pitch": 24, "legs": [[2, 1, 12], [1, 1, 3], [0, 1, 0], [0, 1, 0]]},
+      {"t": 1.0, "move": [-5, 2], "pitch": 27, "legs": [[2, 1, 14], [1, 1, 4], [0, 1, 0], [0, 1, 0]]}]},
+    "slam": {"seconds": 0.55, "frames": 6, "release": 0.2, "keys": [
+      {"t": 0.0, "move": [-1, 2], "pitch": 18, "legs": [[4, 1, 10], [2, 1, 2], [0, 1, 0], [0, 1, 0]]},
+      {"t": 0.2, "ease": "in", "move": [6, -4], "pitch": -12, "abdomen": [0, 2, 1.0], "legs": [[5, 3, 0], [2, 2, 0], [0, 2, 0], [0, 2, 0]]},
+      {"t": 0.35, "ease": "out", "move": [5, -2], "pitch": -7, "abdomen": [0, 1, 1.0], "legs": [[5, 3, 0], [2, 2, 0], [0, 2, 0], [0, 2, 0]]},
+      {"t": 0.6, "move": [4, -3], "pitch": -7, "legs": [[5, 3, 0], [2, 2, 0], [0, 2, 0], [0, 2, 0]]},
+      {"t": 1.0}]},
+    "block": {"seconds": 0.25, "frames": 3, "release": 0.1, "keys": [
+      {"t": 0.0, "move": [-3, -3], "pitch": -6, "legs": [[2, 2, 0], [1, 2, 0], [-1, 2, 0], [-2, 2, 0]]},
+      {"t": 0.5, "move": [-2, -4], "pitch": -8, "legs": [[2, 2, 0], [1, 2, 0], [-1, 2, 0], [-2, 2, 0]]},
+      {"t": 1.0}]},
+    "breath_windup": {"seconds": 0.5, "frames": 5, "keys": [
+      {"t": 0.0},
+      {"t": 0.7, "ease": "out", "move": [-4, 1], "pitch": 20, "abdomen": [1, 1, 1.12], "fang": 20, "legs": [[0, 2, 0], [0, 2, 0], [0, 1, 0], [0, 1, 0]]},
+      {"t": 1.0, "move": [-5, 1], "pitch": 23, "abdomen": [2, 1, 1.18], "fang": 30, "legs": [[0, 3, 0], [0, 3, 0], [0, 2, 0], [0, 2, 0]]}]},
+    "breath": {"seconds": 0.32, "frames": 4, "loop": true, "release": 0.0, "keys": [
+      {"t": 0.0, "move": [4, -2], "pitch": -5, "abdomen": [0, 1, 1.0], "fang": 55, "legs": [[2, 4, 0], [0, 4, 0], [0, 3, 0], [0, 2, 0]]},
+      {"t": 0.5, "move": [3, -1.4], "pitch": -3, "abdomen": [0.6, 1.6, 1.07], "fang": 48, "legs": [[2, 4, 0], [0, 4, 0], [0, 3, 0], [0, 2, 0]]},
+      {"t": 1.0, "move": [4, -2], "pitch": -5, "abdomen": [0, 1, 1.0], "fang": 55, "legs": [[2, 4, 0], [0, 4, 0], [0, 3, 0], [0, 2, 0]]}]},
+    "spit": {"seconds": 0.35, "frames": 5, "release": 0.0, "keys": [
+      {"t": 0.0, "move": [6, 0], "pitch": -4, "abdomen": [2, 2, 0.84], "fang": 60, "legs": [[2, 4, 0], [0, 3, 0], [0, 2, 0], [0, 2, 0]]},
+      {"t": 0.3, "ease": "out", "move": [-3, 0], "pitch": 12, "abdomen": [0, 0, 0.9], "fang": 45, "legs": [[1, 3, 2], [0, 2, 0], [0, 1, 0], [0, 1, 0]]},
+      {"t": 0.65, "move": [-1, -1], "pitch": 3, "abdomen": [0, 0, 1.04], "fang": 10},
+      {"t": 1.0}]}
+  },
+  "shots": {
+    "silk": {"fx": "silk_shot", "hit": "silk_snare", "speed": 270},
+    "silk_net": {"fx": "silk_shot", "hit": "silk_web", "under": true, "speed": 230},
+    "venom": {"fx": "venom_shot", "hit": "venom_splash", "under": true, "status": "poisoned", "speed": 250}
+  },
+  "kinds": {
+    "basic": {"name": "猎杀幼蛛", "scale": 0.82, "fx": [{"on": "pounce", "fx": "scythe_cut", "at": [-6, -6]}],
+      "actions": ["idle", "walk", "run", "pounce_windup", "pounce", "pounce_recover", "hurt", "death"],
+      "rig": {
+        "legs": [
+          {"hip": [6.5, 5.5, 6.0], "foot": [14.0, 17.5], "phase": [0.0, 0.5], "tip": "scythe", "raise": 2.85, "bones": {"femur": 10.0, "tibia": 8.5, "claw": 14.0}},
+          {"hip": [4.5, 6.0, 6.0], "foot": [5.5, 21.5], "phase": [0.5, 0.0]},
+          {"hip": [2.0, 6.0, 6.0], "foot": [-5.0, 21.0], "phase": [0.0, 0.5]},
+          {"hip": [0.0, 5.0, 6.0], "foot": [-15.0, 16.5], "phase": [0.5, 0.0]}]
+      }},
+    "silk": {"name": "织网蛛", "scale": 1.0, "shot": "silk", "fx": [{"on": "bite", "fx": "silk_bite", "at": [-8, -8]}],
+      "actions": ["idle", "walk", "run", "spit_windup", "spit", "bite_windup", "bite", "hurt", "death"],
+      "rig": {
+        "cell": [88, 80], "anchor": [44, 54], "fangs": false,
+        "body": {"abdomen": [-11.0, 18.5], "waist": [-1.0, 14.0], "head": [5.0, 14.0], "fang": [10.0, 2.4, 11.0]},
+        "bones": {"femur": 16.0, "tibia": 14.5, "claw": 13.0},
+        "parts": {"abdomen_front": {"width": 15.0}, "abdomen_back": {"width": 19.0}, "head_front": {"width": 13.0},
+          "femur": {"length": 17.0, "thick": 3.2}, "tibia": {"length": 16.0, "thick": 2.7}, "claw": {"length": 14.5, "thick": 2.3}},
+        "legs": [
+          {"hip": [6.5, 4.6, 11.0], "foot": [15.0, 20.0], "phase": [0.0, 0.5]},
+          {"hip": [4.5, 5.2, 11.0], "foot": [5.5, 24.5], "phase": [0.5, 0.0]},
+          {"hip": [2.0, 5.2, 11.0], "foot": [-6.0, 23.0], "phase": [0.0, 0.5]},
+          {"hip": [0.0, 4.6, 11.0], "foot": [-18.0, 17.0], "phase": [0.5, 0.0]}],
+        "gaits": {"walk": {"period": 0.9, "stride": 12.0, "sway": 2.0}, "run": {"period": 0.5, "stride": 19.0}}
+      }},
+    "rock": {"name": "岩甲蛛", "scale": 1.32, "fx": [{"on": "slam", "fx": "rock_slam", "at": [20, 0], "under": true}, {"on": "block", "fx": "rock_spark", "at": [16, 0]}],
+      "actions": ["idle", "walk", "slam_windup", "slam", "block", "hurt", "death"],
+      "rig": {
+        "cell": [104, 88], "anchor": [52, 58], "fangs": false,
+        "body": {"abdomen": [-9.0, 10.5], "head": [4.0, 12.0]},
+        "legs": [
+          {"hip": [6.0, 8.0, 5.0], "foot": [13.0, 19.5], "phase": [0.0, 0.5]},
+          {"hip": [3.5, 8.0, 5.5], "foot": [4.5, 22.0], "phase": [0.5, 0.0]},
+          {"hip": [1.0, 7.5, 5.5], "foot": [-5.0, 21.5], "phase": [0.0, 0.5]},
+          {"hip": [-1.5, 6.0, 5.5], "foot": [-15.0, 17.0], "phase": [0.5, 0.0]}],
+        "parts": {"abdomen_front": {"width": 16.0}, "abdomen_back": {"width": 18.0}, "head_front": {"width": 19.0}, "head_back": {"width": 18.0, "offset": [1.0, -5.0]},
+          "femur": {"thick": 5.4}, "tibia": {"thick": 5.0}, "claw": {"thick": 4.4}},
+        "gaits": {"walk": {"period": 1.0, "stride": 9.0, "lift": 4.0, "duty": 0.68, "bob": 1.0, "sway": 2.0}},
+        "clips": {"death": {"seconds": 0.9}}
+      }},
+    "fire": {"name": "熔火蛛", "scale": 0.94, "fx": [{"on": "breath", "fx": "fire_breath", "mouth": true, "hold": true, "status": "burning"}],
+      "actions": ["idle", "walk", "run", "breath_windup", "breath", "hurt", "death"],
+      "rig": {
+        "cell": [84, 76], "anchor": [42, 52],
+        "extras": [{"fx": "fire_mane", "on": "abdomen", "front": [0.0, -1.0], "back": [0.0, -2.0]}]
+      }},
+    "venom": {"name": "毒囊蛛", "scale": 0.82, "shot": "venom",
+      "fx": [{"on": "bite", "fx": "venom_bite", "at": [-10, -8], "status": "poisoned"}, {"on": "death", "fx": "venom_burst", "at": [0, 0], "status": "poisoned"}],
+      "actions": ["idle", "walk", "run", "spit_windup", "spit", "bite_windup", "bite", "hurt", "death"],
+      "rig": {
+        "parts": {"abdomen_front": {"width": 20.0}, "abdomen_back": {"width": 22.0}, "femur": {"plain": true}, "claw": {"plain": true}, "fang": {"length": 8.0, "thick": 4.0}},
+        "clips": {"death": {"seconds": 0.8, "frames": 8, "release": 0.6, "keys": [
+          {"t": 0.0, "move": [-3, 0], "pitch": 14, "fang": 50, "legs": [[-3, 3, 8], [-1, 3, 3], [1, 3, 0], [2, 2, 0]]},
+          {"t": 0.3, "move": [-1, -4], "abdomen": [0, 1, 1.12], "fang": 30, "legs": [[2, 4, 0], [0, 4, 0], [0, 4, 0], [-2, 4, 0]]},
+          {"t": 0.42, "move": [-1, -5], "abdomen": [0, 1, 1.02], "fang": 30, "legs": [[2, 4, 0], [0, 4, 0], [0, 4, 0], [-2, 4, 0]]},
+          {"t": 0.58, "ease": "in", "move": [-1, -5], "abdomen": [0, 3, 1.38], "fang": 40, "legs": [[2, 5, 0], [0, 5, 0], [0, 5, 0], [-2, 5, 0]]},
+          {"t": 0.66, "ease": "out", "move": [1, -6], "abdomen": [1, -5, 0.6], "fang": 40, "legs": [[4, 7, 3], [1, 7, 4], [-1, 7, 4], [-4, 7, 3]]},
+          {"t": 1.0, "ease": "out", "move": [1, -7], "abdomen": [1, -5, 0.52], "fang": 0, "legs": [[3, 6, 0], [1, 6, 0], [-1, 6, 0], [-3, 6, 0]]}]}}
+      }}
+  }
+}

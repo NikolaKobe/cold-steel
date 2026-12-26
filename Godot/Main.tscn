@@ -1,13 +1,9 @@
 [gd_scene format=3]
 [ext_resource type="Script" path="res://Main.gd" id="1"]
 [ext_resource type="Script" path="res://combat_feedback.gd" id="2"]
-[ext_resource type="AudioStream" path="res://assets/audio/hit-flesh.wav" id="3"]
-[ext_resource type="AudioStream" path="res://assets/audio/hit-metal.wav" id="4"]
 [node name="Corridor" type="Node2D"]
 texture_filter=1
 script=ExtResource("1")
 
 [node name="CombatFeedback" type="Node" parent="."]
 script=ExtResource("2")
-flesh_sound=ExtResource("3")
-metal_sound=ExtResource("4")

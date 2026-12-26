@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "phantom_volume_db": -6.5,
+  "phantom_pitch_scale": 1.14,
+  "footstep": {
+    "sound_id": "step_stone",
+    "phase_offset": 0.0,
+    "city_step_frames": [0, 6],
+    "walk_interval": 0.186,
+    "run_interval": 0.144,
+    "city_walk_interval": 0.353,
+    "city_run_interval": 0.24,
+    "min_speed_px": 18.0,
+    "city_min_speed": 0.4,
+    "city_run_speed": 4.2
+  },
+  "move_sounds": {
+    "slash": {"sound": "swing_slash", "at": 0.34},
+    "sweep": {"sound": "swing_sweep", "at": 0.28},
+    "wave": {"sound": "swing_wave", "at": 0.38},
+    "demon_heavy_chop": {"sound": "heavy_chop", "at": 0.45},
+    "demon_heavy_sweep": {"sound": "heavy_sweep", "at": 0.18},
+    "demon_heavy_thrust": {"sound": "heavy_thrust", "at": 0.42},
+    "demon_heavy_slam": {"sound": "heavy_slam", "at": 0.49}
+  },
+  "sounds": [
+    {
+      "id": "swing_slash",
+      "path": "res://assets/audio/hero-swing-slash-%d.ogg",
+      "takes": 3,
+      "volume_db": -7.5,
+      "pitch_min": 0.94,
+      "pitch_max": 1.06,
+      "cooldown": 0.06
+    },
+    {
+      "id": "swing_sweep",
+      "path": "res://assets/audio/hero-swing-sweep-%d.ogg",
+      "takes": 3,
+      "volume_db": -7.5,
+      "pitch_min": 0.94,
+      "pitch_max": 1.06,
+      "cooldown": 0.06
+    },
+    {
+      "id": "swing_wave",
+      "path": "res://assets/audio/hero-swing-wave-%d.ogg",
+      "takes": 3,
+      "volume_db": -6.5,
+      "pitch_min": 0.95,
+      "pitch_max": 1.05,
+      "cooldown": 0.06
+    },
+    {
+      "id": "heavy_chop",
+      "path": "res://assets/audio/hero-heavy-chop-%d.ogg",
+      "takes": 3,
+      "volume_db": -6.5,
+      "pitch_min": 0.93,
+      "pitch_max": 1.04,
+      "cooldown": 0.07
+    },
+    {
+      "id": "heavy_sweep",
+      "path": "res://assets/audio/hero-heavy-sweep-%d.ogg",
+      "takes": 3,
+      "volume_db": -6.5,
+      "pitch_min": 0.93,
+      "pitch_max": 1.04,
+      "cooldown": 0.07
+    },
+    {
+      "id": "heavy_thrust",
+      "path": "res://assets/audio/hero-heavy-thrust-%d.ogg",
+      "takes": 3,
+      "volume_db": -6.5,
+      "pitch_min": 0.95,
+      "pitch_max": 1.06,
+      "cooldown": 0.07
+    },
+    {
+      "id": "heavy_slam",
+      "path": "res://assets/audio/hero-heavy-slam-%d.ogg",
+      "takes": 3,
+      "volume_db": -4.5,
+      "pitch_min": 0.95,
+      "pitch_max": 1.03,
+      "cooldown": 0.12
+    },
+    {
+      "id": "wave_cast",
+      "path": "res://assets/audio/hero-wave-cast-%d.ogg",
+      "takes": 3,
+      "volume_db": -7.5,
+      "pitch_min": 0.95,
+      "pitch_max": 1.07,
+      "cooldown": 0.08
+    },
+    {
+      "id": "charge_start",
+      "path": "res://assets/audio/hero-charge-start-%d.ogg",
+      "takes": 3,
+      "volume_db": -10.0,
+      "pitch_min": 0.96,
+      "pitch_max": 1.05,
+      "cooldown": 0.25
+    },
+    {
+      "id": "charge_ready",
+      "path": "res://assets/audio/hero-charge-ready-%d.ogg",
+      "takes": 3,
+      "volume_db": -8.5,
+      "pitch_min": 0.98,
+      "pitch_max": 1.03,
+      "cooldown": 0.25
+    },
+    {
+      "id": "step_stone",
+      "path": "res://assets/audio/hero-step-stone-%d.ogg",
+      "takes": 3,
+      "volume_db": -13.5,
+      "pitch_min": 0.92,
+      "pitch_max": 1.08,
+      "cooldown": 0.10
+    },
+    {
+      "id": "dash",
+      "path": "res://assets/audio/hero-dash-%d.ogg",
+      "takes": 3,
+      "volume_db": -8.5,
+      "pitch_min": 0.95,
+      "pitch_max": 1.06,
+      "cooldown": 0.08
+    },
+    {
+      "id": "blink_start",
+      "path": "res://assets/audio/hero-blink-start-%d.ogg",
+      "takes": 3,
+      "volume_db": -7.5,
+      "pitch_min": 0.96,
+      "pitch_max": 1.05,
+      "cooldown": 0.10
+    },
+    {
+      "id": "blink_strike",
+      "path": "res://assets/audio/hero-blink-strike-%d.ogg",
+      "takes": 3,
+      "volume_db": -6.0,
+      "pitch_min": 0.96,
+      "pitch_max": 1.05,
+      "cooldown": 0.10
+    },
+    {
+      "id": "rage_start",
+      "path": "res://assets/audio/hero-rage-start-%d.ogg",
+      "takes": 3,
+      "volume_db": -5.5,
+      "pitch_min": 0.97,
+      "pitch_max": 1.03,
+      "cooldown": 0.30
+    },
+    {
+      "id": "hero_hurt",
+      "path": "res://assets/audio/hero-hero-hurt-%d.ogg",
+      "takes": 3,
+      "volume_db": -5.5,
+      "pitch_min": 0.94,
+      "pitch_max": 1.06,
+      "cooldown": 0.12
+    },
+    {
+      "id": "hero_death",
+      "path": "res://assets/audio/hero-hero-death-%d.ogg",
+      "takes": 3,
+      "volume_db": -5.0,
+      "pitch_min": 0.97,
+      "pitch_max": 1.03,
+      "cooldown": 0.50
+    },
+    {
+      "id": "smoke_cast",
+      "path": "res://assets/audio/hero-smoke-cast-%d.ogg",
+      "takes": 3,
+      "volume_db": -6.0,
+      "pitch_min": 0.95,
+      "pitch_max": 1.05,
+      "cooldown": 0.20
+    },
+    {
+      "id": "jux_start",
+      "path": "res://assets/audio/hero-jux-start-%d.ogg",
+      "takes": 3,
+      "volume_db": -7.5,
+      "pitch_min": 0.97,
+      "pitch_max": 1.04,
+      "cooldown": 0.20
+    },
+    {
+      "id": "jux_end",
+      "path": "res://assets/audio/hero-jux-end-%d.ogg",
+      "takes": 3,
+      "volume_db": -9.0,
+      "pitch_min": 0.97,
+      "pitch_max": 1.04,
+      "cooldown": 0.20
+    }
+  ]
+}

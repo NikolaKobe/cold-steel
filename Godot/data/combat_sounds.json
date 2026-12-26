@@ -1,0 +1,18 @@
+{
+  "_doc": "战斗特效的出招声（combat_fx/combat_sound.gd）。键是 combat_fx.json 里的特效名，值是几层声音。file 是 combat_fx/sounds 下的 ogg，由本机 Stable Audio 3 音效版合成（art/spider-2d/tools/fx/sfx/run.sh）；takes 有几个变体，每次随机挑一个，文件名是 file_1、file_2……；material 改用 materials.json 里那种材质的打击声。landed 和 material 只在打中时响。at 特效播到第几秒响，volume 音量（分贝），pitch 音高倍率。loop 一直循环到特效消失，end 特效消失时响。没写的特效没有声音；灼烧、中毒只在刚中招时响一下。",
+
+  "scythe_cut": [{"file": "swing", "takes": 3, "volume": 0}, {"file": "rip", "takes": 3, "at": 0.06, "volume": 1, "landed": true}],
+  "silk_bite": [{"file": "bite", "takes": 3, "volume": 0, "pitch": 1.08}],
+  "venom_bite": [{"file": "bite", "takes": 3, "volume": 0}],
+  "silk_shot": [{"file": "silk_spit", "takes": 3, "volume": 2}],
+  "silk_snare": [{"file": "silk_wrap", "takes": 3, "volume": 3}, {"file": "silk_break", "takes": 3, "at": 1.5, "volume": 2}],
+  "silk_web": [{"file": "silk_wrap", "takes": 3, "volume": -3}],
+  "rock_slam": [{"file": "slam", "takes": 3, "volume": 0}],
+  "rock_spark": [{"material": "stone", "volume": 1}],
+  "fire_breath": [{"file": "fire_start", "takes": 3, "volume": 0}, {"file": "fire_loop", "at": 0.1, "volume": 0, "loop": true}, {"file": "fire_stop", "volume": 0, "end": true}],
+  "burning": [{"file": "ignite", "takes": 3, "volume": -3}],
+  "venom_shot": [{"file": "venom_spit", "takes": 3, "volume": 1}],
+  "venom_splash": [{"file": "acid", "takes": 3, "volume": 0}],
+  "venom_burst": [{"file": "burst", "takes": 3, "volume": 3}],
+  "poisoned": [{"file": "gulp", "takes": 3, "volume": -2}]
+}

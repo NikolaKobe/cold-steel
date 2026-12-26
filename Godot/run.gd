@@ -5,6 +5,7 @@ signal enemy_hit(enemy: Enemy, position: Vector2, direction: Vector2, armored: b
 signal fixture_hit(fixture: RefCounted, direction: Vector2)     ## 场景摆件挨了一下；fixture.broken 说明碎没碎
 signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, material_id: String, apply_hit_stop: bool)
 signal branch_awakened(branch: int)
+signal hero_action(action_id: String, phantom: bool)
 
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
@@ -49,7 +50,7 @@ const CHARGED_SWING_DURATION := 0.52
 const HIT_FLASH_DURATION := 0.36
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
-enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON }
+enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM }
 enum Pickup { TREASURE = -4, GATE = -3, CHEST = -2, REST = -1 }
 # 隐身烟雾宝物 id（data/treasures.json）
 const TREASURE_SMOKE := "invisibility_smoke"
@@ -134,6 +135,8 @@ class Player:
 	var breath_demon := 0.0
 	var dodge_check := 0.0
 	var rage_kills := 0
+	var ailments: Dictionary = {}    ## 身上的状态：id -> {left 还剩几秒, tick 几秒后掉血}
+	var resists: Dictionary = {}     ## 暂时免疫的状态：id -> 还剩几秒
 	var buff_max := 20.0
 
 	func to_save_dict() -> Dictionary:
@@ -208,6 +211,8 @@ class Player:
 			"breath_demon": breath_demon,
 			"dodge_check": dodge_check,
 			"rage_kills": rage_kills,
+			"ailments": ailments.duplicate(true),
+			"resists": resists.duplicate(),
 			"buff_max": buff_max,
 		}
 
@@ -330,6 +335,11 @@ class Player:
 		dodge_check = maxf(0.0, float(data.get("dodge_check", 0.0)))
 		rage_kills = maxi(0, int(data.get("rage_kills", 0)))
 		buff_max = maxf(1.0, float(data.get("buff_max", buff_max)))
+		for id: String in data.get("ailments", {}):
+			if Data.has_ailment(id):
+				ailments[id] = data.ailments[id].duplicate()
+		for id: String in data.get("resists", {}):
+			resists[id] = float(data.resists[id])
 
 	func reset_transient_state() -> void:
 		pos = Dungeon.START
@@ -401,6 +411,10 @@ class Enemy:
 	var stride := 0.0
 	var walk_time := 0.0
 	var hurt := 0.0
+	var blocks := 0                  ## 正面已经连续挡了几下
+	var block_time := 0.0            ## 多久没再挨打就重新算；破防后是还剩多久恢复
+	var guard_broken := false
+	var block_flash := 0.0           ## 刚挡住一下，画面播格挡
 	var attack_time := 0.0
 	var pounce_time := 2.6
 	var slam_time := 0.0
@@ -411,6 +425,11 @@ class Enemy:
 	var avoid_dir := Vector2.ZERO
 	var asleep := false              ## 大房间里还没察觉玩家：原地不动
 	var nav_time := 0.0              ## 隔一小段时间才重新找一次路
+	var act := ""                    ## 蜘蛛正在放的动作，空的是在走位（spider_ai.gd）
+	var act_age := 0.0
+	var attack := 0                  ## 第几招
+	var fired := false               ## 这一招已经生效过
+	var heading := 0.0               ## 身子实际朝哪（弧度）；facing 是画出来的斜向
 	var nav_dir := Vector2.ZERO      ## 直线被岩壁挡住时的绕行方向；零 = 直走
 
 	func to_save_dict() -> Dictionary:
@@ -445,6 +464,9 @@ class Enemy:
 			"stride": stride,
 			"walk_time": walk_time,
 			"hurt": hurt,
+			"blocks": blocks,
+			"block_time": block_time,
+			"guard_broken": guard_broken,
 			"attack_time": attack_time,
 			"pounce_time": pounce_time,
 			"slam_time": slam_time,
@@ -454,6 +476,11 @@ class Enemy:
 			"avoid_time": avoid_time,
 			"avoid_dir": [avoid_dir.x, avoid_dir.y],
 			"asleep": asleep,
+			"act": act,
+			"act_age": act_age,
+			"attack": attack,
+			"fired": fired,
+			"heading": heading,
 		}
 
 	static func from_save_dict(data: Dictionary) -> Enemy:
@@ -496,6 +523,9 @@ class Enemy:
 		enemy.stride = float(data.get("stride", 0.0))
 		enemy.walk_time = float(data.get("walk_time", 0.0))
 		enemy.hurt = float(data.get("hurt", 0.0))
+		enemy.blocks = int(data.get("blocks", 0))
+		enemy.block_time = float(data.get("block_time", 0.0))
+		enemy.guard_broken = bool(data.get("guard_broken", false))
 		enemy.attack_time = float(data.get("attack_time", 0.0))
 		enemy.pounce_time = float(data.get("pounce_time", 2.6))
 		enemy.slam_time = float(data.get("slam_time", 0.0))
@@ -504,6 +534,16 @@ class Enemy:
 		enemy.last_flip = float(data.get("last_flip", 1.0))
 		enemy.avoid_time = float(data.get("avoid_time", 0.0))
 		enemy.asleep = bool(data.get("asleep", false))
+		enemy.act = str(data.get("act", ""))
+		enemy.act_age = float(data.get("act_age", 0.0))
+		enemy.attack = int(data.get("attack", 0))
+		enemy.fired = bool(data.get("fired", false))
+		enemy.heading = float(data.get("heading", 0.0))
+		var spider: Dictionary = Data.enemy(enemy.type).get("spider", {}) if enemy.type < Data.enemies().size() else {}
+		if enemy.ai == "spider" and (spider.is_empty() or enemy.attack < 0 or enemy.attack >= spider.attacks.size() or (enemy.act != "" and not enemy.act in SpiderRig.actions(spider.skin))):
+			enemy.phase = 0                  # 旧存档的招式对不上了：从走位重新开始
+			enemy.act = ""
+			enemy.attack = 0
 		var av = data.get("avoid_dir", [0.0, 0.0])
 		if typeof(av) == TYPE_ARRAY and av.size() == 2:
 			enemy.avoid_dir = Vector2(float(av[0]), float(av[1]))
@@ -524,6 +564,9 @@ class Shot:
 	var hits: Array[Enemy] = []
 	var egg_hits: Array = []
 	var fixture_hits: Array = []
+	var shooter := ""                ## 哪种蜘蛛吐的（怪物 id），空的是普通弹
+	var attack := 0                  ## 它的第几招
+	var age := 0.0
 
 	func to_save_dict(enemy_list: Array[Enemy], egg_list: Array[Dungeon.Egg]) -> Dictionary:
 		var hit_idx: Array[int] = []
@@ -548,6 +591,8 @@ class Shot:
 			"damage": damage,
 			"color": [color.r, color.g, color.b, color.a],
 			"width": width,
+			"shooter": shooter,
+			"attack": attack,
 			"hits": hit_idx,
 			"egg_hits": egg_idx,
 		}
@@ -571,6 +616,10 @@ class Shot:
 		if typeof(c) == TYPE_ARRAY and c.size() == 4:
 			shot.color = Color(float(c[0]), float(c[1]), float(c[2]), float(c[3]))
 		shot.width = float(data.get("width", 1.0))
+		shot.attack = int(data.get("attack", 0))
+		var owner := Data.enemy_index(str(data.get("shooter", "")))
+		if owner >= 0 and shot.attack >= 0 and shot.attack < Data.enemy(owner).get("spider", {"attacks": []}).attacks.size():
+			shot.shooter = str(data.shooter)
 		var raw_hits = data.get("hits", [])
 		if typeof(raw_hits) == TYPE_ARRAY:
 			for raw_idx in raw_hits:
@@ -585,6 +634,20 @@ class Shot:
 					shot.egg_hits.append(egg_list[idx])
 		return shot
 
+## 留在地上的一片：毒液滩、毒雾。radius 之内沾上状态，过了 active 秒就只剩画面
+class Hazard:
+	var fx := ""
+	var pos := Vector2.ZERO
+	var age := 0.0
+	var active := 0.0
+	var hold := 0.0      ## 特效播到第几秒停住，等 active 到了再播完；0 是一路播
+	var radius := 0.0
+	var ailment := ""
+
+	## 特效该播到第几秒
+	func fx_age() -> float:
+		return age if hold <= 0.0 or age < hold else maxf(hold, age - active + hold)
+
 class Swing:
 	var active := false
 	var move := 0
@@ -594,6 +657,7 @@ class Swing:
 	var speed := 1.0
 	var direction := -1
 	var fired := false
+	var sound_played := false
 	var charged := false
 	var boost := false
 	var hits: Array[Enemy] = []
@@ -722,6 +786,7 @@ var _phantom_dealing_damage := false
 var last_damage_source := "hero"
 var enemies: Array[Enemy] = []
 var bullets: Array[Shot] = []
+var hazards: Array[Hazard] = []
 var waves: Array[Shot] = []
 var rng := RandomNumberGenerator.new()
 var buy_target := Vector2(-1.0, -1.0)
@@ -854,6 +919,7 @@ func restore_from_crash_save() -> bool:
 				enemy.pos = _spawn_position(player.pos, 200.0)
 	var egg_list: Array[Dungeon.Egg] = dungeon.rooms[dungeon.index].eggs
 	bullets.clear()
+	hazards.clear()
 	var b_raw = data.get("bullets", [])
 	if typeof(b_raw) == TYPE_ARRAY:
 		for raw_b in b_raw:
@@ -940,6 +1006,7 @@ func quit_active_run(keep_rewards := true) -> void:
 	player = _new_fresh_player()
 	enemies.clear()
 	bullets.clear()
+	hazards.clear()
 	waves.clear()
 	swing = Swing.new()
 	offers.clear()
@@ -1065,6 +1132,8 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	phantom_clock += dt
 	banner_time = maxf(0.0, banner_time - dt)
 	if player.hp <= 0.0:
+		if player.death_time == 0.0:
+			hero_action.emit("hero_death", false)
 		player.death_time += dt
 		if player.death_time > 1.1:
 			# 死亡结束本局：只结算局外余烬与战绩，清掉崩溃恢复快照，下次进副本从 Lv.1 重新开始
@@ -1077,6 +1146,8 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		player.stealth_time = maxf(0.0, player.stealth_time - dt)
 		if player.jux_time > 0.0:
 			player.jux_time = maxf(0.0, player.jux_time - dt)
+			if player.jux_time <= 0.0:
+				hero_action.emit("jux_end", false)
 		# 宝物冷却（10 秒）：从按下使用开始计时，独立于隐身持续时间
 		for tid in player.treasure_cds.keys():
 			var cd_left := float(player.treasure_cds[tid]) - dt
@@ -1115,8 +1186,12 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 				player.charge_lunge = Vector2.ZERO
 				# 起手这一帧按当前瞄准定住方向，之后蓄力期间不再改朝向
 				player.aim = (aim_point - player.pos).angle()
+				hero_action.emit("charge_start", false)
+			var prev_charge_time := player.charge_time
 			player.charging = true
 			player.charge_time = minf(player.charge_time + dt * player.charge_speed, CHARGE_OVERHOLD)
+			if player.branch != BRANCH_DEMON and prev_charge_time < CHARGE_TIME and player.charge_time >= CHARGE_TIME:
+				hero_action.emit("charge_ready", false)
 			if player.branch == BRANCH_DEMON and player.charge_time >= CHARGE_TIME:
 				# 魔族：蓄满吃血怒，不放剑气
 				player.charging = false
@@ -1176,7 +1251,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			if movement.length() > 0.2:
 				player.move_dir = movement.normalized()
 			var stride := SPRINT_MULTIPLIER if player.sprinting else 1.0
-			player.pos = _move_player(movement.normalized() * 148.0 * player.speed * stride * _web_drag() * dt)
+			player.pos = _move_player(movement.normalized() * 148.0 * player.speed * stride * _web_drag() * _ailment_drag() * dt)
 		movement_delta = player.pos - before_movement
 		# 蓄力时锁定方向：起手按住蓄力键那一刻的朝向就是这一刀的方向，蓄力期间转鼠标/划屏都不再改朝向
 		if not player.charging:
@@ -1186,10 +1261,12 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			if time - player.last_attack > 1.15 or move_data(player.next_move).level > player.level:
 				player.next_move = 0
 			start_swing(player.next_move)
+	_update_ailments(dt)
 	update_swing(dt)
 	_update_phantom(dt)
 	update_enemies(dt)
 	_update_bullets(dt)
+	_update_hazards(dt)
 	update_waves(dt)
 	if player.hp <= 0.0:
 		return
@@ -1255,6 +1332,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	dungeon.enter(index)
 	enemies.clear()
 	bullets.clear()
+	hazards.clear()
 	waves.clear()
 	swing.active = false
 	swing.hits.clear()
@@ -1279,14 +1357,8 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 		room.kind = Dungeon.Kind.FIGHT
 	match room.kind:
 		Dungeon.Kind.START, Dungeon.Kind.FIGHT:
-			var count := 3 + dungeon.depth + rng.randi_range(0, 1)
 			var cavern := _cavern()
-			if not cavern.is_empty():
-				count = roundi(count * float(cavern.enemy_scale["start" if room.kind == Dungeon.Kind.START else "fight"]))
-			var spawn_pool := Data.spawn_pool()
-			for i in count:
-				var pool_size: int = mini(spawn_pool.size(), [4, 5, 8, 9, 11][mini(dungeon.depth, 4)])
-				var type: EnemyType = spawn_pool[rng.randi_range(0, pool_size - 1)] as EnemyType
+			for type in _pick_spawns(_spawn_budget(index)):
 				var spawned := spawn_enemy(type, _spawn_position(player.pos, 170.0))
 				spawned.asleep = not cavern.is_empty()
 		Dungeon.Kind.BOSS:
@@ -1332,6 +1404,41 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			_start_event()
 	# 进门就给一小段无敌，避免刚落地就被贴脸
 	player.invulnerable = maxf(player.invulnerable, 0.85)
+
+## 这间房有几个刷怪名额：主题写了 spawn_budget [最少, 最多] 就越靠近 Boss 房越多，再上下浮动一点；没写的按层数
+func _spawn_budget(index: int) -> float:
+	var span := Data.theme_spawn_budget(dungeon.theme)
+	if span == Vector2.ZERO:
+		return 3 + dungeon.depth + rng.randi_range(0, 1)
+	var sway := rng.randf_range(-1.0, 1.0)
+	return clampf(roundf(lerpf(span.x, span.y, dungeon.boss_nearness(index)) + sway), span.x, span.y)
+
+## 按名额抽这间房的怪：主题有自己的刷怪表就按权重抽，抽到的扣掉它占的名额（spawn_cost），直到剩下的谁也放不进；
+## 没有刷怪表的从公共怪物池抽，一只占一个名额
+func _pick_spawns(budget: float) -> Array[EnemyType]:
+	var out: Array[EnemyType] = []
+	var table := Data.theme_spawns(dungeon.theme)
+	if table.is_empty():
+		var pool := Data.spawn_pool()
+		var size: int = mini(pool.size(), [4, 5, 8, 9, 11][mini(dungeon.depth, 4)])
+		for i in int(budget):
+			out.append(pool[rng.randi_range(0, size - 1)] as EnemyType)
+		return out
+	var room_for := maxf(1.0, budget / maxf(Data.theme_spawn_budget(dungeon.theme).x, 1.0))   # max 是名额最少时的上限，名额多了按比例放宽
+	while true:
+		var open := table.filter(func(row: Dictionary) -> bool: return row.cost <= budget + 0.001 and out.count(row.enemy) < roundi(row.max * room_for))
+		if open.is_empty():
+			return out
+		var roll: float = rng.randf() * open.reduce(func(sum: float, row: Dictionary) -> float: return sum + row.weight, 0.0)
+		var pick: Dictionary = open[-1]
+		for row: Dictionary in open:
+			roll -= row.weight
+			if roll < 0.0:
+				pick = row
+				break
+		out.append(pick.enemy as EnemyType)
+		budget -= pick.cost
+	return out
 
 func _item_pool() -> Array[int]:
 	var pool: Array[int] = []
@@ -1623,6 +1730,7 @@ func _try_use_juxtaposition() -> bool:
 	player.treasure_cds[TREASURE_JUXTAPOSITION] = treasure_cooldown_total(TREASURE_JUXTAPOSITION)
 	player.jux_time = juxtaposition_duration()
 	_reset_phantom_state()
+	hero_action.emit("jux_start", false)
 	notice.emit(player.pos + Vector2(0, -18), "并列 · %.0f 秒" % player.jux_time, Color("#8fd7ff"))
 	return true
 
@@ -1667,6 +1775,7 @@ func _trigger_smoke_impact() -> void:
 	smoke_fx_time = 0.0
 	smoke_fx_pos = player.pos + fwd * 27.0 + Vector2(fwd.y, -fwd.x) * 6.0
 	smoke_fx_dir = fwd
+	hero_action.emit("smoke_cast", false)
 	notice.emit(player.pos + Vector2(0, -18), "隐身 · 无敌 %.0f 秒" % stealth_duration(), Color("#b7efe4"))
 
 func _apply_modifier(mod: Dictionary) -> void:
@@ -1845,6 +1954,7 @@ func _spawn_phantom_wave(snap: Dictionary, origin: Vector2) -> void:
 		wave.charged = false
 		wave.pierce = true
 		waves.append(wave)
+	hero_action.emit("wave_cast", true)
 	if phantom_debug_log:
 		print("PHANTOM_WAVE move=%d charged=%s t=%.3f" % [phantom_swing.move, str(charged), time])
 
@@ -1861,6 +1971,7 @@ func _phantom_blink_strike(snap: Dictionary) -> void:
 		phantom_facing = (to - from).normalized()
 	if not bool(snap.get("blink_attack", false)):
 		return
+	hero_action.emit("blink_strike", true)
 	var path_from: Vector2 = from
 	var raw_origin = snap.get("dash_origin", from)
 	if typeof(raw_origin) == TYPE_VECTOR2 and (raw_origin as Vector2).distance_to(to) >= 4.0:
@@ -1931,9 +2042,14 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 		phantom_swing.egg_hits.clear()
 		phantom_swing.fixture_hits.clear()
 		phantom_swing.fired = false
+		phantom_swing.sound_played = false
 		_phantom_swing_serial = serial
 		_phantom_last_progress = -1.0
 		phantom_attack_serial += 1
+		var p_cue := Data.hero_move_cue(str(move_data(phantom_swing.move).id))
+		if not str(p_cue.sound).is_empty() and float(p_cue.at) <= 0.0:
+			phantom_swing.sound_played = true
+			hero_action.emit(str(p_cue.sound), true)
 		if phantom_debug_log:
 			print("PHANTOM_SWING serial=%d move=%d t=%.3f clock=%.3f delay=%.3f" % [
 				serial, phantom_swing.move, time, phantom_clock, phantom_delay()])
@@ -1972,6 +2088,10 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 				_damage_egg(egg, origin.direction_to(egg.pos))
 		_strike_fixtures(func(at: Vector2, radius: float) -> bool: return _in_phantom_swing(origin, at, radius, reach, half_arc, arc_offset),
 			phantom_swing.fixture_hits, origin)
+	var p_cue := Data.hero_move_cue(str(move.id))
+	if not phantom_swing.sound_played and not str(p_cue.sound).is_empty() and prog >= float(p_cue.at):
+		phantom_swing.sound_played = true
+		hero_action.emit(str(p_cue.sound), true)
 	var release_at: float = WAVE_RELEASE_PROGRESS if phantom_swing.charged else float(move.wave_release)
 	var wave_finisher: bool = phantom_swing.move == Data.move_index("wave") and int(snap.branch) != BRANCH_DEMON and not phantom_swing.boost
 	var dragon: bool = int(snap.branch) == BRANCH_DRAGON
@@ -2062,6 +2182,7 @@ func start_swing(move: int) -> void:
 	swing.elapsed = 0.0
 	swing.direction *= -1
 	swing.fired = false
+	swing.sound_played = false
 	swing.charged = false
 	swing.hits.clear()
 	swing.egg_hits.clear()
@@ -2071,6 +2192,10 @@ func start_swing(move: int) -> void:
 	player.next_move = (move + 1) % combo_move_count()
 	player.last_attack = time
 	_hero_swing_serial += 1
+	var m_cue := Data.hero_move_cue(str(move_data(move).id))
+	if not str(m_cue.sound).is_empty() and float(m_cue.at) <= 0.0:
+		swing.sound_played = true
+		hero_action.emit(str(m_cue.sound), false)
 	if phantom_debug_log:
 		print("HERO_SWING serial=%d move=%d t=%.3f clock=%.3f" % [_hero_swing_serial, move, time, phantom_clock])
 
@@ -2111,6 +2236,10 @@ func update_swing(dt: float) -> void:
 	var reach: float = move.reach * player.reach * (1.42 if swing.boost else 1.0)
 	var half_arc := deg_to_rad(move.arc) * 0.5
 	# 满蓄居合斩沿用旧剑气的命中窗口；普攻按各自动画的挥砍帧区间结算
+	var swing_cue := Data.hero_move_cue(str(move.id))
+	if not swing.sound_played and not str(swing_cue.sound).is_empty() and progress >= float(swing_cue.at):
+		swing.sound_played = true
+		hero_action.emit(str(swing_cue.sound), false)
 	var contact_end: float = 0.9 if swing.charged else float(move.contact_end)
 	var arc_offset: float = 0.0 if swing.charged else float(move.arc_offset)
 	if progress >= move.contact_start and progress < contact_end:
@@ -2159,6 +2288,7 @@ func update_swing(dt: float) -> void:
 	var release_at: float = WAVE_RELEASE_PROGRESS if swing.charged else float(move.wave_release)
 	if not swing.fired and progress > release_at and (wave_finisher or dragon):
 		swing.fired = true
+		hero_action.emit("wave_cast", false)
 		var angle := swing.angle
 		if wave_finisher:
 			# 第三下「剑气·大劈」：保持原尺寸（龙族全普攻带剑气，但最后一下不再额外放大）
@@ -2273,6 +2403,7 @@ func _start_demon_rage() -> void:
 		* (1.0 + player.rage_duration_bonus)
 	player.buff_time = player.buff_max
 	player.rage_kills = 0
+	hero_action.emit("rage_start", false)
 	notice.emit(player.pos, "血怒", Color(1.0, 0.42, 0.36))
 	_set_banner("血怒 · 攻速 +50%", 1.8)
 
@@ -2292,6 +2423,7 @@ func _on_dash_end() -> void:
 		player.blink_trail.clear()
 		player.afterimage_time = 0.2
 		player.afterimage_pos = player.pos
+		hero_action.emit("blink_start", false)
 
 func _blink_strike() -> void:
 	_hero_blink_serial += 1
@@ -2302,6 +2434,7 @@ func _blink_strike() -> void:
 	player.move_dir = player.blink_dir
 	var to := player.pos
 	player.blink_trail.assign([from, to])
+	hero_action.emit("blink_strike", false)
 	# 「影袭」没解锁时只位移，不伤路径上的敌人
 	if meta.level_of("M3") <= 0:
 		return
@@ -2361,6 +2494,7 @@ func _cancel_attack_for_dodge() -> bool:
 		swing.active = false
 		swing.charged = false
 		swing.fired = false
+		swing.sound_played = false
 		swing.boost = false
 		swing.hits.clear()
 		swing.egg_hits.clear()
@@ -2387,6 +2521,10 @@ func _start_dash(movement: Vector2) -> void:
 	player.dodge_check = DASH_INVULNERABLE
 	player.dash_trail.clear()
 	player.dash_trail.append(player.pos)
+	hero_action.emit("dash", false)
+	for id: String in player.ailments.keys():       # 闪避挣脱蛛丝
+		if Data.ailment(id).dash_frees:
+			player.ailments.erase(id)
 
 func attack_speed_factor() -> float:
 	# 攻速 = 道具/事件/成长累加的 attack_speed × 血怒 1.5；至少 0.1 防止除零或倒放
@@ -2418,17 +2556,141 @@ func spawn_bullet(position: Vector2, angle: float, speed: float, damage: float, 
 
 func _step_shot(shot: Shot, dt: float) -> bool:
 	shot.life -= dt
+	shot.age += dt
 	shot.pos += shot.velocity * dt
 	return shot.life > 0.0 and (shot.pierce or not dungeon.solid(dungeon.cell_at(shot.pos)))
 
 func _update_bullets(dt: float) -> void:
 	for i in range(bullets.size() - 1, -1, -1):
 		var bullet := bullets[i]
-		if not _step_shot(bullet, dt):
+		var attack := shot_attack(bullet)
+		var flying := _step_shot(bullet, dt)
+		var hit: bool = flying and not (attack.get("lob", false) and bullet.damage <= 0.0) and bullet.pos.distance_to(player.pos) < PLAYER_RADIUS + 6.0
+		if hit:
+			if attack.is_empty():
+				hurt_player(bullet.damage)
+			elif bullet.damage > 0.0:
+				hurt_player(bullet.damage, attack.ailment)
+			elif player.invulnerable <= 0.0:           # 蛛丝不伤人，只缠人
+				afflict(attack.ailment)
+		if hit or not flying:
 			bullets.remove_at(i)
-		elif bullet.pos.distance_to(player.pos) < PLAYER_RADIUS + 6.0:
-			hurt_player(bullet.damage)
-			bullets.remove_at(i)
+			if not attack.is_empty() and not attack.pool.is_empty():
+				_add_hazard(attack.pool.fx, bullet.pos, attack.pool.radius, attack.pool.seconds, attack.ailment, attack.pool.hold)
+
+## 能不能往玩家脚下再铺一滩：同样的不超过 most 处（飞着的也算），玩家已经踩着一处就不叠
+func can_lay(pool: Dictionary) -> bool:
+	var count := 0
+	for hazard in hazards:
+		if hazard.fx == pool.fx and hazard.age < hazard.active:
+			count += 1
+			if SpiderAi.in_zone(player.pos, hazard.pos, hazard.radius):
+				return false
+	for shot in bullets:
+		var attack := shot_attack(shot)
+		if not attack.is_empty() and attack.pool.get("fx", "") == pool.fx:
+			count += 1
+	for enemy in enemies:                           # 正抬头要吐、还没吐出来的也占一处
+		if enemy.ai == "spider" and enemy.hp > 0.0 and (enemy.phase == 1 or enemy.phase == 2 and not enemy.fired) \
+				and Data.enemy(enemy.type).spider.attacks[enemy.attack].pool.get("fx", "") == pool.fx:
+			count += 1
+	return count < pool.most
+
+## 蜘蛛吐的弹体对应哪一招；普通弹返回空的
+func shot_attack(shot: Shot) -> Dictionary:
+	return {} if shot.shooter == "" else Data.enemy_by_id(shot.shooter).spider.attacks[shot.attack]
+
+## 蜘蛛吐一发。lob 的飞到玩家此刻站的地方落地，其余的直飞 flight 秒
+func spit(enemy: Enemy, attack_index: int, delta: Vector2) -> void:
+	var spider: Dictionary = Data.enemy(enemy.type).spider
+	var attack: Dictionary = spider.attacks[attack_index]
+	var from := enemy.pos + Vector2.from_angle(enemy.charge_angle) * enemy.radius
+	var flight := player.pos - from
+	if absf(angle_difference(enemy.charge_angle, delta.angle())) > 1.0:
+		flight = Vector2.from_angle(enemy.charge_angle) * delta.length()
+	var speed := float(Data.spider_rig().shots[attack.shot].speed)
+	var shot := spawn_bullet(from, flight.angle(), speed, enemy.damage * attack.damage, Color.WHITE)
+	shot.shooter = enemy.id
+	shot.attack = attack_index
+	shot.life = maxf(flight.length() / speed, 0.05) if attack.lob else float(attack.flight)
+	shot.max_life = shot.life
+
+func _add_hazard(fx: String, at: Vector2, radius: float, seconds: float, ailment: String, hold := 0.0) -> void:
+	var hazard := Hazard.new()
+	hazard.fx = fx
+	hazard.pos = at
+	hazard.radius = radius
+	hazard.active = seconds
+	hazard.hold = hold
+	hazard.ailment = ailment
+	hazards.append(hazard)
+
+func _update_hazards(dt: float) -> void:
+	for i in range(hazards.size() - 1, -1, -1):
+		var hazard := hazards[i]
+		hazard.age += dt
+		if hazard.age < hazard.active and player.dash_time <= 0.0 and SpiderAi.in_zone(player.pos, hazard.pos, hazard.radius):
+			afflict(hazard.ailment)
+		if hazard.age >= hazard.active and hazard.fx_age() >= CombatFx.seconds_of(hazard.fx):
+			hazards.remove_at(i)
+
+## 给玩家挂上状态；已经减速时再中一发就变成 again（定身）。隐身时不吃，resist 期间不重复定身
+func afflict(id: String) -> void:
+	if id == "" or player.hp <= 0.0 or player.stealth_time > 0.0:
+		return
+	var spec := Data.ailment(id)
+	if spec.again != "":
+		if player.ailments.has(spec.again):
+			return
+		if player.ailments.has(id) and not player.resists.has(spec.again):
+			player.ailments.erase(id)
+			spec = Data.ailment(spec.again)
+	if player.resists.has(spec.id):
+		return
+	var old: Dictionary = player.ailments.get(spec.id, {})
+	if old.is_empty():
+		notice.emit(player.pos, spec.name, spec.color)
+	player.ailments[spec.id] = {"left": spec.seconds, "tick": float(old.get("tick", spec.interval))}
+	if spec.resist > 0.0:
+		player.resists[spec.id] = spec.resist
+
+func _update_ailments(dt: float) -> void:
+	for id: String in player.resists.keys():
+		player.resists[id] -= dt
+		if player.resists[id] <= 0.0:
+			player.resists.erase(id)
+	for id: String in player.ailments.keys():
+		var now: Dictionary = player.ailments[id]
+		var spec := Data.ailment(id)
+		now.left -= dt
+		if spec.damage > 0.0 and player.hp > 0.0:
+			now.tick -= dt
+			if now.tick <= 0.0:
+				now.tick += spec.interval
+				if player.stealth_time <= 0.0:
+					_drain_player(spec.damage, spec.color)
+		if now.left <= 0.0 or player.hp <= 0.0:
+			player.ailments.erase(id)
+
+func _ailment_drag() -> float:
+	var out := 1.0
+	for id: String in player.ailments:
+		out = minf(out, Data.ailment(id).move)
+	return out
+
+## 持续伤害：不看也不给受击无敌，不打断动作，只闪一下
+func _drain_player(damage: float, color: Color) -> void:
+	player.hp = maxf(0.0, player.hp - damage)
+	player.hit_flash = maxf(player.hit_flash, 0.4)
+	notice.emit(player.pos, "-%s" % str(snappedf(damage, 0.01)), color)
+
+## 喷火这类连续灼烧：闪避和受击保护都挡得住，但自己不触发受击保护
+func scorch_player(damage: float, ailment: String) -> void:
+	if player.invulnerable > 0.0 or player.stealth_time > 0.0 or player.hp <= 0.0:
+		return
+	player.dodge_check = 0.0
+	_drain_player(damage, Color.LIGHT_CORAL)
+	afflict(ailment)
 
 func _wave_metrics(wave: Shot, pos_override: Variant = null) -> Dictionary:
 	# 与 battlefield._wave_metrics 相同的刀弧参数：中心、半径、张角、厚度
@@ -2570,7 +2832,7 @@ func update_waves(dt: float) -> void:
 			return false, wave.fixture_hits, wave.pos - heading * 60.0)
 
 
-func hurt_player(damage: float) -> void:
+func hurt_player(damage: float, ailment := "") -> void:
 	if player.invulnerable > 0.0 or player.stealth_time > 0.0 or player.hp <= 0.0:
 		return
 	player.dodge_check = 0.0
@@ -2584,12 +2846,43 @@ func hurt_player(damage: float) -> void:
 	elif not player.charging:
 		player.hurt = 1.0
 	hurt_slowdown = maxf(hurt_slowdown, 0.06)
+	hero_action.emit("hero_hurt", false)
+	for id: String in player.ailments.keys():       # 挨了打，缠身的丝就断了：定住一次最多吃一下
+		if Data.ailment(id).hit_frees:
+			player.ailments.erase(id)
 	notice.emit(player.pos, "-%s" % str(snappedf(damage, 0.01)), Color.LIGHT_CORAL)
+	afflict(ailment)
+
+## 这一下是不是打在正面的硬壳上（enemies.json 的 front）。direction 是攻击前进的方向
+func _hits_front(enemy: Enemy, direction: Vector2) -> bool:
+	var def := Data.enemy(enemy.type)
+	if not def.has("front") or direction.is_zero_approx():
+		return false
+	if enemy.guard_broken or (def.front.open_on_attack and enemy.phase != 0):   # 破防了，或者出手时盾挪开了
+		return false
+	return absf(enemy.facing.angle_to(-direction)) <= float(def.front.arc) * 0.5
+
 
 func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_hit := false,
 		apply_hit_stop := true) -> void:
-	if player.buff_time > 0.0:
-		player.hp = minf(player.max_hp, player.hp + 0.09)
+	var def := Data.enemy(enemy.type)
+	var direction := push.normalized()
+	var impact_position := enemy.pos - direction * enemy.radius * 0.65 + Vector2.UP * enemy.radius * 0.35
+	var from_front := _hits_front(enemy, direction)
+	if from_front and def.front.immune and enemy.hp > 0.0 and damage > 0.0:
+		_wake(enemy)
+		enemy.block_flash = 0.25
+		material_hit.emit(enemy, impact_position, direction, def.front.material, apply_hit_stop)
+		if def.front.blocks > 0:
+			enemy.blocks += 1
+			enemy.block_time = def.front.block_reset
+			if enemy.blocks >= def.front.blocks:
+				enemy.guard_broken = true
+				enemy.block_time = def.front.broken_time
+				notice.emit(enemy.pos, "破防", Color.ORANGE)
+				return
+		notice.emit(enemy.pos, def.front.notice, Color.LIGHT_GRAY)
+		return
 	if enemy.hp <= 0.0 or damage <= 0.0:
 		return
 	last_damage_source = "phantom" if _phantom_dealing_damage else "hero"
@@ -2599,17 +2892,18 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 	enemy.hp -= damage
 	enemy.hurt = 0.22
 	_wake(enemy)
-	if player.hp > 0.0:
-		player.hp = minf(player.max_hp, player.hp + damage * player.lifesteal)
-	var def := Data.enemy(enemy.type)
 	var mat_id := enemy.hit_material if not enemy.hit_material.is_empty() else str(def.hit_material)
+	if from_front:
+		mat_id = def.front.material
 	var mat := Data.material(mat_id)
+	if player.buff_time > 0.0 and mat.living:          # 血怒只从活物身上回血
+		player.hp = minf(player.max_hp, player.hp + 0.09)
+	if player.hp > 0.0 and mat.lifesteal:              # 只有血肉之躯才吸得到血
+		player.hp = minf(player.max_hp, player.hp + damage * player.lifesteal)
 	var armored: bool = bool(mat.armored)
 	var push_factor: float = def.push_factor
 	push_factor *= knockback_scale
 	enemy.knockback = (enemy.knockback + push * push_factor).limit_length(MAX_KNOCKBACK_SPEED * push_factor)
-	var direction := push.normalized()
-	var impact_position := enemy.pos - direction * enemy.radius * 0.65 + Vector2.UP * enemy.radius * 0.35
 	enemy_hit.emit(enemy, impact_position, direction, armored)
 	material_hit.emit(enemy, impact_position, direction, mat_id, apply_hit_stop)
 	notice.emit(enemy.pos, str(roundi(damage)), Color.KHAKI if crit else Color.WHITE)
@@ -2789,6 +3083,8 @@ func spawn_enemy(type: EnemyType, position: Vector2) -> Enemy:
 	enemy.phase_time = rng.randf_range(0.6, 1.4)
 	enemy.pounce_time = rng.randf_range(2.4, 3.6)
 	enemy.offset = rng.randf_range(0.0, TAU)
+	if enemy.ai == "spider":
+		SpiderAi.ready(self, enemy)
 	enemies.append(enemy)
 	return enemy
 
@@ -2846,6 +3142,12 @@ func update_enemies(dt: float) -> void:
 	var wake_distance := float(_cavern().get("wake_distance", INF))
 	for enemy in enemies:
 		enemy.hurt = maxf(0.0, enemy.hurt - dt)
+		enemy.block_flash = maxf(0.0, enemy.block_flash - dt)
+		if enemy.block_time > 0.0:
+			enemy.block_time -= dt
+			if enemy.block_time <= 0.0:
+				enemy.blocks = 0
+				enemy.guard_broken = false
 		enemy.attack_time = maxf(0.0, enemy.attack_time - dt)
 		enemy.slam_time = maxf(0.0, enemy.slam_time - dt)
 		if enemy.hp <= 0.0:
@@ -2854,6 +3156,12 @@ func update_enemies(dt: float) -> void:
 				enemy.split = true
 				_queue_summons(pending, int(def.split_spawn_index) as EnemyType, enemy.pos, float(def.split_spread))
 			enemy.death -= dt
+			if def.has("spider") and not def.spider.burst.is_empty() and not enemy.split:
+				var clip := SpiderRig.spec_of(def.spider.skin, "death")
+				if def.death_time - enemy.death >= float(clip.release) * float(clip.seconds):     # 毒囊爆开的那一刻
+					enemy.split = true
+					var burst: Dictionary = def.spider.burst
+					_add_hazard(burst.fx, enemy.pos, burst.radius, burst.seconds, burst.ailment)
 			continue
 		enemy.contact -= dt
 		var delta := player.pos - enemy.pos
@@ -2888,6 +3196,7 @@ func update_enemies(dt: float) -> void:
 				notice.emit(enemy.pos, str(bvar.summon_notice), Color.KHAKI)
 		var spider_boss := boss and variant == 1
 		var soldier := enemy.ai == "soldier"
+		var spider := enemy.ai == "spider"
 		if enemy.type == EnemyType.CHARGER or (boss and variant == 0):
 			velocity = _charge(enemy, angle, boss, rage, dt)
 		elif spider_boss:
@@ -2914,6 +3223,8 @@ func update_enemies(dt: float) -> void:
 			velocity = _ranged_boss(enemy, angle, distance, variant, rage, dt)
 		elif soldier:
 			velocity = _soldier(enemy, delta, dt)
+		elif spider:
+			velocity = SpiderAi.step(self, enemy, delta, dt)
 		elif enemy.type == EnemyType.CASTER:
 			velocity = _keep_range(enemy, angle, distance, 155.0, 235.0, 0.5)
 			enemy.age -= dt
@@ -2936,11 +3247,12 @@ func update_enemies(dt: float) -> void:
 		var steering := 1.0 - minf(enemy.knockback.length() / MAX_KNOCKBACK_SPEED, 0.88)
 		var motion := velocity * steering + enemy.impulse + enemy.knockback
 		# 小怪之间互相让位：追同一个目标时按视觉体宽保持间距，避免模型叠在一起
-		if not boss and not (soldier and enemy.phase != 0):
+		if not boss and not ((soldier or spider) and enemy.phase != 0):
 			motion += _separation_push(enemy) * enemy.speed * 1.5
 		# 八向移动：蜘蛛与其余敌人一样按 45° 步进取整方向（斜向速度不变）
 		var raw_motion := motion
-		motion = _snap_octant(motion)
+		if not spider:
+			motion = _snap_octant(motion)
 		if boss and enemy.phase == 2:
 			# 扑击阶段：只沿蓄力锁定的方向直线俯冲，不受受击击退/避让侧移影响而中途转向
 			motion = Vector2.from_angle(enemy.charge_angle) * (velocity.length() + enemy.impulse.length())
@@ -2951,8 +3263,8 @@ func update_enemies(dt: float) -> void:
 			step = enemy.avoid_dir * enemy.speed * 1.15 * dt
 		var before := enemy.pos
 		var after: Vector2
-		var pouncing := boss and enemy.phase == 2
-		if pouncing:
+		var pouncing := (boss and enemy.phase == 2) or (spider and enemy.phase != 0)
+		if pouncing and boss:
 			after = _pounce_move(enemy, step)
 		else:
 			after = dungeon.move_circle(enemy.pos, enemy.radius, step)
@@ -2982,7 +3294,7 @@ func update_enemies(dt: float) -> void:
 		enemy.gait += dt * (5.0 + 3.0 * enemy.stride)
 		# 八向蜘蛛序列帧时间轴（12fps × 8 帧）：只在走动时推进
 		enemy.walk_time += dt * enemy.stride
-		if not ((boss or soldier) and enemy.phase != 0):
+		if not spider and not ((boss or soldier) and enemy.phase != 0):
 			# 朝向带迟滞：未取整的移动方向要偏离当前朝向 30° 以上才换八向行，
 			# 避免目标正好压在 45° 分界线上时逐帧在相邻两行之间来回跳（鬼畜）
 			# BOSS 在蓄力/俯冲/收势期间朝向由 _charge 锁定，不被击退改写
@@ -2999,7 +3311,7 @@ func update_enemies(dt: float) -> void:
 					enemy.facing = _snap_octant(desired).normalized()
 		enemy.impulse *= exp(-6.0 * dt)
 		enemy.knockback *= exp(-KNOCKBACK_DECAY * dt)
-		if not soldier and enemy.contact <= 0.0 and enemy.pos.distance_to(player.pos) < enemy.radius + PLAYER_RADIUS + 1.0:
+		if not soldier and not spider and enemy.contact <= 0.0 and enemy.pos.distance_to(player.pos) < enemy.radius + PLAYER_RADIUS + 1.0:
 			hurt_player(enemy.damage)
 			enemy.contact = 0.85
 	for spawn in pending:
@@ -3044,7 +3356,7 @@ func _soldier(enemy: Enemy, delta: Vector2, dt: float) -> Vector2:
 
 func _hurt_radius(enemy: Enemy) -> float:
 	# 蜘蛛贴图比碰撞圈大得多，判定跟着视觉走，别让刀尖明明砍到腿却打空
-	if dungeon.theme == 1:
+	if dungeon.theme == 1 or enemy.ai == "spider":
 		return enemy.radius * (1.9 if enemy.type == EnemyType.BOSS else 1.7)
 	return enemy.radius
 

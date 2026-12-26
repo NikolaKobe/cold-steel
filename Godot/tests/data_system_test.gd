@@ -71,10 +71,10 @@ func _test() -> void:
 		and is_equal_approx(float(Data.treasure_by_id("invisibility_smoke").stealth_duration), 5.0)
 		and is_equal_approx(float(Data.treasure_by_id("invisibility_smoke").cooldown), 10.0),
 		"Treasure 隐身烟雾 config values mismatch")
-	_check(Data.enemies().size() == 9, "Expected 9 enemies in enemies.json")
+	_check(Data.enemies().size() == 14, "Expected 14 enemies in enemies.json")
 	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
-	_check(Data.materials().size() == 10, "Expected 10 materials in materials.json")
+	_check(Data.materials().size() == 13, "Expected 13 materials in materials.json")
 	_check(Data.boss_variants().size() == 3, "Expected 3 boss variants in enemies.json")
 	_check(Data.spawn_pool().size() == 11, "Expected 11 entries in spawn_pool")
 	_check(Data.spawn_pool().has(Run.EnemyType.SKELETON), "Skeleton must be included in spawn_pool")
@@ -475,7 +475,7 @@ func _test() -> void:
 	var main_run: Run = scene.run
 	var fb = scene.combat_feedback
 	fb.clear()
-	var flesh_target := main_run.spawn_enemy(Run.EnemyType.CORPSE, Dungeon.CENTER + Vector2(60, 0))
+	var flesh_target := main_run.spawn_enemy(Run.EnemyType.CASTER, Dungeon.CENTER + Vector2(60, 0))
 	main_run.damage_enemy(flesh_target, 5.0, Vector2.RIGHT * 80.0, false)
 	var flesh_impact = fb._impacts.get(flesh_target)
 	_check(flesh_impact != null and flesh_impact.material_id == "flesh" and flesh_impact.blood and not flesh_impact.armored,
@@ -497,7 +497,105 @@ func _test() -> void:
 	var egg_impact = fb._impacts.get(egg)
 	_check(egg_impact != null and egg_impact.material_id == "chitin" and egg_impact.blood and not fb.holds_impact_target(egg),
 		"Egg hit should emit chitin impact without freezing combat")
-	_check(fb._flesh_player.playing, "Chitin without custom wav should fall back to flesh stream")
+	_check(fb._sound_players["chitin"].playing and not fb._flesh_player.playing, "Chitin hit should play its own sound")
+	for mat: Dictionary in Data.materials():
+		_check(fb._sound_players.has(mat.sound_key) and fb._sound_players[mat.sound_key].stream != null, "Material %s has no hit sound of its own" % mat.id)
+
+	# 岩甲蛛：正面是石头、砍不动，背面是肉；吸血只对血肉之躯有效
+	for kind: String in Data.spider_rig().kinds:
+		_check(Data.enemy(Data.enemy_index("spider_" + kind)).id == "spider_" + kind, "Spider %s is missing from enemies.json" % kind)
+	main_run.player.lifesteal = 0.1
+	main_run.player.max_hp = 100.0
+	var strike := func(id: String, push: Vector2, phase := 0) -> Array:
+		fb.clear()
+		var foe := main_run.spawn_enemy(Data.enemy_index(id) as Run.EnemyType, Dungeon.CENTER + Vector2(90, 0))
+		foe.facing = Vector2.LEFT
+		foe.phase = phase
+		main_run.player.hp = 5.0
+		var full := foe.hp
+		main_run.damage_enemy(foe, 5.0, push, false)
+		return [fb._impacts[foe].material_id, full - foe.hp, main_run.player.hp - 5.0]
+	_check(strike.call("spider_rock", Vector2.RIGHT * 80.0) == ["stone", 0.0, 0.0], "Rock spider front must be immune stone")
+	_check(fb._sound_players["stone"].playing, "Rock spider front should sound like stone")
+	var back: Array = strike.call("spider_rock", Vector2.LEFT * 80.0)
+	_check(back[0] == "flesh" and is_equal_approx(back[1], 5.0) and is_equal_approx(back[2], 0.5), "Rock spider back must be flesh and feed lifesteal")
+	_check(strike.call("skeleton", Vector2.RIGHT * 80.0) == ["shield", 0.0, 0.0], "Skeleton shield must block the front")
+	for phase in [1, 2, 3]:
+		_check(strike.call("skeleton", Vector2.RIGHT * 80.0, phase)[1] > 0.0, "Skeleton must be open while attacking")
+	for id: String in ["wisp", "guardian", "spider_basic"]:
+		var dry: Array = strike.call(id, Vector2.RIGHT * 80.0)
+		_check(dry[0] == {"wisp": "spirit", "guardian": "metal", "spider_basic": "chitin"}[id], "%s front material mismatch" % id)
+		_check(dry[1] > 0.0 and is_zero_approx(dry[2]), "Lifesteal must not work on %s" % id)
+	_check(strike.call("skeleton", Vector2.LEFT * 80.0)[0] == "bone", "Skeleton back must be bone")
+	_check(strike.call("caster", Vector2.RIGHT * 80.0)[2] > 0.0 and is_zero_approx(strike.call("corpse", Vector2.RIGHT * 80.0)[2]), "Lifesteal must work on flesh")
+	main_run.player.lifesteal = 0.0
+	main_run.player.buff_time = 10.0
+	for id: String in ["caster", "corpse", "spider_basic", "wisp", "guardian"]:
+		var gain: float = strike.call(id, Vector2.RIGHT * 80.0)[2]
+		_check(is_equal_approx(gain, 0.09 if id in ["caster", "spider_basic"] else 0.0), "Rage heal on %s is %f" % [id, gain])
+	_check(is_zero_approx(strike.call("skeleton", Vector2.RIGHT * 80.0)[2]), "Rage must not heal from a blocked hit")
+	main_run.player.buff_time = 0.0
+
+	# 盾连续挡 3 下就破防，过一阵恢复；中间停手就重新算
+	main_run.enemies.clear()
+	var guard := main_run.spawn_enemy(Run.EnemyType.SKELETON, main_run.player.pos + Vector2(400, 0))
+	var front: Dictionary = Data.enemy(guard.type).front
+	var hit := func() -> float:
+		var before := guard.hp
+		guard.phase = 0
+		guard.facing = Vector2.LEFT
+		main_run.damage_enemy(guard, 2.0, Vector2.RIGHT, false)
+		return before - guard.hp
+	var wait := func(seconds: float) -> void:
+		for i in ceili(seconds / Run.DT):
+			main_run.update_enemies(Run.DT)
+	_check([hit.call(), hit.call(), hit.call(), hit.call()] == [0.0, 0.0, 0.0, 2.0], "Shield must break after three blocks")
+	_check(Run.Enemy.from_save_dict(guard.to_save_dict()).guard_broken, "Broken guard must survive saving")
+	wait.call(float(front.broken_time) + 0.05)
+	_check([hit.call(), hit.call()] == [0.0, 0.0], "Shield must recover after a while")
+	wait.call(float(front.block_reset) + 0.05)
+	_check([hit.call(), hit.call(), hit.call(), hit.call()] == [0.0, 0.0, 0.0, 2.0], "Block count must reset when left alone")
+
+	# 主角动作音效表与触发校验
+	var hero_audio = scene.hero_audio
+	_check(hero_audio != null, "Main scene should mount HeroAudio")
+	for spec: Dictionary in Data.hero_sounds():
+		var sid := str(spec.id)
+		_check(hero_audio._players.has(sid) and hero_audio._players[sid].stream != null,
+			"Hero sound '%s' failed to load audio stream" % sid)
+	for mv: Dictionary in Data.moves():
+		_check(not Data.hero_move_sound(str(mv.id)).is_empty(),
+			"Base move '%s' is missing hero sound mapping" % str(mv.id))
+	for mv: Dictionary in Data.demon_moves():
+		_check(not Data.hero_move_sound(str(mv.id)).is_empty(),
+			"Demon move '%s' is missing hero sound mapping" % str(mv.id))
+	hero_audio.played_count.clear()
+	hero_audio.advance(1.0)
+	main_run.player.branch = 0
+	main_run.start_swing(0)
+	_check(int(hero_audio.played_count.get("swing_slash", 0)) == 0, "Hero slash should wait for swing cue")
+	main_run.update_swing(0.18)
+	_check(int(hero_audio.played_count.get("swing_slash", 0)) == 1, "Hero slash should play swing_slash at cue time")
+	main_run._start_dash(Vector2.RIGHT)
+	_check(int(hero_audio.played_count.get("dash", 0)) == 1, "Hero dash should play dash")
+	main_run.player.invulnerable = 0.0
+	main_run.player.stealth_time = 0.0
+	main_run.player.hp = 5.0
+	main_run.hurt_player(1.0)
+	_check(int(hero_audio.played_count.get("hero_hurt", 0)) == 1, "Hero hurt should play hero_hurt")
+	main_run._start_demon_rage()
+	_check(int(hero_audio.played_count.get("rage_start", 0)) == 1, "Demon rage should play rage_start")
+	main_run._trigger_smoke_impact()
+	_check(int(hero_audio.played_count.get("smoke_cast", 0)) == 1, "Smoke cast should play smoke_cast")
+	main_run.player.treasures = {"juxtaposition": true}
+	main_run.player.jux_time = 0.0
+	main_run.player.treasure_cds.clear()
+	main_run._try_use_juxtaposition()
+	_check(int(hero_audio.played_count.get("jux_start", 0)) == 1, "Juxtaposition should play jux_start")
+	main_run.player.buff_time = 0.0
+	hero_audio.update_footstep(0.10, 140.0, 18.0, false)
+	_check(int(hero_audio.played_count.get("step_stone", 0)) == 1, "Walking should play step_stone")
+	hero_audio.clear()
 
 	fb.clear()
 	var spirit_target := RefCounted.new()

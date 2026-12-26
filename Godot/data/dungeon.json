@@ -17,9 +17,16 @@
       "wall_material": "stone",
       "egg_material": "chitin",
       "blockers": [[5, 3, 2, 2], [14, 3, 2, 2], [7, 8, 2, 2], [12, 8, 2, 2]],
+      "spawn_budget": [8, 25],
+      "spawns": [
+        {"enemy": "spider_basic", "weight": 6},
+        {"enemy": "spider_venom", "weight": 2, "max": 3},
+        {"enemy": "spider_silk", "weight": 2, "max": 2},
+        {"enemy": "spider_fire", "weight": 1.5, "max": 2},
+        {"enemy": "spider_rock", "weight": 1.5, "max": 2}
+      ],
       "cavern": {
-        "_doc": "HD-2D 大房间，格局由种子生成（cavern_layout.gd）。width/height 为房间外框格数；floor 为地面格数范围（旧房间是 190 格，普通房 2～3 倍、Boss 房 3～4 倍）；clear 为房间中心不放挡路物的椭圆半径；mounds 为房间中部的岩丘数量；roomy 为要求大片空地连通，免得 Boss 卡在窄缝里；gap 为挡路物四周至少空几格（默认 2）；gardens 为苔藓花圃数量，garden_density 为每平方格半径长几株；cells_per_* 为平均多少格地面放一件，越小越密；center 为按房间用途摆在中心附近的摆件 [种类, x, y]。enemy_scale 为怪物数量倍率，wake_distance 为怪物察觉玩家的距离（像素）。",
-        "enemy_scale": {"start": 1.35, "fight": 1.7},
+        "_doc": "HD-2D 大房间，格局由种子生成（cavern_layout.gd）。width/height 为房间外框格数；floor 为地面格数范围（旧房间是 190 格，普通房 2～3 倍、Boss 房 3～4 倍）；clear 为房间中心不放挡路物的椭圆半径；mounds 为房间中部的岩丘数量；roomy 为要求大片空地连通，免得 Boss 卡在窄缝里；gap 为挡路物四周至少空几格（默认 2）；gardens 为苔藓花圃数量，garden_density 为每平方格半径长几株；cells_per_* 为平均多少格地面放一件，越小越密；center 为按房间用途摆在中心附近的摆件 [种类, x, y]。wake_distance 为怪物察觉玩家的距离（像素）。",
         "wake_distance": 330,
         "wake_group": 130,
         "egg_extra": [1, 3],

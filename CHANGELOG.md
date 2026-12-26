@@ -1,5 +1,60 @@
 # 开发记录
 
+## 2026-12-26 蜘蛛改成真像素拼装，不再乱跳，并跟着镜头景深变虚
+
+- **真像素**：部件图（`spiders2d/skins/`）改为 1 点就是成品 1 点，每种 20 色、没有半透明，可直接用像素画软件修改。拼帧（`SpiderBaker`）时关节和身体落在整格、身体转角 15 度一档、颜色照搬，姿势没变像素就不动；墨边在拼好后统一描。原来是高清部件每帧现缩，所以点一直在变。
+- **固定 2×2**：蜘蛛和它身上的特效在战斗里固定放大 2 倍并对齐屏幕像素，不再随远近缩放。
+- **移轴**：蜘蛛和它们的特效按离主角的前后距离变虚，曲线与场景的镜头景深相同，强度是 `data/cavern.json` 的 `entity_blur`。着色器共用 `shaders/sprite_soften.gdshaderinc`。手机版没有镜头景深，整屏由后期虚化，不重复处理。
+- **前后遮挡**：蜘蛛站在树、石柱、石棺等摆件后面时，被挡住的部分真的藏到后面（原来总画在最上层，看着像挂在树上）。画面上高过 26 像素的摆件自动登记为高物，不再靠 `cavern.json` 的 `tall`；主角在它们后面时仍是半透明盖一层，保证看得见自己。
+- **影子**：蛛巢里蜘蛛和主角的圆盘影子、3D 替身投影都去掉，改成一套真投影。蜘蛛按骨架关节的离地高度顺着主光算到地面（`SpiderBaker.bake_shade`，存 `baked/*_shade.png`），主角用当前帧身形从脚底放倒；方向取自 `cavern.json` 的 `key`，改了主光要重跑烘焙。
+- **走路 12 帧**：`spider_rig.json` 的 `walk.frames` 由 8 改 12，图集重新烘焙。
+- **受击声更贴近选定的原声**：实战里受击声从 -9 dB 提到 -3 dB，不再被挥刀声盖住；受击和蜘蛛招式的随机音高收窄到 ±2%。声音文件没变。
+- 改了部件图后跑 `tests/spider2d_bake.gd -- <目录> --save` 重新拼图集。`spiders2d/spider_pixel.gdshader` 不再需要，已删。
+
+## 2026-12-26 五种蜘蛛接入战斗，替换蛛巢旧小怪；按名额随机刷怪
+
+- **刷怪名额**：怪物表新增 `spawn_cost`（占房间几个名额，默认 1）。主题可在 `dungeon.json` 写自己的刷怪表 `spawns`（`enemy`、`weight` 权重、`max` 每间上限），按权重抽，抽到就扣名额，直到放不下。猎杀幼蛛 0.5、织网蛛 1、毒囊蛛 1、熔火蛛 1.5、岩甲蛛 2。没有刷怪表的主题照旧从 `spawn_pool` 抽。
+- **越靠近 Boss 房怪越多**：蛛巢每间房的名额改为 8～25（`dungeon.json` 的 `spawn_budget`），按走到 Boss 房要几步算，不再跟层数和 `enemy_scale`（已删）走；每种怪的 `max` 随名额按比例放宽。
+- **织网蛛重做**：原来要连中两发才定身，而且吐丝的冷却也拦着撕咬，几乎咬不到人。现在抛网铺在地上（`silk_web`，半径 92，踩着才减速，6 秒，全场最多 4 张），和直射的缠身弹是两个技能，每次随机出一个；缠身一发即定身 1.5 秒，随后冲上来咬。挨打或闪避立刻松绑，6 秒内所有织网蛛都不能再缠。
+- **特效真像素**：`art/spider-2d/tools/fx/solid.py` 把全部特效转成无半透明、每个最多 14 种颜色的硬边像素；播放固定 2 倍、对齐屏幕像素，不再旋转缩放；喷火改为 11 个预转角度。`combat_fx.json` 改为每个角度一份格子（`turns`）。
+- **特效有头有尾**：弹体从嘴里飞出，尾巴随飞行长出来，朝里吐时画在蜘蛛身后，不再穿模；喷火有喷起和断火飘散两段，灼烧、中毒、背火结束时烧完再消失（`combat_fx.json` 的 `intro` / `outro`）。
+- **打法**（`spiders2d/spider_ai.gd`，参数在 `enemies.json` 的 `spider`）：猎杀幼蛛绕圈找机会扑击；织网蛛保持距离边退边绕，吐丝减速，减速时再中就定身，定住才冲上来咬；岩甲蛛正面免伤、转身慢，砸地前有预警圈；熔火蛛贴近持续喷火并点燃；毒囊蛛远处抛毒液（有落点圈，落地留毒滩）、贴近撕咬，死后爆毒雾。蜘蛛不再有碰到就掉血的接触伤害。
+- **状态**（`enemies.json` 的 `ailments`）：减速、定身、灼烧、中毒，随崩溃存档保存。闪避可挣脱蛛丝；定身后 4.5 秒内不会再被定。持续掉血不触发受击保护，隐身时不掉。
+- **画面**：`spiders2d/spider_troop.gd` 播放烘好的图集（`spiders2d/baked/`，改骨架后用 `tests/spider2d_bake.gd -- <目录> --save` 重存）、招式特效和声音；站在主角前面的蜘蛛画在主角之上。喷火特效重出，缩短并改成五个角度。
+- 卵囊母蛛改为召唤猎杀幼蛛；Boss 本身的画面和打法没变。旧小蜘蛛的绘制代码已删，图集文件（`assets/spiders/baked/stalker_*`）留着没用到。
+- 新增 `tests/spider_combat_test.gd`（规则）和 `tests/spider_combat_show.gd`（实战演示）；`migration_smoke`、`cavern_layout_test` 的开局怪物断言按新刷怪表更新。
+
+## 2026-12-26 补齐主角 20 项动作音效并接入配置表
+
+- **原因**：此前游戏实际仅接通受击材质声，主角挥刀、剑气、蓄力、闪避、影袭、血怒、受击、死亡、宝物与脚步均无音效。
+- **生成与素材**：新增 `art/spider-2d/tools/fx/sfx/hero.py`（复用 `sa3.py`、`pick.py`、`ring.py`），通过本机 ComfyUI（8388）`stable_audio_3_small_sfx.safetensors` + `t5gemma_b_b_ul2.safetensors`（8 步、cfg 1.0、lcm、simple）生成 20 项 × 6 候选，裁切去静音、高通滤波、响度调平并筛选金属余音后每项保留 3 个变体，输出至 `Godot/assets/audio/hero-*.ogg`（共 60 个文件，440.1 KB）。
+- **覆盖动作**（`Godot/data/hero_sounds.json`）：基础三连（`swing_slash`、`swing_sweep`、`swing_wave`）、魔族四连（`heavy_chop`、`heavy_sweep`、`heavy_thrust`、`heavy_slam`）、剑气释放（`wave_cast`）、蓄力起手与蓄满（`charge_start`、`charge_ready`）、地牢/小镇脚步（`step_stone`）、闪避（`dash`）、影袭虚化与现身斩（`blink_start`、`blink_strike`）、血怒开启（`rage_start`）、受击/死亡（`hero_hurt`、`hero_death`）、隐身烟雾（`smoke_cast`）、并列幻影开启/消散（`jux_start`、`jux_end`）。
+- **音画对位**：7 招挥刀/重击由 `start_swing` 前摇第 0 帧改为在 `update_swing`（及幻影复读）按 `hero_sounds.json` 的进度 `at` 触发，随攻速同步且闪避取消不误响（如「坠月」`at=0.49` 对齐砸地瞬间、「剑气」`at=0.38` 对齐下劈）；地牢脚步改为直接同步 `ArmedMotion._phase` 半圈（`0.0` / `0.5`），小镇脚步改为同步 `city.anim_frame`（`[0, 6]`），并同步回退间隔为 `0.186s / 0.144s` 与 `0.353s / 0.24s`（`step_stone` 冷却 `0.14s → 0.10s`）。
+- **代码改动**：新增 `Godot/hero_audio.gd`（`AudioStreamRandomizer` 防连播重复、`max_polyphony = 2`、冷却与音高抖动，幻影复读自动降 6.5 dB 并升调 1.14 倍）；`data_registry.gd` 加载并校验 `hero_sounds.json` 及招式/脚步引用；`run.gd` 新增 `hero_action(action_id, phantom)` 信号并在对应动作与幻影复读处发出；`Main.gd` 挂载 `HeroAudio`、连接信号并在地牢/小镇移动时按步频驱动 `step_stone`。`Godot/data/README.md` 同步登记配置表。
+- **验证**：Godot `--headless --import` 导入全部 60 个 `.ogg`；`tests/data_system_test.gd` 新增主角音效加载、招式映射与触发校验，与 `migration_smoke.gd`（22160 门检查）、`jux_phantom_test.gd`、`jux_blink_test.gd`、`demon_rage_pursuit_test.gd`、`treasure_smoke_test.gd` 全部 `PASS`。待人工进游戏试听各动作听感与音量平衡（尤其是 `jux_start`/`jux_end` 的清鸣谐波与 `rage_start`/`smoke_cast` 的尾音长度），未打包，未 commit/push。
+
+## 2026-12-26 受击声按材质分开，正面硬壳与吸血规则
+
+- **原因**：11 种材质里 8 种没有自己的受击声，都借用血肉或金属声；岩甲蛛要正面是石头、背面是肉；吸血对石头、骨头也生效，不合理。
+- **受击声**：12 种声音各 3 个变体（`assets/audio/hit-<材质>-1~3.ogg`），随机换着播，响度统一。由本机 Stable Audio 3 音效版出材料，再叠成「厚实的底 + 材质特征」（`art/spider-2d/tools/fx/sfx/layers.py`），风格由用户试听选定：血肉利刃砍肉、甲壳沉重打击、重甲 `metal` 厚重、轻甲 `light_metal` 清脆（暂时没有怪物用）、盾牌 `shield` 刮擦并加大火花、石质闷击带崩裂、骸骨骨架散响、木质深劈、陶器闷破、蛛丝湿撕、晶体清鸣、灵体幽魂。原有的 `hit-flesh.wav`、`hit-metal.wav` 音质差，已删。`materials.json` 新增 `sound_takes`，`sound_path` 里的 `%d` 换成变体号；声音只在这里配，不再写在 `Main.tscn`。前一天临时加的「岩壳」并回「石质」。
+- **正面硬壳**：`enemies.json` 新增可选的 `front`（`material`、`arc_degrees`、`immune`、`open_on_attack`、`notice`）。攻击从正面来就用它的材质；`immune` 时不掉血、不击退，飘字「无效」。骷髅剑盾兵正面 120° 是盾牌，平时挡下全部伤害（飘字「格挡」），连续挡 3 下就破防 2.5 秒，2 秒没挨打则重新计数（`blocks`、`block_reset`、`broken_time`），前摇、出手、收势时盾挪开可以正面打；侧后是骨头。
+- **吸血**：`materials.json` 新增 `lifesteal`，只有血肉为真，其余材质（包括甲壳）命中不回血。血怒的命中回血只对活物有效（新增 `living`：血肉、甲壳为真），被挡下的不回。幽火的材质从血肉改为灵体；行尸改为新增的「死肉」`dead_flesh`：声音同血肉但更低沉，血色更暗，吸血和血怒都不回血。
+- **验证**：`data_system_test` 新增每种材质都有声音、岩甲蛛前后两面、骷髅格挡、破防、恢复与出手破绽、吸血只对血肉、血怒只对活物；`migration_smoke`、`skeleton_soldier_scene`、`treasure_smoke_test`、`demon_rage_pursuit_test`、`jux_phantom_test`、`jux_blink_test`、`cavern_props_test`、`cavern_layout_test`、`spider2d_bake`、`town_ui_test` 通过。
+
+## 2026-12-25 五种蜘蛛小怪 2D 分层骨骼（已于 2026-12-26 接入战斗）
+
+- **原因**：现有蜘蛛是 3D 模型按 45° 俯角烘的八向图，画风不满意，换一种怪就要重做模型；蛛巢镜头也已改为 24°。改为 2D 分层骨骼，并按打法做五种外形不同的蜘蛛。
+- **五种**（`data/spider_rig.json` 的 `kinds`，括号内为体型倍率）：猎杀幼蛛 basic（0.82，镰刀前腿，扑击）、织网蛛 silk（1.0，长腿高身，吐丝、撕咬）、岩甲蛛 rock（1.32，盾形头甲、背后软腹，砸地、格挡）、熔火蛛 fire（0.94，背上着火、死后熄灭，喷火循环）、毒囊蛛 venom（0.82，毒液弹、撕咬，死亡时毒囊鼓起爆开）。基础蛛腿展约为主角身高 1.2 倍，其余为它的 1.22、1.61、1.15、1.0 倍。
+- **做法**（`spiders2d/`）：身体、头胸、毒牙、八条腿各三节分层贴图挂在 `Skeleton2D` 上，另可挂一直播放的特效（背火）。只画右下、右上两个视角，左侧镜像。落脚点在地面上按 3D 算，再按 24° 俯角投到画面，着地的脚不打滑。前后层次为远侧腿 → 身体 → 近侧腿，髋在身体侧面。
+- **公共骨架加差异**：每种只写与公共骨架不同的字段，`DataRegistry.spider_kind()` 逐键合并后校验。加一种怪只需几行差异和一张 1024×576 部件图（`spiders2d/skins/`）。
+- **动作**：待机、行走、跑步、扑击、吐射、撕咬、砸地、格挡、喷火、受击、死亡，每种只烘自己用到的。姿势写成数据，脚本只插值和解腿。`SpiderRig.muzzle_of()` 给出出手时嘴的位置。
+- **特效**（`combat_fx/`、`data/combat_fx.json`）：14 个序列帧，取自 [pixelfx-godot](https://github.com/winkidney/pixelfx-godot)（MIT，许可见 `combat_fx/LICENSE-pixelfx.txt`），替换掉原先自画的弹体、落点和背火贴图。蛛丝弹与缠身、毒液弹与酸液、毒雾、喷火、背火、灼烧、中毒、砸地、火花、三种爪痕。颜色和光合成一张预乘透明图，`CombatFx` 一层画完；贴图导入须关闭 `fix_alpha_border`。弹体预先转好 9 个角度，朝左翻转。原库按横版侧视绘制，贴地的（酸液、砸地、缠身、毒雾、毒圈）改为粒子在左右、前后、高度三个方向上运动，再按镜头 24° 俯角投影（`tools/fx/own/floor.gd`）。
+- **音效**：41 段 ogg 由本机 Stable Audio 3 音效版合成（`art/spider-2d/tools/fx/sfx/run.sh`），岩石蛛砸地是重踏、低频余震、地面开裂三层叠成的，配在 `data/combat_sounds.json`，由新增的 `CombatSound` 跟着特效的时间点响，按位置分左右；多数声音有 3 个变体随机换，同一声音最多叠 2 个、隔 0.07 秒，音高每次略有不同。打中的声音走材质。灼烧、中毒只在刚中招时响一下。
+- **开销**：开局时每种烘成一张图集，约 50～90 ms，单批画面边长不超过 4096；之后每只怪只画一张图。
+- **素材**：由仓库外 `art/spider-2d/tools` 生成（`gen.py` 出图、`split.py` 切设定图、`pack.py` 拼部件图）；特效用 `tools/fx/run.sh` 重出，约 7 秒。
+- **预览**：`tests/spider2d_preview.gd`（1～5 换蜘蛛，左右键换动作，空格切换台面和蛛巢）；`tests/spider2d_bake.gd` 检查空帧、出格、打滑、动作衔接和特效图集。
+- **验证**：`spider2d_bake`、`data_system_test`、`migration_smoke`、`cavern_layout_test` 通过。战斗里仍是旧蜘蛛，五种的 AI 和减速、定身、灼伤、中毒的实际效果都还没做；未在真机手机上测试，未打包。
+
 ## 2026-12-25 蛛巢深渊的房间形状做得更分明：八种外形，同一层不重复
 
 - **原因**：原来五种外形里，厅、洞穴、十字看着都是一大块空地。外形是在定好外框之后才抽的，挖深了地面就不够大。

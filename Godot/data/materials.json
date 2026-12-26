@@ -11,19 +11,22 @@
       "spark_scale": 0.90,
       "spark_color": "#f5a52a",
       "spark_core_color": "#fff4bd",
+      "lifesteal": true,
+      "living": true,
       "blood": true,
       "blood_color": "#e3314c",
       "blood_dark_color": "#8c1631",
       "blood_drop_color": "#c62643",
       "sound_key": "flesh",
       "fallback_sound_key": "flesh",
-      "sound_path": "res://assets/audio/hit-flesh.wav",
-      "pitch_min": 1.0,
-      "pitch_max": 1.0
+      "sound_path": "res://assets/audio/hit-flesh-%d.ogg",
+      "sound_takes": 3,
+      "pitch_min": 0.98,
+      "pitch_max": 1.02
     },
     {
       "id": "metal",
-      "name": "金属",
+      "name": "重甲",
       "armored": true,
       "stop_duration": 0.110,
       "shake_scale": 1.15,
@@ -33,9 +36,10 @@
       "blood": false,
       "sound_key": "metal",
       "fallback_sound_key": "metal",
-      "sound_path": "res://assets/audio/hit-metal.wav",
-      "pitch_min": 1.0,
-      "pitch_max": 1.0
+      "sound_path": "res://assets/audio/hit-metal-%d.ogg",
+      "sound_takes": 3,
+      "pitch_min": 0.98,
+      "pitch_max": 1.02
     },
     {
       "id": "chitin",
@@ -46,15 +50,17 @@
       "spark_scale": 0.85,
       "spark_color": "#c7e673",
       "spark_core_color": "#f5ffd6",
+      "living": true,
       "blood": true,
       "blood_color": "#6bc47d",
       "blood_dark_color": "#2b5e43",
       "blood_drop_color": "#52a866",
       "sound_key": "chitin",
       "fallback_sound_key": "flesh",
-      "sound_path": "",
-      "pitch_min": 0.96,
-      "pitch_max": 1.06
+      "sound_path": "res://assets/audio/hit-chitin-%d.ogg",
+      "sound_takes": 3,
+      "pitch_min": 0.98,
+      "pitch_max": 1.02
     },
     {
       "id": "bone",
@@ -68,9 +74,10 @@
       "blood": false,
       "sound_key": "bone",
       "fallback_sound_key": "metal",
-      "sound_path": "",
-      "pitch_min": 0.95,
-      "pitch_max": 1.05
+      "sound_path": "res://assets/audio/hit-bone-%d.ogg",
+      "sound_takes": 3,
+      "pitch_min": 0.98,
+      "pitch_max": 1.02
     },
     {
       "id": "spirit",
@@ -84,9 +91,10 @@
       "blood": false,
       "sound_key": "spirit",
       "fallback_sound_key": "flesh",
-      "sound_path": "",
-      "pitch_min": 1.04,
-      "pitch_max": 1.12
+      "sound_path": "res://assets/audio/hit-spirit-%d.ogg",
+      "sound_takes": 3,
+      "pitch_min": 0.98,
+      "pitch_max": 1.02
     },
     {
       "id": "stone",
@@ -100,9 +108,10 @@
       "blood": false,
       "sound_key": "stone",
       "fallback_sound_key": "metal",
-      "sound_path": "",
-      "pitch_min": 0.90,
-      "pitch_max": 0.98
+      "sound_path": "res://assets/audio/hit-stone-%d.ogg",
+      "sound_takes": 3,
+      "pitch_min": 0.98,
+      "pitch_max": 1.02
     },
     {
       "id": "wood",
@@ -116,12 +125,16 @@
       "blood": false,
       "sound_key": "wood",
       "fallback_sound_key": "flesh",
-      "sound_path": "",
-      "pitch_min": 0.94,
-      "pitch_max": 1.04
+      "sound_path": "res://assets/audio/hit-wood-%d.ogg",
+      "sound_takes": 3,
+      "pitch_min": 0.98,
+      "pitch_max": 1.02
     },
-    {"id": "clay", "name": "陶器", "armored": false, "stop_duration": 0.05, "shake_scale": 0.6, "spark_scale": 0.8, "spark_color": "#b98a6a", "spark_core_color": "#f0dcc4", "blood": false, "sound_key": "clay", "fallback_sound_key": "metal", "sound_path": "", "pitch_min": 1.25, "pitch_max": 1.45},
-    {"id": "silk", "name": "蛛丝", "armored": false, "stop_duration": 0.05, "shake_scale": 0.5, "spark_scale": 0.7, "spark_color": "#c9d3da", "spark_core_color": "#ffffff", "blood": false, "sound_key": "silk", "fallback_sound_key": "flesh", "sound_path": "", "pitch_min": 1.2, "pitch_max": 1.35},
-    {"id": "crystal", "name": "晶体", "armored": true, "stop_duration": 0.07, "shake_scale": 0.8, "spark_scale": 1.0, "spark_color": "#7fe4f2", "spark_core_color": "#f2ffff", "blood": false, "sound_key": "crystal", "fallback_sound_key": "metal", "sound_path": "", "pitch_min": 1.5, "pitch_max": 1.8}
+    {"id": "clay", "name": "陶器", "armored": false, "stop_duration": 0.05, "shake_scale": 0.6, "spark_scale": 0.8, "spark_color": "#b98a6a", "spark_core_color": "#f0dcc4", "blood": false, "sound_key": "clay", "fallback_sound_key": "metal", "sound_path": "res://assets/audio/hit-clay-%d.ogg", "sound_takes": 3, "pitch_min": 0.98, "pitch_max": 1.02},
+    {"id": "silk", "name": "蛛丝", "armored": false, "stop_duration": 0.05, "shake_scale": 0.5, "spark_scale": 0.7, "spark_color": "#c9d3da", "spark_core_color": "#ffffff", "blood": false, "sound_key": "silk", "fallback_sound_key": "flesh", "sound_path": "res://assets/audio/hit-silk-%d.ogg", "sound_takes": 3, "pitch_min": 0.98, "pitch_max": 1.02},
+    {"id": "crystal", "name": "晶体", "armored": true, "stop_duration": 0.07, "shake_scale": 0.8, "spark_scale": 1.0, "spark_color": "#7fe4f2", "spark_core_color": "#f2ffff", "blood": false, "sound_key": "crystal", "fallback_sound_key": "metal", "sound_path": "res://assets/audio/hit-crystal-%d.ogg", "sound_takes": 3, "pitch_min": 0.98, "pitch_max": 1.02},
+    {"id": "light_metal", "name": "轻甲", "armored": true, "stop_duration": 0.09, "shake_scale": 0.95, "spark_scale": 1.0, "spark_color": "#ffc35a", "spark_core_color": "#fff8dc", "blood": false, "sound_key": "light_metal", "fallback_sound_key": "metal", "sound_path": "res://assets/audio/hit-light-metal-%d.ogg", "sound_takes": 3, "pitch_min": 0.98, "pitch_max": 1.02},
+    {"id": "shield", "name": "盾牌", "armored": true, "stop_duration": 0.1, "shake_scale": 1.05, "spark_scale": 1.55, "spark_color": "#ff9a2e", "spark_core_color": "#fff4bd", "blood": false, "sound_key": "shield", "fallback_sound_key": "metal", "sound_path": "res://assets/audio/hit-shield-%d.ogg", "sound_takes": 3, "pitch_min": 0.98, "pitch_max": 1.02},
+    {"id": "dead_flesh", "name": "死肉", "armored": false, "stop_duration": 0.09, "shake_scale": 1.0, "spark_scale": 0.9, "spark_color": "#f5a52a", "spark_core_color": "#fff4bd", "blood": true, "blood_color": "#8f3346", "blood_dark_color": "#4a1a26", "blood_drop_color": "#742a39", "sound_key": "flesh", "fallback_sound_key": "flesh", "sound_path": "res://assets/audio/hit-flesh-%d.ogg", "sound_takes": 3, "pitch_min": 0.85, "pitch_max": 0.95}
   ]
 }

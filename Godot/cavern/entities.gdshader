@@ -6,12 +6,27 @@ uniform vec4 lights[24];                    // xy 画布坐标，z 半径，w �
 uniform vec4 light_colors[24];
 uniform int light_count = 0;
 varying vec2 spot;
+varying flat float soft;
+varying vec4 tint;
+#include "res://shaders/sprite_soften.gdshaderinc"
 
 void vertex() {
 	spot = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
+	tint = COLOR;
+	soft = soften_of(tint.a);                 // 蜘蛛按远近变虚，别的角色是 -1，照常画
+	COLOR = tint;
 }
 
 void fragment() {
+	if (soft >= 0.0) {
+		float r = soft;
+		float seen = uncovered(r, SCREEN_UV);
+		if (r < 7.99) {
+			vec4 c = soften(TEXTURE, UV, TEXTURE_PIXEL_SIZE, REGION_RECT, r, false);
+			COLOR = vec4(c.rgb / max(c.a, 0.001), c.a) * tint;
+		}
+		COLOR.a *= seen;
+	}
 	vec3 lit = ambient;
 	for (int i = 0; i < light_count; i++) {
 		float d = length((spot - lights[i].xy) * vec2(1.0, depth)) / lights[i].z;

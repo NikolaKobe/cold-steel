@@ -24,7 +24,7 @@ const Data = preload("res://data_registry.gd")
 @export var flesh_sound: AudioStream
 @export var metal_sound: AudioStream
 @export var material_sounds: Dictionary = {}
-@export_range(-40.0, 0.0, 0.5, "suffix:dB") var sound_volume := -9.0
+@export_range(-40.0, 0.0, 0.5, "suffix:dB") var sound_volume := -3.0
 @export_range(0.0, 0.20, 0.001, "suffix:s") var sound_interval := 0.042
 
 class Impact:
@@ -83,9 +83,7 @@ func _ready() -> void:
 			continue
 		var stream: AudioStream = material_sounds.get(key, null)
 		if stream == null:
-			var path := str(mat.get("sound_path", ""))
-			if not path.is_empty() and ResourceLoader.exists(path):
-				stream = load(path) as AudioStream
+			stream = _material_stream(mat)
 		if _sound_players.has(key):
 			var existing: AudioStreamPlayer = _sound_players[key]
 			if existing.stream == null and stream != null:
@@ -94,6 +92,19 @@ func _ready() -> void:
 			var voice := AudioStreamPlayer.new()
 			voice.stream = stream
 			_register_player(key, voice)
+
+## 只有一个文件就直接用，有几个变体就每次随机换一个
+func _material_stream(mat: Dictionary) -> AudioStream:
+	var takes := Array(Data.material_sounds(mat)).filter(func(path: String) -> bool: return ResourceLoader.exists(path))
+	if takes.is_empty():
+		return null
+	if takes.size() == 1:
+		return load(takes[0]) as AudioStream
+	var mixed := AudioStreamRandomizer.new()
+	mixed.playback_mode = AudioStreamRandomizer.PLAYBACK_RANDOM_NO_REPEATS
+	for path: String in takes:
+		mixed.add_stream(-1, load(path))
+	return mixed
 
 func _register_player(key: String, voice: AudioStreamPlayer) -> void:
 	voice.volume_db = sound_volume
