@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "death_by_material": {
+    "flesh": "enemy_death_flesh",
+    "dead_flesh": "enemy_death_flesh",
+    "chitin": "enemy_death_flesh",
+    "metal": "enemy_death_metal",
+    "light_metal": "enemy_death_metal",
+    "bone": "enemy_death_bone",
+    "spirit": "enemy_death_spirit"
+  },
+  "default_death": "enemy_death_flesh",
+  "sounds": [
+    {
+      "id": "enemy_wake",
+      "path": "res://assets/audio/enemy-wake-%d.ogg",
+      "takes": 3,
+      "volume_db": -11.0,
+      "pitch_min": 0.92,
+      "pitch_max": 1.08,
+      "cooldown": 0.35
+    },
+    {
+      "id": "enemy_death_flesh",
+      "path": "res://assets/audio/enemy-death-flesh-%d.ogg",
+      "takes": 3,
+      "volume_db": -8.0,
+      "pitch_min": 0.92,
+      "pitch_max": 1.08,
+      "cooldown": 0.08
+    },
+    {
+      "id": "enemy_death_metal",
+      "path": "res://assets/audio/enemy-death-metal-%d.ogg",
+      "takes": 3,
+      "volume_db": -7.5,
+      "pitch_min": 0.93,
+      "pitch_max": 1.06,
+      "cooldown": 0.10
+    },
+    {
+      "id": "enemy_death_bone",
+      "path": "res://assets/audio/enemy-death-bone-%d.ogg",
+      "takes": 3,
+      "volume_db": -7.5,
+      "pitch_min": 0.94,
+      "pitch_max": 1.07,
+      "cooldown": 0.10
+    },
+    {
+      "id": "enemy_death_spirit",
+      "path": "res://assets/audio/enemy-death-spirit-%d.ogg",
+      "takes": 3,
+      "volume_db": -8.5,
+      "pitch_min": 0.94,
+      "pitch_max": 1.08,
+      "cooldown": 0.09
+    },
+    {
+      "id": "enemy_split",
+      "path": "res://assets/audio/enemy-split-%d.ogg",
+      "takes": 3,
+      "volume_db": -7.5,
+      "pitch_min": 0.94,
+      "pitch_max": 1.06,
+      "cooldown": 0.10
+    },
+    {
+      "id": "caster_cast",
+      "path": "res://assets/audio/caster-cast-%d.ogg",
+      "takes": 3,
+      "volume_db": -8.5,
+      "pitch_min": 0.94,
+      "pitch_max": 1.08,
+      "cooldown": 0.10
+    },
+    {
+      "id": "charger_windup",
+      "path": "res://assets/audio/charger-windup-%d.ogg",
+      "takes": 3,
+      "volume_db": -9.0,
+      "pitch_min": 0.93,
+      "pitch_max": 1.06,
+      "cooldown": 0.18
+    },
+    {
+      "id": "charger_dash",
+      "path": "res://assets/audio/charger-dash-%d.ogg",
+      "takes": 3,
+      "volume_db": -7.0,
+      "pitch_min": 0.93,
+      "pitch_max": 1.06,
+      "cooldown": 0.16
+    },
+    {
+      "id": "skeleton_swing",
+      "path": "res://assets/audio/skeleton-swing-%d.ogg",
+      "takes": 3,
+      "volume_db": -8.5,
+      "pitch_min": 0.94,
+      "pitch_max": 1.08,
+      "cooldown": 0.09
+    },
+    {
+      "id": "skeleton_break",
+      "path": "res://assets/audio/skeleton-break-%d.ogg",
+      "takes": 3,
+      "volume_db": -5.5,
+      "pitch_min": 0.95,
+      "pitch_max": 1.05,
+      "cooldown": 0.12
+    },
+    {
+      "id": "boss_summon",
+      "path": "res://assets/audio/boss-summon-%d.ogg",
+      "takes": 3,
+      "volume_db": -6.0,
+      "pitch_min": 0.96,
+      "pitch_max": 1.04,
+      "cooldown": 0.30
+    },
+    {
+      "id": "boss_slam",
+      "path": "res://assets/audio/boss-slam-%d.ogg",
+      "takes": 3,
+      "volume_db": -4.0,
+      "pitch_min": 0.95,
+      "pitch_max": 1.04,
+      "cooldown": 0.25
+    },
+    {
+      "id": "boss_volley",
+      "path": "res://assets/audio/boss-volley-%d.ogg",
+      "takes": 3,
+      "volume_db": -6.5,
+      "pitch_min": 0.95,
+      "pitch_max": 1.05,
+      "cooldown": 0.20
+    },
+    {
+      "id": "boss_teleport",
+      "path": "res://assets/audio/boss-teleport-%d.ogg",
+      "takes": 3,
+      "volume_db": -6.5,
+      "pitch_min": 0.95,
+      "pitch_max": 1.05,
+      "cooldown": 0.20
+    },
+    {
+      "id": "boss_rage",
+      "path": "res://assets/audio/boss-rage-%d.ogg",
+      "takes": 3,
+      "volume_db": -4.5,
+      "pitch_min": 0.97,
+      "pitch_max": 1.03,
+      "cooldown": 1.0
+    }
+  ]
+}

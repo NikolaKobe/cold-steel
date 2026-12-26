@@ -15,6 +15,7 @@
 | `cavern.json` | HD-2D 大房间的画面 | 镜头、地面色调、`water`（传给小镇河水着色器）、环境光、`enemy_boost`（小怪提亮）、`egg_tint`（卵囊压暗）、`kit_materials`（Blender 部件的材质）、`post`（移轴、暗角）、`canopy`（画面上方的前景）、`spores`（荧光孢子）、`props`（硬质物件用 `model`，软的和会动的用 `tex` 像素面片），字段说明见其 `_doc` |
 | `materials.json` | 碰撞材质表 | `id`、`name`、`armored`、`stop_duration`、`shake_scale`、`spark_scale`、`spark_color`、`spark_core_color`、`blood`、`blood_color`、`blood_dark_color`、`blood_drop_color`、`living`（活物，血怒命中能回血，默认否）、`lifesteal`（肉体，能吸血，默认否）、`sound_key`、`fallback_sound_key`、`sound_path`、`sound_takes`（有几个变体，`sound_path` 里的 `%d` 依次换成 1、2……）、`pitch_min`、`pitch_max` |
 | `hero_sounds.json` | 主角动作音效表 | `phantom_volume_db`、`phantom_pitch_scale`、`footstep`（地牢/小镇脚步声与节拍）、`move_sounds`（招式 id → 音效 id）、`sounds`（`id`、`path`、`takes`、`volume_db`、`pitch_min`、`pitch_max`、`cooldown`） |
+| `enemy_sounds.json` | 现有怪物与 Boss 音效表 | `death_by_material`（受击材质 → 死亡声）、`default_death`、`sounds`（`id`、`path`、`takes`、`volume_db`、`pitch_min`、`pitch_max`、`cooldown`） |
 | `events.json` | 奇遇房事件表（血脉气息主渠道） | `id`、`title`、`desc`、`options`（固定 2 项：`text`、`fx`、`dragon`、`demon`、`hp`、`coins`、`attack`、`xp`、`item`） |
 | `town_sky.json` | 小镇一天的光照 | `sun` / `moon`（钟点、yaw、pitch、颜色、亮度、雾中亮度，首尾亮度为 0）、`timeline`（钟点 → `looks`，首尾为 0 和 24 点）、`lamps` / `windows`（钟点、亮度）、`looks`（以 `hub_city.json` 的时段预设为 `base`）、`preset_hours` |
 | `meta.json` | 局外传承节点与余烬结算 | `nodes`（`id`、`branch`：1 龙 / 2 魔 / 0 通用、`name`、`desc`、`costs` 各级价格、`req` 前置节点 id）、`settle`（`floor_ember`、`boss_ember`、`win_ember`、`daily_win_ember`、`death_keep`、`ember_control_node`、`ember_control_bonus`） |

@@ -597,6 +597,20 @@ func _test() -> void:
 	_check(int(hero_audio.played_count.get("step_stone", 0)) == 1, "Walking should play step_stone")
 	hero_audio.clear()
 
+	# 现有怪物与 Boss 音效表校验
+	var enemy_audio = scene.enemy_audio
+	_check(enemy_audio != null, "Main scene should mount EnemyAudio")
+	for spec: Dictionary in Data.enemy_sounds():
+		var sid := str(spec.id)
+		_check(enemy_audio._players.has(sid) and enemy_audio._players[sid].stream != null,
+			"Enemy sound '%s' failed to load audio stream" % sid)
+	enemy_audio.played_count.clear()
+	enemy_audio.advance(2.0)
+	var bslam := main_run.spawn_enemy(Run.EnemyType.BOSS, main_run.player.pos + Vector2(300, 0))
+	main_run._boss_slam(bslam, false)
+	_check(int(enemy_audio.played_count.get("boss_slam", 0)) == 1, "Boss slam should play boss_slam")
+	enemy_audio.clear()
+
 	fb.clear()
 	var spirit_target := RefCounted.new()
 	fb.on_material_hit(spirit_target, Dungeon.CENTER, Vector2.UP, "spirit")

@@ -1,5 +1,26 @@
 # 开发记录
 
+## 2026-12-26 全部主角/怪物/蜘蛛音效改为 3 颗独立种子重出
+
+- **原因**：此前 `hero.py`、`enemy.py`、`spider_move.py` 对同一动作的 3 个变体共用一颗种子一次出 6 条，并按频谱最相似（`far` 最小）筛选，导致变体过于雷同；且尾音淡出偏短。
+- **改动**：`hero.py`（20 项）、`enemy.py`（16 项）、`spider_move.py`（4 项）全部改为 **3 颗独立种子 × 2 候选**，每变体单独选 1 条最干净的，去掉 `far` 相似度筛选，尾音保留阈值放宽至 `0.002`、淡出延长至 `0.16~0.18s`；已按独立种子与自然尾音调好的 `spider_death_cry` / `spider_death_cry_heavy` 保持不变。
+- **验证**：全部 120 组（40 项 × 3 变体）已重出并经 Godot `--headless --import` 导入，3 份离线试听页已刷新；`tests/data_system_test.gd` 校验通过。未打包，未 commit/push。
+
+## 2026-12-26 补齐五种蜘蛛移动、前摇嘶叫与死亡音效
+
+- **原因**：`spiders2d/spider_troop.gd` 此前只给招式特效、地面区域和远程弹体播音，蜘蛛爬行、出招前摇和常规死亡无音效。
+- **生成与素材**：新增 `art/spider-2d/tools/fx/sfx/spider_move.py` 与 `spider_cry.py`，本机 ComfyUI（8388）生成 6 项，每项保留 3 变体输出至 `Godot/combat_fx/sounds/`（18 个 `.ogg`）：`spider_step`（0.09s 轻碎甲壳脚步）、`spider_step_heavy`（0.26s 岩甲蛛重步）、`spider_hiss`（0.17s 扑击/吐射/撕咬前摇嘶叫）、`spider_death`（常规死亡倒地）；死亡叫声改为 3 组不同种子与描述独立生成（`spider_death_cry`：0.50s / 0.35s / 0.62s；`spider_death_cry_heavy`：0.85s / 0.78s / 1.49s），避免同种子挑出相似变体。
+- **代码改动**：`spiders2d/spider_troop.gd` 新增 `_follow_sfx()`，按 `now.time` 半周期同步触发脚步（`rock` 用重步，其余按体型反比微调音高），死亡时叠播 `spider_death_cry` / `spider_death_cry_heavy` + 延迟 `0.08s` 的 `spider_death` 倒地声，复用现有 `CombatSound` 的 2D 声道与 `SAME = 2` / `GAP = 0.07s` 限流。
+- **验证**：Godot `--headless --import` 导入全部 12 个 `.ogg`；`tests/data_system_test.gd` 校验通过，已打开离线试听页供人工试听。未打包，未 commit/push。
+
+## 2026-12-26 补齐现有怪物与 Boss 16 项动作音效
+
+- **原因**：现有非 `draft` 怪物（9 种）与 3 种 Boss 变体仅挨打有材质受击声，苏醒、死亡、分裂、出招、破防、召唤、砸击、齐射、瞬移与狂暴均无音效。
+- **生成与素材**：新增 `art/spider-2d/tools/fx/sfx/enemy.py`（复用 `sa3.py`、`pick.py`、`ring.py`），通过本机 ComfyUI（8388）`stable_audio_3_small_sfx.safetensors` + `t5gemma_b_b_ul2.safetensors`（8 步、cfg 1.0、lcm、simple）生成 16 项 × 6 候选（41 秒），裁切去静音、调平响度、筛选金属余音后每项保留 3 个变体，输出至 `Godot/assets/audio/`（共 48 个 `.ogg`，398.2 KB）。
+- **覆盖动作**（`Godot/data/enemy_sounds.json`）：通用（`enemy_wake`、`enemy_death_flesh`、`enemy_death_metal`、`enemy_death_bone`、`enemy_death_spirit`、`enemy_split`）、小怪出招（`caster_cast`、`charger_windup`、`charger_dash`、`skeleton_swing`、`skeleton_break`）、Boss 招式（`boss_summon`、`boss_slam`、`boss_volley`、`boss_teleport`、`boss_rage`）。
+- **代码改动**：新增 `Godot/enemy_audio.gd`（`AudioStreamRandomizer` 防连播、`max_polyphony = 2`、冷却防怪群炸麦）；`data_registry.gd` 加载并校验 `enemy_sounds.json` 及 `death_by_material` 映射；`run.gd` 新增 `enemy_action(action_id, position)` 信号及 `Enemy.raged` 标记，并在上述动作处触发（`spider` AI 仍走 `CombatSound`，不重复发旧怪死亡/苏醒声）；`Main.gd` 挂载 `EnemyAudio` 并连接信号。`Godot/data/README.md` 同步登记配置表。
+- **验证**：Godot `--headless --import` 导入全部 48 个 `.ogg`；`tests/data_system_test.gd` 新增怪物/Boss 音效加载与 `boss_slam` 触发校验，结果 `PASS`。已生成离线试听页供人工试听确认（重点听 `enemy_wake`、`boss_summon`、`boss_rage` 的谐波）；未打包，未 commit/push。
+
 ## 2026-12-26 蜘蛛改成真像素拼装，不再乱跳，并跟着镜头景深变虚
 
 - **真像素**：部件图（`spiders2d/skins/`）改为 1 点就是成品 1 点，每种 20 色、没有半透明，可直接用像素画软件修改。拼帧（`SpiderBaker`）时关节和身体落在整格、身体转角 15 度一档、颜色照搬，姿势没变像素就不动；墨边在拼好后统一描。原来是高清部件每帧现缩，所以点一直在变。

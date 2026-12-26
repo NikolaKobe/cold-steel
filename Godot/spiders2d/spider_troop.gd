@@ -158,7 +158,44 @@ func _follow(enemy, dt: float) -> void:
 	now.act = action
 	now.age = age
 	var pose := pose_of(enemy)
+	_follow_sfx(enemy, art, spec, now, action, age, base.origin)
 	art.stamp_extras(over, base, enemy.facing, pose[0], pose[1], now.clock, _alpha(enemy, spec), soft_of(enemy))
+
+
+## 蜘蛛自身的爬行脚步、前摇嘶叫与死亡声：全部走 CombatSound（自带 2D 声道和 SAME=2 / GAP 限流，扎堆不吵）
+func _follow_sfx(enemy, art, spec: Dictionary, now: Dictionary, action: String, age: float, at: Vector2) -> void:
+	if enemy.hp <= 0.0:
+		if not now.get("dead_sfx", false) and age < 0.2:
+			now.dead_sfx = true
+			var pitch := clampf(1.0 / float(art.rig.scale), 0.78, 1.15)
+			var heavy := str(art.kind) == "rock"
+			var layers := [
+				{"file": "spider_death_cry_heavy" if heavy else "spider_death_cry", "takes": 3, "volume": -1.5, "pitch": 0.96 if heavy else pitch},
+				{"file": "spider_death", "takes": 3, "at": 0.08, "volume": -3.0, "pitch": pitch},
+			]
+			sound.follow("spider_death", [enemy, "death"], age, at, true, layers)
+		return
+	if action in ["pounce_windup", "spit_windup", "bite_windup"] and now.get("hiss_act", "") != action:
+		now.hiss_act = action
+		var hiss := [{"file": "spider_hiss", "takes": 3, "volume": -4.0, "pitch": clampf(1.05 / float(art.rig.scale), 0.80, 1.20)}]
+		sound.follow("spider_hiss", [enemy, "hiss"], age, at, true, hiss)
+	elif not (action in ["pounce_windup", "spit_windup", "bite_windup"]):
+		now.hiss_act = ""
+	if action == "" and (now.action == "walk" or now.action == "run"):
+		var period := float(SpiderRig.spec_of(art.kind, now.action).get("period", 0.72))
+		var half := floori(now.time / (period * 0.5))
+		if int(now.get("step_half", half)) != half:
+			var heavy := str(art.kind) == "rock"
+			var step_layers := [{
+				"file": "spider_step_heavy" if heavy else "spider_step",
+				"takes": 3,
+				"volume": -4.0 if heavy else -6.0,
+				"pitch": 0.92 if heavy else clampf(1.0 / float(art.rig.scale), 0.85, 1.22),
+			}]
+			sound.follow("spider_step", [enemy, "step", half], 0.0, at, true, step_layers)
+		now.step_half = half
+	else:
+		now.erase("step_half")
 
 
 func _alpha(enemy, spec: Dictionary) -> float:

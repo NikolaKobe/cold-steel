@@ -7,6 +7,7 @@ const Meta = preload("res://meta.gd")
 const Battlefield = preload("res://battlefield.gd")
 const CombatFeedback = preload("res://combat_feedback.gd")
 const HeroAudio = preload("res://hero_audio.gd")
+const EnemyAudio = preload("res://enemy_audio.gd")
 const TouchControls = preload("res://touch_controls.gd")
 const PcHubUi = preload("res://pc_hub_ui.gd")
 const SIZE := Vector2(960, 600)
@@ -201,6 +202,7 @@ var title_pose := ShaderMaterial.new()
 var title_anim_time := 0.0
 @onready var combat_feedback: CombatFeedback = $CombatFeedback
 var hero_audio: HeroAudio = null
+var enemy_audio: EnemyAudio = null
 
 func enable_transitions() -> void:
 	transition = Transition.new()
@@ -242,6 +244,10 @@ func _ready() -> void:
 	hero_audio.name = "HeroAudio"
 	add_child(hero_audio)
 	run.hero_action.connect(hero_audio.on_hero_action)
+	enemy_audio = EnemyAudio.new()
+	enemy_audio.name = "EnemyAudio"
+	add_child(enemy_audio)
+	run.enemy_action.connect(enemy_audio.on_enemy_action)
 	add_child(battlefield)
 	_room_fade.color = Color(0.01, 0.015, 0.025, 0.0)
 	_room_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -623,6 +629,7 @@ func _physics_process(dt: float) -> void:
 	var previous_room_revision := run.room_revision
 	var simulation_dt := combat_feedback.advance(dt)
 	hero_audio.advance(dt)
+	enemy_audio.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
 		dash_pressed, dash_held, charge_held, treasure_pressed)
 	_update_hero_footsteps(simulation_dt)
