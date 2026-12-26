@@ -6,6 +6,7 @@ signal fixture_hit(fixture: RefCounted, direction: Vector2)     ## 场景摆件�
 signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, material_id: String, apply_hit_stop: bool)
 signal branch_awakened(branch: int)
 signal hero_action(action_id: String, phantom: bool)
+signal enemy_action(action_id: String, position: Vector2)
 
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
@@ -406,6 +407,7 @@ class Enemy:
 	var shoot := 2.2
 	var teleport := 4.0
 	var split := false
+	var raged := false
 	var facing := Vector2(0.0, 1.0)
 	var gait := 0.0
 	var stride := 0.0
@@ -2879,6 +2881,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 			if enemy.blocks >= def.front.blocks:
 				enemy.guard_broken = true
 				enemy.block_time = def.front.broken_time
+				enemy_action.emit("skeleton_break", enemy.pos)
 				notice.emit(enemy.pos, "破防", Color.ORANGE)
 				return
 		notice.emit(enemy.pos, def.front.notice, Color.LIGHT_GRAY)
@@ -2909,6 +2912,9 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 	notice.emit(enemy.pos, str(roundi(damage)), Color.KHAKI if crit else Color.WHITE)
 	if enemy.hp > 0.0:
 		return
+	var death_mat := enemy.hit_material if not enemy.hit_material.is_empty() else str(def.hit_material)
+	if enemy.ai != "spider":
+		enemy_action.emit(Data.enemy_death_sound(death_mat), enemy.pos)
 	if basic_hit:
 		# 普攻（含剑气）击杀敌人：魔息 +1
 		add_breath(0.0, 1.0)
@@ -3132,6 +3138,8 @@ func _wake(enemy: Enemy) -> void:
 	if not enemy.asleep:
 		return
 	enemy.asleep = false
+	if enemy.ai != "spider":
+		enemy_action.emit("enemy_wake", enemy.pos)
 	var reach := float(_cavern().get("wake_group", 0.0))
 	for other in enemies:
 		if other.asleep and other.pos.distance_to(enemy.pos) < reach:
@@ -3154,6 +3162,7 @@ func update_enemies(dt: float) -> void:
 			var def := Data.enemy(enemy.type)
 			if def.has("split_spawn_index") and not enemy.split:
 				enemy.split = true
+				enemy_action.emit("enemy_split", enemy.pos)
 				_queue_summons(pending, int(def.split_spawn_index) as EnemyType, enemy.pos, float(def.split_spread))
 			enemy.death -= dt
 			if def.has("spider") and not def.spider.burst.is_empty() and not enemy.split:
@@ -3187,12 +3196,16 @@ func update_enemies(dt: float) -> void:
 		var boss_variants := Data.boss_variants()
 		var variant := _boss_variant()
 		var rage := enemy.hp < enemy.max_hp * 0.5
+		if boss and rage and not enemy.raged:
+			enemy.raged = true
+			enemy_action.emit("boss_rage", enemy.pos)
 		if boss:
 			enemy.summon -= dt
 			if enemy.summon <= 0.0:
 				var bvar: Dictionary = boss_variants[variant]
 				enemy.summon = float(bvar.summon_rage_cd if rage else bvar.summon_cd)
 				_queue_summons(pending, int(bvar.summon_index) as EnemyType, enemy.pos, float(bvar.summon_spread))
+				enemy_action.emit("boss_summon", enemy.pos)
 				notice.emit(enemy.pos, str(bvar.summon_notice), Color.KHAKI)
 		var spider_boss := boss and variant == 1
 		var soldier := enemy.ai == "soldier"
@@ -3236,6 +3249,7 @@ func update_enemies(dt: float) -> void:
 				if enemy.telegraph <= 0.0:
 					spawn_bullet(enemy.pos + Vector2.from_angle(angle) * 14.0,
 						angle, 175.0, 0.5, Color.LIGHT_STEEL_BLUE)
+					enemy_action.emit("caster_cast", enemy.pos)
 					enemy.attack_time = 0.35
 		elif enemy.type == EnemyType.WISP:
 			enemy.age += dt
@@ -3340,6 +3354,7 @@ func _soldier(enemy: Enemy, delta: Vector2, dt: float) -> Vector2:
 				enemy.phase = 2
 				enemy.phase_time = melee.strike
 				enemy.contact = 0.0
+				enemy_action.emit("skeleton_swing", enemy.pos)
 		2:
 			if enemy.contact <= 0.0 and delta.length() <= melee.reach \
 				and absf(angle_difference(enemy.charge_angle, delta.angle())) <= melee.arc * 0.5:
@@ -3404,6 +3419,7 @@ func _boss_slam(enemy: Enemy, rage: bool) -> void:
 	var reach := enemy.radius * 3.3
 	if player.pos.distance_to(enemy.pos) < reach:
 		hurt_player(enemy.damage * (1.35 if rage else 1.15))
+	enemy_action.emit("boss_slam", enemy.pos)
 	notice.emit(enemy.pos, "砸击", Color("#f2b06a"))
 
 func _charge(enemy: Enemy, angle: float, boss: bool, rage: bool, dt: float, slam := false) -> Vector2:
@@ -3414,6 +3430,7 @@ func _charge(enemy: Enemy, angle: float, boss: bool, rage: bool, dt: float, slam
 				enemy.phase = 1
 				enemy.phase_time = 0.65 if boss else 0.60
 				enemy.charge_angle = angle
+				enemy_action.emit("charger_windup", enemy.pos)
 			var factor := (1.45 if rage else 1.0) if boss else 0.6
 			return Vector2.from_angle(angle) * enemy.speed * factor
 		1:
@@ -3426,6 +3443,7 @@ func _charge(enemy: Enemy, angle: float, boss: bool, rage: bool, dt: float, slam
 				enemy.pounce_stuck = false
 				var speed := (430.0 * (1.45 if rage else 1.0)) if boss else 400.0
 				enemy.impulse = Vector2.from_angle(enemy.charge_angle) * speed
+				enemy_action.emit("charger_dash", enemy.pos)
 		2:
 			# BOSS 扑击期间持续沿锁定方向俯冲（不是只靠一次衰减冲量原地抖一下）
 			if boss:
@@ -3465,6 +3483,7 @@ func _ranged_boss(enemy: Enemy, angle: float, distance: float, variant: int, rag
 				var candidate := _random_spot()
 				if candidate.distance_to(player.pos) >= 170.0 and not dungeon.blocks_circle(candidate, enemy.radius):
 					enemy.pos = candidate
+					enemy_action.emit("boss_teleport", enemy.pos)
 					break
 	enemy.shoot -= dt
 	if enemy.shoot <= 0.0:
@@ -3473,6 +3492,7 @@ func _ranged_boss(enemy: Enemy, angle: float, distance: float, variant: int, rag
 		enemy.shoot = (1.7 if rage else 2.5) if spider else (1.8 if rage else 2.7)
 		var count := (14 if rage else 10) if spider else 12
 		var offset := rng.randf_range(0.0, TAU)
+		enemy_action.emit("boss_volley", enemy.pos)
 		for i in count:
 			spawn_bullet(enemy.pos, offset + TAU * i / count, 145.0 if spider else 150.0,
 				0.5, Color.MEDIUM_ORCHID if spider else Color.PALE_TURQUOISE)

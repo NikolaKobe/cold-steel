@@ -45,6 +45,10 @@ static var _spider_rig: Dictionary = {}
 static var _combat_fx: Dictionary = {}
 static var _combat_sounds: Dictionary = {}
 static var _hero_sounds_cfg: Dictionary = {}
+static var _enemy_sounds_cfg: Dictionary = {}
+static var _enemy_sounds: Array[Dictionary] = []
+static var _enemy_sounds_by_id: Dictionary = {}
+static var _enemy_death_sounds: Dictionary = {}
 static var _hero_sounds: Array[Dictionary] = []
 static var _hero_sounds_by_id: Dictionary = {}
 static var _hero_move_sounds: Dictionary = {}
@@ -378,6 +382,26 @@ static func hero_sounds_config() -> Dictionary:
 	return _hero_sounds_cfg
 
 
+static func enemy_sounds_config() -> Dictionary:
+	_ensure_loaded()
+	return _enemy_sounds_cfg
+
+
+static func enemy_sounds() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _enemy_sounds
+
+
+static func enemy_sound(id: String) -> Dictionary:
+	_ensure_loaded()
+	return _enemy_sounds_by_id.get(id, {})
+
+
+static func enemy_death_sound(material_id: String) -> String:
+	_ensure_loaded()
+	return str(_enemy_death_sounds.get(material_id, _enemy_sounds_cfg.get("default_death", "enemy_death_flesh")))
+
+
 static func hero_sounds() -> Array[Dictionary]:
 	_ensure_loaded()
 	return _hero_sounds
@@ -450,6 +474,7 @@ static func _ensure_loaded() -> void:
 	_load_combat_fx()
 	_load_combat_sounds()
 	_load_hero_sounds()
+	_load_enemy_sounds()
 	_load_spider_rig()
 	_check_spiders()
 	for err in _errors:
@@ -1600,6 +1625,42 @@ static func _load_hero_sounds() -> void:
 	var foot_id := str(foot.get("sound_id", ""))
 	if not foot_id.is_empty() and not _hero_sounds_by_id.has(foot_id):
 		_errors.append("hero_sounds.json footstep references missing sound '%s'" % foot_id)
+
+
+static func _load_enemy_sounds() -> void:
+	_enemy_sounds_cfg = _read_json("enemy_sounds.json")
+	_enemy_sounds.clear()
+	_enemy_sounds_by_id.clear()
+	_enemy_death_sounds = _enemy_sounds_cfg.get("death_by_material", {})
+	for raw: Dictionary in _enemy_sounds_cfg.get("sounds", []):
+		var id := str(raw.get("id", ""))
+		if id.is_empty():
+			_errors.append("enemy_sounds.json contains an entry without id")
+			continue
+		if _enemy_sounds_by_id.has(id):
+			_errors.append("Duplicate enemy sound id '%s'" % id)
+			continue
+		var entry := {
+			"id": id,
+			"path": str(raw.get("path", "")),
+			"takes": int(raw.get("takes", 1)),
+			"volume_db": float(raw.get("volume_db", -8.0)),
+			"pitch_min": float(raw.get("pitch_min", 0.94)),
+			"pitch_max": float(raw.get("pitch_max", 1.06)),
+			"cooldown": float(raw.get("cooldown", 0.08)),
+		}
+		for path: String in hero_sound_paths(entry):
+			if not ResourceLoader.exists(path):
+				_errors.append("Enemy sound '%s' is missing file %s" % [id, path])
+		_enemy_sounds.append(entry)
+		_enemy_sounds_by_id[id] = entry
+	for mat_id: String in _enemy_death_sounds:
+		var sid := str(_enemy_death_sounds[mat_id])
+		if not _enemy_sounds_by_id.has(sid):
+			_errors.append("enemy_sounds.json death_by_material '%s' references missing sound '%s'" % [mat_id, sid])
+	var def_death := str(_enemy_sounds_cfg.get("default_death", ""))
+	if not def_death.is_empty() and not _enemy_sounds_by_id.has(def_death):
+		_errors.append("enemy_sounds.json default_death references missing sound '%s'" % def_death)
 
 
 ## holder 的 slots 里写到的特效都要存在；必填的缺了也报
