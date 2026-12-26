@@ -208,6 +208,7 @@ func _test_hit_feedback(scene: Node2D) -> void:
 	feedback.clear()
 	var aim := Dungeon.CENTER.direction_to(scene.get_local_mouse_position())
 	var enemy := run.spawn_enemy(Run.EnemyType.WISP, run.player.pos + aim * 42.0)
+	enemy.hit_material = "flesh"                        # 这里要验血肉的顿帧和流血
 	enemy.speed = 0.0
 	enemy.hp = 100.0
 	run.damage_enemy(enemy, 0.0, Vector2.RIGHT, false)
@@ -322,9 +323,11 @@ func _test_doors() -> int:
 	for seed_value in range(1, 33):
 		var run := Run.new()
 		run.start(seed_value)
-		_check(not run.dungeon.door_open and run.enemies.size() in [4, 5], "Opening room rules changed")
+		var own := Data.theme_spawns(run.dungeon.theme)
+		_check(not run.dungeon.door_open and (run.enemies.size() in [4, 5] or not own.is_empty()), "Opening room rules changed")
+		_check(run.enemies.reduce(func(sum: float, enemy: Run.Enemy) -> float: return sum + Data.enemy(enemy.type).spawn_cost, 0.0) <= maxf(5.0, Data.theme_spawn_budget(run.dungeon.theme).y), "Opening room spends too much spawn budget")
 		for enemy in run.enemies:
-			_check(enemy.type in [Run.EnemyType.WISP, Run.EnemyType.CORPSE] and
+			_check((enemy.type in [Run.EnemyType.WISP, Run.EnemyType.CORPSE] if own.is_empty() else own.any(func(row: Dictionary) -> bool: return row.enemy == enemy.type)) and
 				enemy.pos.distance_to(run.player.pos) >= 170.0 and
 				not run.dungeon.blocks_circle(enemy.pos, enemy.radius), "Unsafe opening spawn")
 			enemy.hp = 0.0

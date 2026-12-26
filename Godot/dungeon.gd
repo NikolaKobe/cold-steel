@@ -284,6 +284,36 @@ func from_save_dict(data: Dictionary) -> bool:
 func floor_count() -> int:
 	return maxi(theme_order.size(), BLOODSTONE_FLOORS - 1 + Data.theme_count())
 
+## 这间房有多靠近 Boss 房：最远的刷怪房是 0，紧挨着的是 1；按要走几间房算。没有 Boss 的层，改看离起点多远
+func boss_nearness(room_index: int) -> float:
+	var boss := -1
+	for i in rooms.size():
+		if rooms[i].kind == Kind.BOSS:
+			boss = i
+	var steps := _steps_from(maxi(boss, 0))
+	var far := 1
+	for i in rooms.size():
+		if rooms[i].kind in [Kind.START, Kind.FIGHT]:
+			far = maxi(far, steps[i])
+	if boss < 0:
+		return float(steps[room_index]) / far
+	return clampf(float(far - steps[room_index]) / maxi(far - 1, 1), 0.0, 1.0)
+
+## 从某间房走到每间房各要几步
+func _steps_from(from: int) -> PackedInt32Array:
+	var steps := PackedInt32Array()
+	steps.resize(rooms.size())
+	steps.fill(-1)
+	steps[from] = 0
+	var queue: Array[int] = [from]
+	while not queue.is_empty():
+		var at: int = queue.pop_front()
+		for next in rooms[at].links:
+			if steps[next] < 0:
+				steps[next] = steps[at] + 1
+				queue.append(next)
+	return steps
+
 func has_boss() -> bool:
 	if theme_at(depth) == BLOODSTONE_THEME and depth + 1 < floor_count() and theme_at(depth + 1) == BLOODSTONE_THEME:
 		return false

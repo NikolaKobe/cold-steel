@@ -110,11 +110,6 @@ const SMOKE_FX_TICKS: Array[int] = [2, 4, 4, 4, 4, 4, 4, 4]
 const SMOKE_FX_DRAW_SIZE := 180.0  # 最大烟团约 157×148 世界像素，与旧程序化烟团覆盖范围一致
 const SMOKE_FX_FPS := 30.0
 # 小怪蜘蛛八向贴图：8 行（方向 d0..d7 顺时针：右/右下/下/左下/左/左上/上/右上）× 8 帧
-const STALKER_SHEET := preload("res://assets/spiders/baked/stalker_walk_atlas.png")
-const STALKER_CELL := 64
-const STALKER_FRAMES := 8
-const STALKER_FPS := 12.0
-const STALKER_ANCHOR := Vector2(32.0, 39.68)
 # BOSS 卵囊母蛛八向贴图：8 行（方向 d0..d7）× 10 帧 @10fps，输出格 128
 const BROOD_SHEET := preload("res://assets/spiders/baked/broodmother_walk_atlas.png")
 const BROOD_CELL := 256
@@ -123,12 +118,8 @@ const BROOD_FPS := 10.0
 const BROOD_ANCHOR := Vector2(128.0, 158.72)
 const BROOD_SHADOW_TEX := preload("res://assets/spiders/boss_shadow_soft.png")
 # 受击（2 帧 @15fps）与死亡（6 帧 @12fps）八向图集，与 Walk 同行 = 朝向、列 = 帧
-const STALKER_HIT_SHEET := preload("res://assets/spiders/baked/stalker_hit_atlas.png")
-const STALKER_DEATH_SHEET := preload("res://assets/spiders/baked/stalker_death_atlas.png")
 const BROOD_HIT_SHEET := preload("res://assets/spiders/baked/broodmother_hit_atlas.png")
 const BROOD_DEATH_SHEET := preload("res://assets/spiders/baked/broodmother_death_atlas.png")
-const STALKER_WINDUP_SHEET := preload("res://assets/spiders/baked/stalker_windup_atlas.png")
-const STALKER_ATTACK_SHEET := preload("res://assets/spiders/baked/stalker_attack_atlas.png")
 const BROOD_WINDUP_SHEET := preload("res://assets/spiders/baked/broodmother_windup_atlas.png")
 const BROOD_ATTACK_SHEET := preload("res://assets/spiders/baked/broodmother_attack_atlas.png")
 const SPIDER_HIT_FRAMES := 2
@@ -201,6 +192,7 @@ var phantom_charge_dir := 0
 # 幻影整体不透明度系数（在当前显示透明度基础上再降到 50%）
 const PHANTOM_OPACITY_SCALE := 0.5
 var skeleton_squad: SkeletonSquad
+var spiders := SpiderTroop.new()
 ## 大房间的 HD-2D 场景；单屏房间、无渲染环境下为 null
 var cavern: Cavern
 var cavern_hold := 0                  ## 主城刚退出时，等它把视口设置还回来再建洞窟
@@ -214,6 +206,8 @@ var _entity_mat := ShaderMaterial.new()
 var _base := Transform2D.IDENTITY     ## 当前正在画的东西的透视，见 plant()
 const SCREEN_CENTER := Vector2(480, 300)
 const OVER_ALPHA := 0.55
+const SHADE_FOOT := 5.0               ## 主角脚底在判定圆心下面几像素
+var _light := SpiderBaker.light()
 
 func _ready() -> void:
 	texture_filter = TEXTURE_FILTER_NEAREST
@@ -231,6 +225,8 @@ func _ready() -> void:
 	side_run_view.add_child(side_run)
 	run.notice.connect(_add_message)
 	_entity_mat.shader = preload("res://cavern/entities.gdshader")
+	spiders.field = self
+	add_child(spiders)
 	_over.visible = false
 	_over.draw.connect(_draw_over)
 	add_child(_over)
@@ -262,6 +258,8 @@ func _sync_cavern(dt: float) -> void:
 		_view_revision = -1
 		run.fixture_hit.connect(cavern.hit_fixture)
 		(_front.material as ShaderMaterial).set_shader_parameter("front", cavern.front_view.get_texture())
+		for mat: ShaderMaterial in [_entity_mat, spiders.over.material]:
+			mat.set_shader_parameter("cover_tex", cavern.over_view.get_texture())
 		_front.visible = true
 		material = _entity_mat
 		katana.use_parent_material = true
@@ -282,10 +280,10 @@ func _sync_cavern(dt: float) -> void:
 	cavern.update(dt, run.dungeon.door_open, run.player.pos)
 	var bodies := []
 	if run.player.hp > 0.0 and run.player.stealth_time <= 0.0:
-		bodies.append([run.player.pos, 9.0, 1.55])
+		bodies.append([run.player.pos, 9.0, 0.0])          # 高 0：影子由画布上的真投影画，这里只拨草、踩水
 	for enemy in run.enemies:
 		if enemy.hp > 0.0:
-			bodies.append([enemy.pos + Vector2(0, enemy.radius * 0.3), enemy.radius, 1.5 if enemy.ai == "soldier" else enemy.radius / Dungeon.TILE_SIZE * 1.5])
+			bodies.append([enemy.pos + Vector2(0, enemy.radius * 0.3), enemy.radius, 0.0 if enemy.ai == "spider" else 1.5 if enemy.ai == "soldier" else enemy.radius / Dungeon.TILE_SIZE * 1.5])
 	cavern.update_shades(bodies)
 
 func drop_cavern() -> void:
@@ -373,13 +371,17 @@ func _local(at := Vector2.ZERO, angle := 0.0, grow := Vector2.ONE) -> void:
 
 func _refresh_over() -> void:
 	var others: Array[Vector2] = []
+	var masked := []
 	for enemy in run.enemies:
-		others.append(enemy.pos)
-	var active := cavern.update_occluders(run.player.pos, others)
+		if enemy.ai == "spider":
+			masked.append([enemy.pos, spiders.half_width(enemy)])
+		else:
+			others.append(enemy.pos)
+	var active := cavern.update_occluders(run.player.pos, others, masked)
 	_over_alpha = move_toward(_over_alpha, OVER_ALPHA if active else 0.0, get_process_delta_time() * 5.0)
 	_over.visible = _over_alpha > 0.0
 	var view := cavern.over_view
-	if not _over.visible:
+	if not _over.visible and not cavern.any_occluder():
 		view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
 	var size: Vector2i = get_viewport().size
@@ -742,11 +744,21 @@ func _draw() -> void:
 	for pickup: Dictionary in run.dungeon.rooms[run.dungeon.index].pickups:
 		plant(pickup.pos)
 		_draw_pickup(pickup)
-	for enemy in run.enemies:
+	spiders.draw_marks(self)
+	spiders.draw_shades(self)
+	plant(run.player.pos)
+	_draw_player_shade()
+	var ahead: Array[Run.Enemy] = []                    # 站在主角前面的蜘蛛，画在主角之后
+	var spread: Array[Run.Enemy] = run.enemies.duplicate()
+	spread.sort_custom(func(a: Run.Enemy, b: Run.Enemy) -> bool: return a.pos.y < b.pos.y)
+	for enemy in spread:
+		if enemy.ai == "spider" and enemy.pos.y > run.player.pos.y:
+			ahead.append(enemy)
+			continue
 		plant(enemy.pos)
 		_draw_enemy(enemy)
 	for bullet in run.bullets:
-		if bullet.life > 0.0:
+		if bullet.life > 0.0 and bullet.shooter == "":
 			plant(bullet.pos)
 			draw_circle(bullet.pos, 8, Color(bullet.color, 0.20), true, -1, true)
 			draw_circle(bullet.pos, 5, bullet.color, true, -1, true)
@@ -757,6 +769,9 @@ func _draw() -> void:
 	_draw_phantom()
 	plant(run.player.afterimage_pos if run.player.blink > 0.0 and run.player.hp > 0.0 else run.player.pos)
 	_draw_player()
+	for enemy in ahead:
+		plant(enemy.pos)
+		_draw_enemy(enemy)
 	plant(run.smoke_fx_pos)
 	_draw_smoke_fx()
 	plant(run.player.pos)
@@ -1127,7 +1142,8 @@ func _draw_player() -> void:
 			Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), false, defeat_tint)
 		return
 	var invisible: bool = player.stealth_time > 0.0
-	draw_ellipse_shadow(pos + Vector2(0, 3), 14, 0.7 * (run.smoke_opacity() if invisible else 1.0))
+	if cavern == null:                          # 蛛巢里是真投影，见 _draw_player_shade
+		draw_ellipse_shadow(pos + Vector2(0, 3), 14, 0.7 * (run.smoke_opacity() if invisible else 1.0))
 	var trail: Array[Vector2] = run.player.dash_trail
 	if not invisible:
 		for i in trail.size():
@@ -1334,6 +1350,29 @@ func _swordsman_frame() -> int:
 func _walk_frame() -> int:
 	return floori(walk_distance / WALK_DISTANCE_PER_FRAME)
 
+## 蛛巢里主角的影子：把当前这一帧的身形从脚底顺着主光放倒在地上，方向和场景里其他影子一致
+func _draw_player_shade() -> void:
+	var player := run.player
+	if cavern == null or player.hp <= 0.0 or player.blink > 0.0 or armed_motion == null or not armed_motion.ready_to_draw:
+		return
+	var tex: Texture2D = armed_motion.pixel_view.get_texture()
+	var part := Rect2(Vector2.ZERO, tex.get_size())
+	if _show_charge_breath():
+		var frame := _charge_breath_frame()
+		tex = CHARGE_BREATH_SHEET
+		part = Rect2(Vector2(frame % CHARGE_BREATH_COLUMNS, _facing_row(player.aim) * CHARGE_BREATH_ROWS_PER_DIR + floori(frame / float(CHARGE_BREATH_COLUMNS))) * CHARGE_BREATH_CELL, Vector2.ONE * CHARGE_BREATH_CELL)
+	elif _show_charge_slash():
+		var frame := _charge_slash_frame()
+		tex = CHARGE_SLASH_SHEET
+		part = Rect2(Vector2(frame % CHARGE_SLASH_COLUMNS, charge_slash_row * CHARGE_SLASH_ROWS_PER_DIR + floori(frame / float(CHARGE_SLASH_COLUMNS))) * CHARGE_SLASH_CELL, Vector2.ONE * CHARGE_SLASH_CELL)
+	var pitch := deg_to_rad(float(cavern.look.camera.pitch))
+	var fall := _light * Vector2(1.0, sin(pitch)) / cos(pitch)   # 画面上每高 1 像素，影子挪多少
+	var foot := player.pos.round() + Vector2(0, SHADE_FOOT)
+	draw_set_transform_matrix(_base * Transform2D(Vector2.RIGHT, -fall, foot))
+	draw_texture_rect_region(tex, Rect2(-ArmedMotion.ANCHOR - Vector2(0, SHADE_FOOT), ArmedMotion.SIZE), part,
+		Color(0.0, 0.0, 0.0, SpiderTroop.SHADE * (run.smoke_opacity() if player.stealth_time > 0.0 else 1.0)))
+	draw_set_transform_matrix(_base)
+
 func _draw_blink_afterimage() -> void:
 	var player := run.player
 	if player.afterimage_time <= 0.0:
@@ -1375,18 +1414,11 @@ func _draw_swordsman(pos: Vector2, direction: int, frame: int, tint: Color) -> v
 	var source := Rect2(Vector2(column, direction) * cell_size, cell_size)
 	draw_texture_rect_region(texture, destination, source, tint)
 
-func _draw_spider(enemy: Run.Enemy) -> void:
-	var boss: bool = enemy.type == Run.EnemyType.BOSS
-	if boss:
-		_draw_spider_sheet(enemy, BROOD_SHEET, BROOD_HIT_SHEET, BROOD_DEATH_SHEET,
-			BROOD_WINDUP_SHEET, BROOD_ATTACK_SHEET,
-			BROOD_CELL, BROOD_FRAMES, BROOD_FPS, BROOD_ANCHOR,
-			3.0, 2.9, 130.0, 0.06, Color(1.04, 1.03, 1.02))
-	else:
-		_draw_spider_sheet(enemy, STALKER_SHEET, STALKER_HIT_SHEET, STALKER_DEATH_SHEET,
-			STALKER_WINDUP_SHEET, STALKER_ATTACK_SHEET,
-			STALKER_CELL, STALKER_FRAMES, STALKER_FPS, STALKER_ANCHOR,
-			2.6, 2.35, 78.0, 0.25, Color(1.24, 1.20, 1.10))
+func _draw_broodmother(enemy: Run.Enemy) -> void:
+	_draw_spider_sheet(enemy, BROOD_SHEET, BROOD_HIT_SHEET, BROOD_DEATH_SHEET,
+		BROOD_WINDUP_SHEET, BROOD_ATTACK_SHEET,
+		BROOD_CELL, BROOD_FRAMES, BROOD_FPS, BROOD_ANCHOR,
+		3.0, 2.9, 130.0, 0.06, Color(1.04, 1.03, 1.02))
 
 # 蜘蛛八向图集绘制：行 = 朝向 d0..d7 顺时针（0=右, 2=下, 4=左, 6=上），列 = 动画帧
 # 状态优先级：死亡 Death > 受击 Hit > 前摇 Windup > 扑击 Attack > 走路 Walk
@@ -1553,8 +1585,11 @@ func _draw_soldier(enemy: Run.Enemy) -> bool:
 func _draw_enemy(enemy: Run.Enemy) -> void:
 	if enemy.ai == "soldier" and _draw_soldier(enemy):
 		return
-	if run.dungeon.theme == 1:
-		_draw_spider(enemy)
+	if enemy.ai == "spider":
+		spiders.draw_enemy(self, enemy)
+		return
+	if run.dungeon.theme == 1 and enemy.type == Run.EnemyType.BOSS:
+		_draw_broodmother(enemy)
 		return
 	var r := enemy.radius
 	var pos := enemy.pos

@@ -155,9 +155,10 @@ func _test_wake_and_chase() -> void:
 			run.time += Run.DT
 			run.update_enemies(Run.DT)
 		for enemy in run.enemies:
-			if enemy.ai in ["chaser", "wisp"]:
+			if enemy.ai in ["chaser", "wisp", "spider"]:
 				chased += 1
-				if enemy.pos.distance_to(run.player.pos) > 110.0:
+				var stance: float = Data.enemy(enemy.type).get("spider", {}).get("far", 0.0)
+				if enemy.pos.distance_to(run.player.pos) > maxf(110.0, stance + 60.0):   # 蜘蛛在自己的站位附近就算追到了
 					stuck += 1
 	_check(chased > 40 and stuck <= chased / 20, "Chasers must find their way around rock: %d of %d stuck" % [stuck, chased])
 

@@ -6,6 +6,7 @@ const Data = preload("res://data_registry.gd")
 const Meta = preload("res://meta.gd")
 const Battlefield = preload("res://battlefield.gd")
 const CombatFeedback = preload("res://combat_feedback.gd")
+const HeroAudio = preload("res://hero_audio.gd")
 const TouchControls = preload("res://touch_controls.gd")
 const PcHubUi = preload("res://pc_hub_ui.gd")
 const SIZE := Vector2(960, 600)
@@ -199,6 +200,7 @@ var pc_title_logo: Texture2D = preload("res://assets/title_logo_pc.png")
 var title_pose := ShaderMaterial.new()
 var title_anim_time := 0.0
 @onready var combat_feedback: CombatFeedback = $CombatFeedback
+var hero_audio: HeroAudio = null
 
 func enable_transitions() -> void:
 	transition = Transition.new()
@@ -236,6 +238,10 @@ func _ready() -> void:
 	run.knockback_scale = combat_feedback.knockback_scale
 	run.material_hit.connect(combat_feedback.on_material_hit)
 	run.branch_awakened.connect(_on_run_branch_awakened)
+	hero_audio = HeroAudio.new()
+	hero_audio.name = "HeroAudio"
+	add_child(hero_audio)
+	run.hero_action.connect(hero_audio.on_hero_action)
 	add_child(battlefield)
 	_room_fade.color = Color(0.01, 0.015, 0.025, 0.0)
 	_room_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -616,8 +622,10 @@ func _physics_process(dt: float) -> void:
 		pause = false
 	var previous_room_revision := run.room_revision
 	var simulation_dt := combat_feedback.advance(dt)
+	hero_audio.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
 		dash_pressed, dash_held, charge_held, treasure_pressed)
+	_update_hero_footsteps(simulation_dt)
 	_sync_pc_title_scale_mode()
 	if touch != null:
 		_sync_touch_buy_button()
@@ -627,6 +635,31 @@ func _physics_process(dt: float) -> void:
 		combat_feedback.clear()
 	if simulation_dt > 0.0 or room_changed or run.mode != Run.Mode.PLAY:
 		battlefield.update_walk_animation(previous_room_revision)
+
+
+func _update_hero_footsteps(simulation_dt: float) -> void:
+	if hero_audio == null:
+		return
+	var foot := hero_audio.footstep_cfg()
+	if run.mode == Run.Mode.PLAY:
+		var moving_free := run.player.hp > 0.0 and run.player.dash_time <= 0.0 and not run.swing.active \
+			and not run.player.charging and run.player.smoke_time < 0.0
+		var speed := run.movement_delta.length() / maxf(simulation_dt, 0.001) if moving_free and simulation_dt > 0.0 else 0.0
+		var is_moving := speed >= float(foot.get("min_speed_px", 18.0))
+		if battlefield.armed_motion_enabled and battlefield.armed_motion != null:
+			hero_audio.update_footstep_phase(is_moving, battlefield.armed_motion._phase)
+			hero_audio.update_city_footstep(false, -1)
+		else:
+			hero_audio.update_footstep_phase(false, 0.0)
+			hero_audio.update_footstep(simulation_dt, speed, float(foot.get("min_speed_px", 18.0)), run.player.sprinting)
+	elif run.mode == Run.Mode.META and city != null and city.focused == "" and not pc_hub.visible:
+		hero_audio.update_footstep_phase(false, 0.0)
+		var city_moving: bool = city.anim == "walk" or city.anim == "run"
+		hero_audio.update_city_footstep(city_moving, int(city.anim_frame))
+	else:
+		hero_audio.update_footstep_phase(false, 0.0)
+		hero_audio.update_city_footstep(false, -1)
+		hero_audio.update_footstep(0.0, 0.0, 999.0, false)
 
 
 func _on_run_branch_awakened(branch: int) -> void:
