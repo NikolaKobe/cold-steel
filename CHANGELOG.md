@@ -1,5 +1,67 @@
 # 开发记录
 
+## 2026-12-30 两项过时的蓄力测试改成 SP 化魔规则
+
+- **原因**：v2.11 取消了蓄力，`treasure_smoke_test`（1 处）和 `jux_phantom_test`（2 处）还在断言能蓄力，一直失败。只改测试，游戏代码不变。
+- **`Godot/tests/treasure_smoke_test.gd`**：隐身烟雾下砸前按 SP 不能化魔、也不消耗积满的 SP；下砸后立刻能化魔，且不打断隐身。
+- **`Godot/tests/jux_phantom_test.gd`**：按住旧蓄力键，主角和幻影都不蓄力；主角化魔后「并列」不中断，幻影晚 0.5 秒才变身。
+- **验证**（Godot 4.8 无界面）：两项测试通过；在独立副本里把相关代码改坏 5 种写法，新断言全部报错。
+
+## 2026-12-30 合并 master（v2.05～v2.12）到卡牌分支，卡牌适配 100 血制与 SP 化魔
+
+- **原因**：`master` 已更新到 v2.12（100 血制、新刀光、取消剑气与龙族、SP 化魔），与卡牌分支在 5 个文件上冲突，推送后无法直接合入。
+- **冲突处理**：
+  - `Godot/run.gd`：`tick()` 末尾两边各加了一个参数，合并后顺序为 `sp_pressed`、`skill_pressed`；`Pickup` 保留两种卡牌拾取物。
+  - `Godot/Main.gd`：手机按键改用 SP 逻辑，保留 16:9 触点换算；技能槽、卡牌弹窗与新血条、SP 条都保留，去掉已取消的气息条。
+  - `Godot/pc_hub_ui.gd`：典籍页去掉奇遇，保留卡牌页；`Godot/data_registry.gd`：沿用抽出的 `_make_modifiers()`，生命上限默认封顶改为 334。
+- **卡牌适配（`Godot/data/cards.json`）**：「厚生」由生命上限 +1 改为 +34（封顶 334）；剑气已取消，「阔气」（剑气宽度 +10%）换成「久怒」（血怒时间 +12%），词条不再接受 `wave_width`。
+- **文档**：`README.md` 操作表的「蓄力剑气」改为「化魔（SP）」；`Godot/data/README.md` 更新词条可用属性。
+- **验证**（Godot 4.8）：
+  - 无界面通过 15 项：`soul_cards_test`（907 项）、`data_system_test`、`migration_smoke`、`hp_scale_test`、`spider_colossus_test`、`spider_reaper_test`、`spider_combat_test`、`town_ui_test`、`floor1_rules_test`、`attack_token_test`、`jux_blink_test`、`qi_collision_test`、`demon_rage_pursuit_test`、`cavern_layout_test`、`cavern_props_test`。
+  - 开窗口通过 5 项：`cavern_flow_test`、`demon_heavy_shop_test`、`spider_reaper_view_test`、`town_life_test`、`town_sky_test`；电脑与触屏布局、两招虚影 6 个朝向截图检查。
+  - 未通过 2 项：`treasure_smoke_test`（1 处）、`jux_phantom_test`（2 处），断言的都是已取消的蓄力；在未合并的 `master` 上失败相同，本次没有改。
+
+## 2026-12-30 两张大卡改用「横剪」「冲锋」，释放时身上现出 Boss 虚影
+
+- **原因**：上一条里两张大卡的技能是占位。现在定为葬刀蛛的横剪、负岳蛛的冲锋，释放时像从异世界把那只 Boss 召来：只有出招的头和前爪现出实形，后面的身体用粒子过渡掉。
+- **行为变化**：
+  - 葬刀蛛大卡「横剪」：起手 0.32 秒，打身前 180°、半径 150，伤害 70，冷却 9 秒。葬刀蛛的头和两把镰刀在主角身前现形，张开再合上，合上的那一刻才算打中。
+  - 负岳蛛大卡「冲锋」：起手 0.30 秒，朝瞄准方向冲出 250（途中无敌、不接受操作），撞到的敌人各挨一次六成伤害并被推向两边，到头砸地打半径 125、伤害 55，冷却 12 秒。撞墙、撞上没碎的卵或被抓住时当场砸地，不会穿墙。
+  - 虚影起手时粒子从身后聚过来，冲锋时沿路留下，打完后头和爪子也碎成粒子散掉。
+  - 「回响」对冲锋只再砸一次地；「范围」同时加宽冲锋的路线。起手和冲锋时主角转向要打的方向。
+- **改动**：
+  - 新增 `Godot/spiders2d/boss_phantom.gd`、`phantom_pixel.gdshader`：借 Boss 自己的骨架、动作、声音和地面特效画虚影，分核心（头、前爪）和身体两层，身体离头越远碎得越稀，再加一群会动的粒子。带着大卡时在镇上就把骨架读好；没装 Spine 运行库时照旧只画范围圈。
+  - `Godot/soul_cards.gd`：技能分 `fan` / `charge` 两种，新增冲锋的位移、沿途判定和收尾；`Godot/run.gd` 在主角位移那一步推进冲锋。
+  - `Godot/battlefield.gd`：画虚影与冲锋路线，有虚影时范围圈调淡；`Godot/spiders2d/reaper_troop.gd` 加 `bones_of()`。
+  - `Godot/data/cards.json`、`Godot/data_registry.gd`：技能加 `kind`、冲锋参数和 `phantom`，读取时校验动作名、事件名和特效 id。`README.md`、`Godot/data/README.md` 补说明。
+- **验证**（Godot 4.8）：
+  - 无界面 16 项通过：`soul_cards_test`（新增冲锋的位移、沿途与终点判定、撞墙、回响、换房间）、`data_system_test`（新增虚影动作校验）、`migration_smoke`、`town_ui_test`、`spider_reaper_test`、`spider_colossus_test`、`spider_combat_test`、`treasure_smoke_test`、`floor1_rules_test`、`attack_token_test`、`jux_blink_test`、`jux_phantom_test`、`qi_collision_test`、`demon_rage_pursuit_test`、`cavern_layout_test`、`cavern_props_test`。
+  - 开窗口 5 项通过：`cavern_flow_test`、`spider_reaper_view_test`、`demon_heavy_shop_test`、`town_life_test`、`town_sky_test`。
+  - 两招各 6 个朝向、每个朝向 6 个时刻截图检查；摆姿势与粒子更新平均每帧 0.7 毫秒（不含绘制）。
+- **待确认**：数值是占位；主角自己还没有专属的放技能动作；声音只确认了会触发，没有试听；没有在真机上试过。
+
+## 2026-12-30 灵魂卡牌（大小卡）系统雏形
+
+- **原因**：要一套局内外都有积累的构筑：大卡来自 Boss、带一个主动技能和 3 个随机词条、能带出局外养成；小卡来自房间结算和商店、只强化它插着的那张大卡的技能、每局清空。先做能玩的雏形，立绘、词条、数值都是占位。
+- **规则**：
+  - 最多带 3 张大卡，每张插 2 张小卡。同名大卡同局只带 1 张，所以眼下两只 Boss 最多带 2 张、插 4 张小卡，第 3 个位子要等新 Boss。
+  - 葬刀蛛掉「葬刀剪」（身前 180°，冷却 9 秒），负岳蛛掉「负岳震」（周身一圈，冷却 12 秒）。打守关 Boss 必掉，有空位当场装上；忘了捡，过门时自动收走。
+  - 普通战斗房清完有 30% 概率掉一张小卡，商店固定摆一张。身上没有大卡时既不掉也不卖。换下来的小卡留在原地，可以再插到别处。
+  - 通关、阵亡、关窗、放弃断点都会把本局得到的大卡收进收藏；中途主动放弃不保留，与余烬一致。小卡一律清空。
+  - 局外用余烬升级大卡（20 / 40 / 70 / 110，最高 5 级），每级技能伤害 +15%。
+- **改动**：
+  - 新增 `Godot/data/cards.json`（规则、8 个词条、2 张大卡、6 张小卡）与 `Godot/data_registry.gd` 的读取校验；`HUB_TAB_COUNT` 改为 7，新增 `HUB_PANEL_TABS`，卡牌页在主城没有对应建筑。
+  - 新增 `Godot/soul_cards.gd`：局内的装备、插槽、抽卡、技能释放、断点存取。抽卡用独立随机源，同种子的房间和战斗不变；技能打两只蜘蛛 Boss 走部位判定，石甲照样挡。
+  - 新增 `Godot/card_art.gd`：立绘入口，`art` 留空时画砂岩占位。
+  - `Godot/run.gd`：`Mode.CARD` 弹窗、两种拾取物、掉落与上架、各结算点统一走 `_settle()`；`Godot/meta.gd`：存档加 `cards` / `deck`；`Godot/dungeon.gd`：地上的卡进断点存档。
+  - `Godot/Main.gd`：1 / 2 / 3 放技能，屏幕下方技能槽，得卡与插卡弹窗，结算页显示带回几张；`Godot/battlefield.gd`：掉落物和技能范围；`Godot/touch_controls.gd`：不要钱的东西按钮写「拾取」。
+  - `Godot/pc_hub_ui.gd` 加「卡牌」页（带 / 养 / 小），`Godot/town/town_ui.gd` 加入口按钮。
+  - 顺带修正：手机画布为 16:9 时界面居中右移 53.5 像素，触点没有换算，点弹窗按钮会偏。现在在 `Main.gd` 读入触点时统一换算。
+  - `docs/剧情设定稿-血石山.md`：「大卡词条数由品质决定」改为固定 3 个随机抽取；`README.md`、`Godot/data/README.md` 补操作与字段说明。
+- **验证**（Godot 4.8）：
+  - 无界面：新增 `soul_cards_test.gd` 892 项，失败 0；`data_system_test`、`migration_smoke`（商店件数断言改为带着大卡时多一张）、`town_ui_test`、`spider_reaper_test`、`spider_colossus_test`、`spider_combat_test`、`treasure_smoke_test`、`floor1_rules_test`、`attack_token_test`、`jux_blink_test`、`jux_phantom_test`、`qi_collision_test`、`demon_rage_pursuit_test`、`cavern_layout_test`、`cavern_props_test` 通过。
+  - 开窗口：`cavern_flow_test`、`spider_reaper_view_test`、`demon_heavy_shop_test` 通过；电脑与 `--touch` 两种布局截图检查了技能槽、弹窗、结算页和卡牌页，按键 1 与带偏移的触点都能放出技能、点中插槽。
+- **待确认**：词条池、数值和掉率、升级方式、壁画与小故事都还没定；没有在真机上试过。
 ## 2026-12-30 恢复普通形态第三下普攻「大劈」（不放剑气）+ 构建 v2.12（versionCode 113）
 
 - **第三下普攻回归**：`data/moves.json` 恢复第三段 `wave`（显示名「大劈」，31 帧 / 1.0333s，命中 f19–f22，伤害 32、范围 190° / 64px、击退 150、冷却 1.1s），普通形态连段恢复为「月斩 → 横抹 → 大劈」。
@@ -121,6 +183,16 @@
   - 柱顶遮挡：`dy = -225`（脚底 `y = 203.9` 仍在柱顶 `y = 197.5` 下方）保持遮挡，`dy = -250`（`y = 185.9` 高于柱顶）正常退出遮挡。
   - 无界面测试通过：`migration_smoke.gd`、`cavern_props_test.gd`（21 kinds）。
 - **待确认**：`front_view`（洞顶垂挂前景层）的 `_front_camera` 仍仅看 `FRONT_LAYER`，暂未改动光照掩码以保持洞顶暗角氛围。
+
+## 2026-12-29 负岳蛛二阶段遁地后出招增加随机性
+
+- **原因**：原逻辑按钻完地那一瞬间的距离 `> 240` 硬切换三连咬 / 破土跃击，玩家可通过卡身位固定诱导出招。
+- **改动**：
+  - `Godot/data/enemies.json`（`spider_colossus.colossus.burrow`）与 `Godot/data_registry.gd`（`COLOSSUS_DEFAULTS.burrow`）：新增 `leap_chance_near: 0.35` 和 `leap_chance_far: 0.65`。
+  - `Godot/spiders2d/colossus_ai.gd`（`_next` 的 `burrow_in` 分支）：距离 ≤ `leap_from`（240）时按 35% 概率跳砸 / 65% 三连咬；> 240 时按 65% 概率跳砸 / 35% 三连咬。
+  - `Godot/data/README.md`：补全两个概率字段说明。
+  - `Godot/tests/spider_colossus_test.gd`：三连咬与跳砸结构验证改用换种子抽中目标分支，并新增近（150）/ 远（330）各 200 次统计检查，确认两档都能出两种招式且远处跳砸概率高于近处。
+- **验证**（Godot 4.8 headless）：`data_system_test.gd` 通过；`spider_colossus_test.gd` 1402 项，失败 0。
 
 ## 2026-12-29 负岳蛛接入蛛巢第三层守关
 

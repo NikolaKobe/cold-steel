@@ -1,11 +1,11 @@
 extends CanvasLayer
 ## 小镇界面：右下角按钮（手机在左上角）、M 打开的小镇地图（town_map.gd）、进镇时的地名。
-## 传承、招式、副本在镇上没有对应建筑，从按钮或 Tab 打开；工坊、告示板、藏经阁、回廊之门走近按 J。
+## 传承、招式、副本、卡牌在镇上没有对应建筑，从按钮或 Tab 打开；工坊、告示板、藏经阁、回廊之门走近按 J。
 ## 正式游戏里功能面板归 Main，这里只发 panel_requested；单独运行时自带一个面板，只读存档，不写回文件。
 
 const PcHubUi = preload("res://pc_hub_ui.gd")
 const Run = preload("res://run.gd")
-const MENU := [["传承", 1], ["招式", 2], ["副本", 3]]     ## [按钮文字, 页签序号]
+const MENU := [["传承", 1], ["招式", 2], ["副本", 3], ["卡牌", 6]]     ## [按钮文字, 页签序号]
 const REGION_TAB := 3
 const KEYS := {&"confirm": [KEY_J, KEY_SPACE], &"pause": [KEY_P, KEY_ESCAPE], &"hub": [KEY_TAB], &"hub_map": [KEY_M], &"meta": [KEY_T], &"restart": [KEY_R]}
 

@@ -4,6 +4,7 @@ extends RefCounted
 # crash_run 仅在对局进行中存在：正常死亡/通关/暂停结束游戏/PC 主动关窗均会清空，仅异常崩溃时保留用于下次启动恢复。
 
 const Data = preload("res://data_registry.gd")
+const SoulCards = preload("res://soul_cards.gd")
 const MAX_SLOTS := 3
 const LEGACY_SAVE_NAME := "coldsteel_meta.json"
 
@@ -14,6 +15,8 @@ var ember := 0
 var persist := true
 var levels := {}
 var stats := {"runs": 0, "wins": 0, "best_floor": 0, "kills": 0, "last_win_day": ""}
+var cards: Array[Dictionary] = []    ## 收藏的大卡（soul_cards.gd）；小卡只在局内，不进存档槽
+var deck: Array[int] = []            ## 出战的大卡 uid
 var crash_run := {}
 var updated_at := ""
 
@@ -233,6 +236,8 @@ func _clear_memory() -> void:
 	ember = 0
 	levels.clear()
 	stats = {"runs": 0, "wins": 0, "best_floor": 0, "kills": 0, "last_win_day": ""}
+	cards.clear()
+	deck.clear()
 	crash_run = {}
 	updated_at = ""
 
@@ -254,6 +259,12 @@ func load_meta() -> void:
 		for key in stats:
 			if saved_stats.has(key):
 				stats[key] = saved_stats[key]
+	cards = SoulCards.clean_bigs(parsed.get("cards", []))
+	deck.clear()
+	var saved_deck = parsed.get("deck", [])
+	if typeof(saved_deck) == TYPE_ARRAY:
+		for uid in saved_deck:
+			_add_to_deck(int(uid))
 	# 忽略旧存档中的 "player" 字段；仅加载合法的崩溃恢复快照
 	var saved_crash = parsed.get("crash_run", {})
 	if typeof(saved_crash) == TYPE_DICTIONARY and _is_valid_crash_dict(saved_crash):
@@ -271,6 +282,8 @@ func save_meta(async := false) -> void:
 		"ember": ember,
 		"levels": levels.duplicate(),
 		"stats": stats.duplicate(),
+		"cards": cards.duplicate(true),
+		"deck": deck.duplicate(),
 		"updated_at": updated_at,
 	}
 	if not crash_run.is_empty():
@@ -335,6 +348,55 @@ func buy(id: String) -> bool:
 	levels[id] = level_of(id) + 1
 	save_meta()
 	return true
+
+func card_of(uid: int) -> Dictionary:
+	for big in cards:
+		if big.uid == uid:
+			return big
+	return {}
+
+func deck_cards() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for uid in deck:
+		out.append(card_of(uid))
+	return out
+
+func _add_to_deck(uid: int) -> bool:
+	var big := card_of(uid)
+	if big.is_empty() or uid in deck or not SoulCards.has_room(deck_cards(), big.card):
+		return false
+	deck.append(uid)
+	return true
+
+## 出战 / 收起；位子满了或同名卡已经带着就返回 false
+func toggle_deck(uid: int) -> bool:
+	if uid in deck:
+		deck.erase(uid)
+	elif not _add_to_deck(uid):
+		return false
+	save_meta()
+	return true
+
+## 升下一级要多少余烬，满级是 -1
+func card_cost(uid: int) -> int:
+	var costs: Array = Data.card_rules().level_costs
+	var level: int = card_of(uid).level
+	return costs[level - 1] if level <= costs.size() else -1
+
+func upgrade_card(uid: int) -> bool:
+	var cost := card_cost(uid)
+	if cost < 0 or ember < cost:
+		return false
+	ember -= cost
+	card_of(uid).level += 1
+	save_meta()
+	return true
+
+## 把本局得到的大卡收进收藏，有空位的顺手带上。紧接着的 settle() 负责写盘
+func keep_cards(gained: Array[Dictionary]) -> void:
+	for big in gained:
+		cards.append(big.duplicate(true))
+		_add_to_deck(big.uid)
 
 # 通关当天首胜多给一份余烬；返回这次该加的数额
 func take_daily_win_bonus() -> int:

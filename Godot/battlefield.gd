@@ -8,6 +8,8 @@ const SideRun = preload("res://side_run.gd")
 const KatanaRig = preload("res://katana_rig.gd")
 const BladeSlashFx = preload("res://blade_slash_fx.gd")
 const CombatFeedback = preload("res://combat_feedback.gd")
+const SoulCards = preload("res://soul_cards.gd")
+const CardArt = preload("res://card_art.gd")
 const Cavern = preload("res://cavern/cavern.gd")
 const ATLAS = preload("res://tilemap/RPG_Fantasy_Starter_Pack.png")
 const BLOODSTONE_ROOM = preload("res://assets/bloodstone-room.png")
@@ -219,6 +221,7 @@ const PHANTOM_OPACITY_SCALE := 0.5
 var skeleton_squad: SkeletonSquad
 var spiders := SpiderTroop.new()
 var reapers := ReaperTroop.new()
+var phantoms := BossPhantom.new()
 ## 大房间的 HD-2D 场景；单屏房间、无渲染环境下为 null
 var cavern: Cavern
 var cavern_hold := 0                  ## 主城刚退出时，等它把视口设置还回来再建洞窟
@@ -312,6 +315,8 @@ func _ready() -> void:
 	add_child(spiders)
 	reapers.field = self
 	add_child(reapers)
+	phantoms.field = self
+	add_child(phantoms)
 	# —— 剑气三层：贴地阴影（垫在所有角色之下）/ 后层发光（被主角、敌人、摆件盖住）/ 前层发光（角色之上、高物遮挡层之下） ——
 	_qi_sh = QiDraw.new()
 	_qi_sh.bf = self
@@ -660,6 +665,9 @@ func update_walk_animation(previous_room_revision: int) -> void:
 	elif armed_motion_enabled and run.mode == Run.Mode.PLAY and run.player.hp > 0.0 \
 		and run.player.dash_time > 0.0 and not run.swing.active:
 		player_motion_heading = run._world_dir_screen_angle(run.player.dash_dir)
+	elif run.mode == Run.Mode.PLAY and not run.cards.cast.is_empty():     # 大卡起手：转过去对着要打的方向
+		player_motion_heading = run.cards.cast.angle
+		player_facing_row = _facing_row(player_motion_heading)
 	elif run.mode == Run.Mode.PLAY and not _show_attack_pose() and not run.movement_input.is_zero_approx():
 		player_motion_heading = run.movement_input.angle()
 		player_facing_row = _facing_row(player_motion_heading)
@@ -995,6 +1003,7 @@ func _draw() -> void:
 	reapers.draw_marks(self)
 	spiders.draw_shades(self)
 	reapers.draw_shades(self)
+	_draw_card_skills()
 	plant(run.player.pos)
 	_draw_player_shade()
 	var ahead: Array[Run.Enemy] = []                    # 站在主角前面的蜘蛛，画在主角之后
@@ -1016,11 +1025,13 @@ func _draw() -> void:
 		_draw_wave(wave)
 	plant(run.phantom_pos)
 	_draw_phantom()
+	phantoms.draw(self, false)
 	plant(run.player.afterimage_pos if run.player.blink > 0.0 and run.player.hp > 0.0 else run.player.pos)
 	_draw_player()
 	for enemy in ahead:
 		plant(enemy.pos)
 		_draw_enemy(enemy)
+	phantoms.draw(self, true)
 	reapers.draw_rocks(self)
 	plant(run.smoke_fx_pos)
 	_draw_smoke_fx()
@@ -2346,6 +2357,46 @@ func _draw_local_shadow(center: Vector2, half_width: float, half_height: float, 
 		points.append(center + Vector2(cos(angle) * half_width, sin(angle) * half_height + half_height * 1.05))
 	draw_colored_polygon(points, Color(0, 0, 0, alpha))
 
+## 大卡主动技能的占位特效：起手时地上显出范围，放出后一圈冲击波
+## 大卡技能打到哪。有虚影时只是地上淡淡一层，没有虚影（没装 Spine）时全靠它看
+func _draw_card_skills() -> void:
+	var cast: Dictionary = run.cards.cast
+	if not cast.is_empty():
+		var full := 1.0 - clampf(cast.left / maxf(cast.skill.windup, 0.01), 0.0, 1.0)
+		plant(run.player.pos)
+		if cast.skill.kind == "charge":
+			_draw_charge_lane(run.player.pos, cast.angle, cast.skill, 0.10 + 0.20 * full)
+		else:
+			_draw_skill_area(run.player.pos, cast.angle, cast.skill, cast.skill.radius, _skill_alpha(cast.skill, 0.08 + 0.20 * full))
+	for burst: Dictionary in run.cards.bursts:
+		var t := clampf(burst.age / SoulCards.BURST_TIME, 0.0, 1.0)
+		plant(burst.pos)
+		_draw_skill_area(burst.pos, burst.angle, burst.skill, burst.skill.radius * lerpf(0.45, 1.0, ease(t, 0.35)), _skill_alpha(burst.skill, 0.55 * (1.0 - t)))
+
+func _skill_alpha(skill: Dictionary, alpha: float) -> float:
+	return alpha * (0.45 if phantoms.ready_for(skill.card) else 1.0)
+
+## 冲锋的路线；撞墙会提前停，所以只画方向和宽度，不保证冲到头
+func _draw_charge_lane(at: Vector2, angle: float, skill: Dictionary, alpha: float) -> void:
+	var way := Vector2.from_angle(run._fan_angle(at, angle))
+	var side: Vector2 = way.orthogonal() * skill.half_width
+	var end: Vector2 = at + way * skill.distance
+	var color: Color = skill.color.lightened(0.25)
+	draw_colored_polygon([at - side, end - side, end + side, at + side], Color(color, alpha * 0.6))
+	draw_polyline([at - side, end - side, end + side, at + side], Color(color.lightened(0.3), minf(1.0, alpha * 1.8)), 2.0)
+
+func _draw_skill_area(at: Vector2, angle: float, skill: Dictionary, radius: float, alpha: float) -> void:
+	var half := deg_to_rad(skill.degrees) * 0.5
+	var edge := PackedVector2Array()
+	for i in 33:
+		edge.append(at + Vector2.from_angle(angle - half + half * 2.0 * i / 32.0) * radius)
+	var color: Color = skill.color.lightened(0.25)
+	if skill.degrees >= 360.0:
+		draw_circle(at, radius, Color(color, alpha * 0.6))
+	else:
+		draw_colored_polygon(edge + PackedVector2Array([at]), Color(color, alpha * 0.6))
+	draw_polyline(edge, Color(color.lightened(0.3), minf(1.0, alpha * 1.8)), 3.0)
+
 func _draw_pickup(pickup: Dictionary) -> void:
 	var pos: Vector2 = pickup.pos
 	var item: int = pickup.item
@@ -2361,6 +2412,12 @@ func _draw_pickup(pickup: Dictionary) -> void:
 			_draw_treasure_icon(pos + Vector2(0, bob), 44.0, t_idx, owned)
 			if not owned and run.player.coins >= pickup.price:
 				draw_arc(pos + Vector2(0, bob), 27.0, 0.0, TAU, 32, Color("#8fe4d6"), 2, true)
+		elif item == Run.Pickup.BIG_CARD:
+			var slab := Rect2(pos + Vector2(-19, -34 + bob), Vector2(38, 54))
+			draw_rect(slab.grow(4), Color(0.95, 0.80, 0.45, 0.22 + 0.10 * sin(run.time * 3.0)))
+			CardArt.big(self, slab, pickup.big)
+		elif item == Run.Pickup.SMALL_CARD:
+			CardArt.small(self, Rect2(pos + Vector2(-13, -20 + bob), Vector2(26, 36)), pickup.small)
 		else:
 			_draw_item_icon(item, pos + Vector2(0, bob), 42.0)
 			if item >= 0 and run.player.coins >= pickup.price and not (str(Data.item(item).id) == Run.BLOOD_VIAL and run.player.hp >= run.player.max_hp):
@@ -2378,6 +2435,11 @@ func _draw_pickup(pickup: Dictionary) -> void:
 				label = "宝物 · %s  ·  已拥有" % t_data.name
 			else:
 				label = "宝物 · %s  ·  %d 金" % [t_data.name, pickup.price]
+		Run.Pickup.BIG_CARD: label = "大卡牌 · %s" % Data.big_card(pickup.big.card).name
+		Run.Pickup.SMALL_CARD:
+			label = "小卡牌 · %s" % Data.small_card(pickup.small).name
+			if pickup.price > 0:
+				label += "  ·  %d 金" % pickup.price
 		_: label = "%s  ·  %d 金" % [Data.item(item).name, pickup.price]
 	_caption(label, pos + Vector2(0, 37), Color("#f2dfbf"), 15)
 

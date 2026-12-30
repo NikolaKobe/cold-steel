@@ -1099,6 +1099,8 @@
           "speed": 480,
           "stand": 62,
           "leap_from": 240,
+          "leap_chance_near": 0.35,
+          "leap_chance_far": 0.65,
           "leap_most": 480,
           "leap_radius": 150,
           "leap_damage": 1.0

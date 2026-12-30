@@ -11,6 +11,8 @@ signal tab_selected(idx: int)   ## 页签切换（城中模式下 Main 据此把
 const Run = preload("res://run.gd")
 const Data = preload("res://data_registry.gd")
 const Dungeon = preload("res://dungeon.gd")
+const SoulCards = preload("res://soul_cards.gd")
+const CardArt = preload("res://card_art.gd")
 
 const ATLAS: Texture2D = preload("res://tilemap/RPG_Fantasy_Starter_Pack.png")
 const TEX_BG: Texture2D = preload("res://assets/hub_bg_pc.png")
@@ -39,7 +41,8 @@ const C_SHEEN_HI := Color("#e7e2d5")
 const C_SHEEN_MID := Color("#9a978f")
 const C_SHEEN_DARK := Color("#16141a")
 
-const TABS := ["兵刃", "传承", "招式", "地图", "目标", "典籍"]
+const TABS := ["兵刃", "传承", "招式", "地图", "目标", "典籍", "卡牌"]
+const CARD_TAB := 6
 const TAB_BAR_Y := 554.0
 const HERO_SCALE := 1.0       ## 角色像素放大倍数（整数，保证像素块大小一致）
 const HERO_FEET_Y := 538.0    ## 角色脚底在主界面上的 y（与旧立绘脚底一致）
@@ -150,6 +153,8 @@ func open(p_in_run: bool, initial_tab := -1) -> void:
 	else:
 		if tab_index == 3 and sub_index == 0:
 			sub_index = 1
+	if tab_index == CARD_TAB:                 # 局内少一页，沿用上次的序号会停在别的页
+		sub_index = 0
 	_clamp_sub_and_list()
 	queue_redraw()
 
@@ -434,6 +439,7 @@ func _sub_count() -> int:
 		3: return 2 if in_run else 1 # 当前层 / 七界
 		4: return 2 # 觉醒试炼 / 战绩
 		5: return 2 # 异兽 / 奇珍（奇遇房已移除）
+		CARD_TAB: return 2 if in_run else 3 # 带着的大卡 / 养大卡（局外） / 小卡
 	return 1
 
 
@@ -445,6 +451,7 @@ func _sub_labels() -> PackedStringArray:
 		3: return PackedStringArray(["图", "界"]) if in_run else PackedStringArray(["界"])
 		4: return PackedStringArray(["试", "录"])
 		5: return PackedStringArray(["兽", "器"])
+		CARD_TAB: return PackedStringArray(["带", "小"]) if in_run else PackedStringArray(["带", "养", "小"])
 	return PackedStringArray(["全"])
 
 
@@ -510,6 +517,22 @@ func _activate_current_item() -> void:
 			_flash_notice("战局中不可切换副本，请先返回小镇", C_DEMON)
 		else:
 			start_region_requested.emit(int(entry.get("theme_idx", 0)))
+	elif kind == "card_deck":
+		var big: Dictionary = entry.big
+		if run.meta.toggle_deck(big.uid):
+			_flash_notice("「%s」%s" % [entry.title, "下一局带上" if big.uid in run.meta.deck else "已收起"], C_GOLD)
+		elif run.meta.deck.size() >= Data.card_rules().big_slots:
+			_flash_notice("最多带 %d 张大卡牌" % Data.card_rules().big_slots, C_DEMON)
+		else:
+			_flash_notice("同名大卡牌最多带 %d 张，先收起原来那张" % Data.card_rules().same_big, C_DEMON)
+	elif kind == "card_level":
+		var cost: int = run.meta.card_cost(entry.big.uid)
+		if run.meta.upgrade_card(entry.big.uid):
+			_flash_notice("「%s」升到 Lv.%d" % [entry.title, entry.big.level], C_GOLD)
+		elif cost < 0:
+			_flash_notice("「%s」已满级" % entry.title, C_CYAN)
+		else:
+			_flash_notice("余烬不足，还差 %d" % (cost - run.meta.ember), C_DEMON)
 
 
 func _has_cta_action() -> bool:
@@ -517,7 +540,7 @@ func _has_cta_action() -> bool:
 	if list_index < 0 or list_index >= items.size():
 		return false
 	var kind := str(items[list_index].get("kind", ""))
-	return kind == "meta" or (not in_run and kind in ["bloodline_preview", "start_prompt", "theme"])
+	return kind == "meta" or (not in_run and kind in ["bloodline_preview", "start_prompt", "theme", "card_deck", "card_level"])
 
 
 func _flash_notice(msg: String, col: Color) -> void:
@@ -528,7 +551,7 @@ func _flash_notice(msg: String, col: Color) -> void:
 
 
 # ==============================================================================
-# 数据汇编：统一把 6 个页签的数据整理成结构化条目，驱动左侧列表与中央详情卡
+# 数据汇编：统一把各个页签的数据整理成结构化条目，驱动左侧列表与中央详情卡
 # ==============================================================================
 func _current_items() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
@@ -882,7 +905,88 @@ func _current_items() -> Array[Dictionary]:
 							"quote": "「一念仁慈或贪婪，皆入血脉之中。」",
 							"icon_cell": Vector2i(2, 3),
 						})
+		CARD_TAB:
+			out = _card_items()
 	return out
+
+
+func _card_items() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var page: String = _sub_labels()[sub_index]
+	if page == "小":
+		if in_run:
+			for i in run.cards.socket_count():
+				if run.cards.socket(i) != "":
+					var host: Dictionary = run.cards.deck[i / int(Data.card_rules().small_slots)]
+					out.append(_small_card_entry(Data.small_card(run.cards.socket(i)), Data.big_card(host.card).name))
+		else:
+			for small in Data.small_cards():
+				out.append(_small_card_entry(small, ""))
+	else:
+		for big: Dictionary in (run.cards.deck if in_run else run.meta.cards):
+			out.append(_big_card_entry(big, page == "养"))
+	if out.is_empty():
+		out.append({
+			"kind": "info",
+			"title": "没有插小卡牌" if page == "小" else "还没有大卡牌",
+			"accent": C_MUTED,
+			"tier": "空",
+			"stats": [["大卡牌", "首领掉落"], ["小卡牌", "战斗房 / 商店"], ["最多", "%d 大 %d 小" % [Data.card_rules().big_slots, Data.card_rules().big_slots * Data.card_rules().small_slots]]],
+			"perk_title": "灵魂卡牌",
+			"desc": "击败葬刀蛛、负岳蛛会掉落大卡牌，本局结束时收进收藏。\n小卡牌插在大卡牌上，只强化那一张的主动技能，本局结束就清空。",
+			"card": true,
+		})
+	return out
+
+
+func _big_card_entry(big: Dictionary, growing: bool) -> Dictionary:
+	var def := Data.big_card(big.card)
+	var skill := SoulCards.skill_of(big)
+	var lines := PackedStringArray([def.skill.effect])
+	if growing:
+		var next := big.duplicate(true)
+		next.level = mini(int(big.level) + 1, SoulCards.max_level())
+		lines.append("升级只加技能伤害，每级 +%d%%。" % roundi(Data.card_rules().level_damage * 100.0))
+		if int(next.level) > int(big.level):
+			lines.append("下一级：伤害 %d → %d" % [roundi(skill.damage), roundi(SoulCards.skill_of(next).damage)])
+	else:
+		for id: String in big.affixes:
+			lines.append("%s：%s" % [Data.affix(id).name, Data.affix(id).effect])
+		for id: String in big.get("small", []):
+			if id != "":
+				lines.append("小卡 %s：%s" % [Data.small_card(id).name, Data.small_card(id).effect])
+	var worn: bool = in_run or big.uid in run.meta.deck
+	var marks := PackedStringArray()          # 同名的靠词条首字区分
+	for id: String in big.affixes:
+		marks.append(Data.affix(id).name.left(1))
+	return {
+		"kind": "info" if in_run else ("card_level" if growing else "card_deck"),
+		"title": def.name,
+		"badge": "带着" if worn else "·".join(marks),
+		"accent": def.color_val.lightened(0.35),
+		"tier": "Lv.%d" % big.level,
+		"stats": [["技能伤害", str(roundi(skill.damage))], ["冷却", "%.1f 秒" % skill.cooldown], ["范围", str(roundi(skill.radius))]],
+		"perk_title": "主动技能 · %s" % def.skill.name,
+		"desc": "\n".join(lines),
+		"footer": [def.murals[big.mural].title],
+		"card": true,
+		"big": big,
+	}
+
+
+func _small_card_entry(small: Dictionary, host: String) -> Dictionary:
+	return {
+		"kind": "info",
+		"title": small.name,
+		"badge": host if host != "" else "%d 金" % small.price,
+		"accent": small.color_val.lightened(0.2),
+		"tier": "小卡",
+		"stats": [["来源", "战斗房 / 商店"], ["商店售价", "%d 金币" % small.price], ["持续", "只在本局"]],
+		"perk_title": small.effect,
+		"desc": "插在「%s」上，只强化它的主动技能。" % host if host != "" else "插到哪张大卡牌上，就只强化那一张的主动技能。\n每张大卡牌有 %d 个插槽。" % Data.card_rules().small_slots,
+		"card": true,
+		"small": small.id,
+	}
 
 
 func _item_entry(item_idx: int, owned_count: int) -> Dictionary:
@@ -931,7 +1035,10 @@ func _draw() -> void:
 		_draw_city_veil()
 	else:
 		_draw_backdrop()
-		_draw_hero_stage()
+		if tab_index != CARD_TAB:
+			_draw_hero_stage()
+	if tab_index == CARD_TAB:
+		_draw_card_stage()
 	_draw_top_left_stats()
 	_draw_top_right_resources()
 	_draw_left_column()
@@ -963,6 +1070,23 @@ func _draw_horiz_gradient(x0: float, x1: float, left_col: Color, right_col: Colo
 		PackedVector2Array([Vector2(x0, 0.0), Vector2(x1, 0.0), Vector2(x1, SIZE.y), Vector2(x0, SIZE.y)]),
 		PackedColorArray([left_col, right_col, right_col, left_col])
 	)
+
+
+## 卡牌页：右侧舞台放选中那张的立绘
+func _draw_card_stage() -> void:
+	var items := _current_items()
+	var entry: Dictionary = items[list_index] if list_index < items.size() else {}
+	var frame := Rect2(644, 88, 220, 330)
+	if entry.has("small"):
+		frame = Rect2(664, 118, 180, 252)
+	if not (entry.has("small") or entry.has("big")):
+		return
+	draw_rect(frame.grow(8.0), Color(0.04, 0.045, 0.07, 0.86))
+	draw_rect(frame.grow(8.0), entry.accent, false, 1.0)
+	if entry.has("big"):
+		CardArt.big(self, frame, entry.big)
+	else:
+		CardArt.small(self, frame, entry.small)
 
 
 func _draw_hero_stage() -> void:
@@ -1259,7 +1383,7 @@ func _draw_center_detail_card() -> void:
 
 	# 图标徽章展示（若正文较长则顺延，避免与长文案重叠）
 	var icon_y := maxf(next_y + 12.0, DETAIL_CARD_RECT.position.y + 286.0)
-	if icon_y + 68.0 <= DETAIL_CARD_RECT.position.y + 438.0:
+	if not entry.has("card") and icon_y + 68.0 <= DETAIL_CARD_RECT.position.y + 438.0:
 		var cell: Vector2i = entry.get("icon_cell", Vector2i(1, 2))
 		for j in 2:
 			var ibox := Rect2(cx - 34.0 + float(j) * 38.0, icon_y, 30.0, 30.0)
@@ -1315,6 +1439,14 @@ func _draw_center_detail_card() -> void:
 			btn_label = "携刃踏入回廊 [J / F]"
 			btn_edge = C_CYAN
 			btn_fill = Color(0.07, 0.12, 0.15, 0.95)
+		elif kind == "card_deck":
+			btn_label = "收起 [J]" if entry.big.uid in run.meta.deck else "下一局带上 [J]"
+		elif kind == "card_level":
+			var cost: int = run.meta.card_cost(entry.big.uid)
+			btn_label = "已满级" if cost < 0 else ("升级 · %d 余烬 [J]" % cost if run.meta.ember >= cost else "余烬不足（需 %d）" % cost)
+			if cost < 0 or run.meta.ember < cost:
+				btn_edge = C_DIM
+				btn_fill = Color(0.08, 0.08, 0.10, 0.85)
 		var hover := CTA_BUTTON_RECT.has_point(get_local_mouse_position())
 		_pixel_panel(CTA_BUTTON_RECT, btn_fill.lightened(0.08) if hover else btn_fill, btn_edge)
 		_text_center(btn_label, CTA_BUTTON_RECT.get_center() + Vector2(0, 5), 13, C_TEXT)
@@ -1458,7 +1590,7 @@ func _draw_notice_banner() -> void:
 # ==============================================================================
 func _tab_rect(idx: int) -> Rect2:
 	var start_x := 64.0
-	var tab_w := 138.0
+	var tab_w := 828.0 / TABS.size()
 	return Rect2(start_x + float(idx) * tab_w, TAB_BAR_Y + 4.0, tab_w, TAB_BAR_H - 8.0)
 
 

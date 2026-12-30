@@ -132,6 +132,11 @@ static func preload_bones(id := "spider_reaper") -> void:
 		return out)
 
 
+## 读好了的八副骨架，还没读完是空的
+static func bones_of(dir: String) -> Dictionary:
+	return _bones.get(dir, {})
+
+
 func showing() -> bool:
 	return not _shows.is_empty()
 
