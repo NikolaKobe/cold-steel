@@ -76,6 +76,11 @@ func _test() -> void:
 	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
 	_check(Data.materials().size() == 13, "Expected 13 materials in materials.json")
+	_check(Data.big_cards().size() == 2 and Data.affixes().size() >= Data.card_rules().affix_count and Data.small_cards().size() == 6,
+		"Expected 2 big cards, 6 small cards and enough affixes in cards.json")
+	_check(Data.big_card_of("spider_reaper").id == "reaper" and Data.big_card_of("spider_basic").is_empty(), "Big cards are looked up by boss")
+	for card: Dictionary in Data.big_cards():
+		_check(card.skill.phantom.to > card.skill.phantom.from and card.skill.phantom.hit_at >= 0.0, "%s's skill phantom should play its boss's own move" % card.id)
 	_check(Data.boss_variants().size() == 3, "Expected 3 boss variants in enemies.json")
 	_check(Data.spawn_pool().size() == 11, "Expected 11 entries in spawn_pool")
 	_check(Data.spawn_pool().has(Run.EnemyType.SKELETON), "Skeleton must be included in spawn_pool")

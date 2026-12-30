@@ -291,7 +291,7 @@ func _burrow() -> void:
 	for part: String in boss.armor:
 		boss.armor[part] = 0.0
 	run.player.pos = boss.pos + Vector2(150, 0)
-	ColossusAi._enter(boss, "burrow_in")
+	_enter_burrow_as(run, boss, "burrow_bite")
 	var bites := PackedFloat32Array()
 	var clock := 0.0
 	var hp := run.player.hp
@@ -329,16 +329,53 @@ func _burrow() -> void:
 	boss = a[1]
 	boss.raged = true
 	run.player.pos = boss.pos + Vector2(330, 0)
-	ColossusAi._enter(boss, "burrow_in")
-	while boss.act == "burrow_in":
-		_tick(run)
-	_check(boss.act == "burrow_leap", "离得远应当接破土跃击")
+	_enter_burrow_as(run, boss, "burrow_leap")
+	_check(boss.act == "burrow_leap", "应当能接破土跃击")
 	while boss.act_age < ReaperAi.time_of("burrow_leap", "land", ReaperAi.spec_of(boss)) + DT:
 		_tick(run)
 	_check(boss.pos.distance_to(run.player.pos) < 60.0 or run.player.hp < 100.0, "应当扑到主角身上")
 	_check(is_equal_approx(run.player.hp, 100.0 - boss.damage), "落地伤害")
 	var spec := ReaperAi.spec_of(boss)
 	_check(ReaperAi.time_of("burrow_leap", "land", spec) - ReaperAi.time_of("burrow_leap", "leap", spec) < ReaperAi.time_of("leap_scissor", "land") - ReaperAi.time_of("leap_scissor", "leap"), "应当比葬刀蛛的跃斩快")
+	# 近远都保留随机性，不能靠卡身位固定诱导出招
+	var near_leaps := _count_burrow_leaps(150.0, 200)
+	var far_leaps := _count_burrow_leaps(330.0, 200)
+	_check(near_leaps > 0 and near_leaps < 200, "近处遁地不应被卡死为单一招式，跃击 %d/200" % near_leaps)
+	_check(far_leaps > 0 and far_leaps < 200, "远处遁地不应被卡死为单一招式，跃击 %d/200" % far_leaps)
+	_check(far_leaps > near_leaps, "远处跃击概率应高于近处：近 %d/200，远 %d/200" % [near_leaps, far_leaps])
+
+
+## 遁地后跳砸带随机性：换种子跑直到抽中目标分支，方便单独测三连咬和跳砸的手感
+func _enter_burrow_as(run: Run, boss, want: String) -> void:
+	var home: Vector2 = boss.pos
+	for try_seed in range(1, 64):
+		run.rng.seed = try_seed
+		boss.pos = home
+		ColossusAi._enter(boss, "burrow_in")
+		while boss.act == "burrow_in":
+			_tick(run)
+		if boss.act == want:
+			return
+	_check(false, "连续换种子 63 次都没抽到 %s" % want)
+
+
+func _count_burrow_leaps(dist: float, trials: int) -> int:
+	var a := _arena()
+	var run: Run = a[0]
+	var boss = a[1]
+	boss.raged = true
+	var home: Vector2 = boss.pos
+	run.player.pos = home + Vector2(dist, 0.0)
+	run.rng.seed = 42
+	var leaps := 0
+	for _i in trials:
+		boss.pos = home
+		ColossusAi._enter(boss, "burrow_in")
+		while boss.act == "burrow_in":
+			_tick(run)
+		if boss.act == "burrow_leap":
+			leaps += 1
+	return leaps
 
 
 ## 在土里挨致命一击：留一口气，不再接着咬，爬出来站稳才死

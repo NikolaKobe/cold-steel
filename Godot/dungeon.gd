@@ -2,6 +2,7 @@ extends RefCounted
 
 const Data = preload("res://data_registry.gd")
 const CavernLayout = preload("res://cavern_layout.gd")
+const SoulCards = preload("res://soul_cards.gd")
 
 enum Kind { START, FIGHT, TREASURE, SHOP, BOSS, REST, EVENT }
 enum Tile { FLOOR, WALL, DOOR }
@@ -122,6 +123,9 @@ class Room:
 			}
 			if pickup.has("treasure"):
 				saved["treasure"] = int(pickup.treasure)
+			for key: String in ["big", "small"]:      # 掉在地上的灵魂卡牌
+				if pickup.has(key):
+					saved[key] = pickup[key]
 			pickups_out.append(saved)
 		var obstacles_out: Array[Dictionary] = []
 		for obs in obstacles:
@@ -186,6 +190,14 @@ class Room:
 					}
 					if raw_p.has("treasure"):
 						restored_pickup["treasure"] = int(raw_p.get("treasure", 0))
+					if raw_p.has("big"):
+						restored_pickup["big"] = SoulCards.clean_big(raw_p.big)
+						if restored_pickup.big.is_empty():      # 这张卡已经从数据表里删了
+							continue
+					if raw_p.has("small"):
+						restored_pickup["small"] = str(raw_p.small)
+						if Data.small_card(restored_pickup.small).is_empty():
+							continue
 					room.pickups.append(restored_pickup)
 		var obs_raw = data.get("obstacles", [])
 		if typeof(obs_raw) == TYPE_ARRAY:

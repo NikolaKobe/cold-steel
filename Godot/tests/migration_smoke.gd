@@ -421,7 +421,8 @@ func _test_progression() -> void:
 			if run.dungeon.rooms[i].kind == Dungeon.Kind.SHOP:
 				run._enter_room(i, run.dungeon.center(i))
 				run.player.coins = 100
-				_check(run.dungeon.rooms[i].pickups.size() == 5, "Shop should stock 3 items + 2 treasures")
+				var stock: int = 5 + (0 if run.cards.deck.is_empty() else Data.card_rules().shop_small)     # 带着大卡牌时多摆小卡牌
+				_check(run.dungeon.rooms[i].pickups.size() == stock, "Shop should stock 3 items + 2 treasures, plus small cards once a big card is carried")
 				var treasure_slots := 0
 				var treasure_ids: Dictionary = {}
 				for pk: Dictionary in run.dungeon.rooms[i].pickups:
@@ -439,11 +440,11 @@ func _test_progression() -> void:
 				if buy_slot != 1:                      # 让玩家站在要买的商品旁
 					run.player.pos = run.dungeon.rooms[i].pickups[buy_slot].pos + Vector2(-20, 0)
 				_step(run, false, true)
-				_check(run.player.coins == 100 - price and run.dungeon.rooms[i].pickups.size() == 4,
+				_check(run.player.coins == 100 - price and run.dungeon.rooms[i].pickups.size() == stock - 1,
 					"Shop purchase should charge and consume one item")
 				run._enter_room(0, Dungeon.START)
 				run._enter_room(i, run.dungeon.center(i))
-				_check(run.dungeon.rooms[i].pickups.size() == 4, "Reentering should keep remaining shop items")
+				_check(run.dungeon.rooms[i].pickups.size() == stock - 1, "Reentering should keep remaining shop items")
 				break
 		if not run.dungeon.has_boss():
 			_check(not run._floor_has_gate(), "The gate must stay shut until its room is cleared")

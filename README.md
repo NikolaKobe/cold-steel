@@ -6,7 +6,7 @@
 
 ## 游戏截图
 
-蔓芭小镇（HD-2D 主城）与六页签整备界面：
+蔓芭小镇（HD-2D 主城）与七页签整备界面：
 
 ![蔓芭小镇黄昏广场](screenshots/hub-city.png)
 
@@ -62,6 +62,8 @@ godot --headless --path Godot --export-debug "Android" path/to/coldsteel.apk
 | 选择奖励 | A / D 或左右方向键 | 左右轻触 |
 | 购买 | 靠近商品按 J | 靠近商品后右下角的「斩」变为「购买」按钮，按下购买（不再轻触商品购买） |
 | 使用宝物 | 按 N 或点击左上角宝物按钮（主动宝物：「隐身烟雾」下砸后隐身+无敌 5 秒；「并列」激活后 10 秒内生成幻影，按主角 0.5 秒前的移动与攻击行动并造成 20% 伤害，影袭期间幻影消失、结束后重新出现；蓄力时同步播放最新蓄力动画，整体不透明度为原幻影的 50%；买到即永久拥有、不再消耗次数，使用/激活后 10 秒冷却（并列 30 秒）；同一时间只能拥有一件宝物，获得新宝物会顶掉旧宝物；商店每间 3 件道具 + 2 件宝物） | 右下角「宝」按钮（在「蓄」和「闪」之间，带剩余时间 / 冷却剩余秒数与恢复环） |
+| 放大卡牌技能 | 1 / 2 / 3，或点击屏幕下方技能槽；用鼠标出刀时朝鼠标放，用键盘出刀时朝面前放 | 点屏幕下方技能槽，朝面前放 |
+| 插小卡牌 | 靠近按 J，A / D 选插槽，J 插入，Esc 不要 | 按「拾取」或「购买」，点插槽选中，再点一次插入 |
 | 暂停与恢复 | P 或 Esc | 右上角暂停键 |
 | 结算后重开 | R | 轻触提示区 |
 
@@ -85,9 +87,10 @@ godot --headless --path Godot --export-debug "Android" path/to/coldsteel.apk
 | --- | --- |
 | [Main.gd](Godot/Main.gd) | 输入、界面、场景接线及 60 Hz 模拟调度。渲染上限为 60 FPS |
 | [town/](Godot/town/) | 主城「蔓芭小镇」：场景、草坪、河水、植物、小动物、按钮与手绘地图 |
-| [hub_city.gd](Godot/hub_city.gd) / [pc_hub_ui.gd](Godot/pc_hub_ui.gd) | 主城基类（光照、镜头、行走、交互；旧主城仍可用）与六页签整备界面 |
+| [hub_city.gd](Godot/hub_city.gd) / [pc_hub_ui.gd](Godot/pc_hub_ui.gd) | 主城基类（光照、镜头、行走、交互；旧主城仍可用）与七页签整备界面 |
 | [data_registry.gd](Godot/data_registry.gd) | 统一读取与校验 `Godot/data/*.json`（道具、宝物、怪物、招式、地牢主题、材质与主城配置） |
 | [run.gd](Godot/run.gd) / [dungeon.gd](Godot/dungeon.gd) | 战斗、敌人、房间生成、层主题、障碍物和门的连接 |
+| [soul_cards.gd](Godot/soul_cards.gd) / [card_art.gd](Godot/card_art.gd) | 灵魂卡牌：局内的大小卡、主动技能；立绘（没有正式图时画砂岩占位）。放技能时的 Boss 虚影在 [boss_phantom.gd](Godot/spiders2d/boss_phantom.gd)，收藏与出战名单在 [meta.gd](Godot/meta.gd)，数值在 `cards.json` |
 | [battlefield.gd](Godot/battlefield.gd) | 房间整图、主题阻挡物、角色、武器和特效绘制 |
 | [touch_controls.gd](Godot/touch_controls.gd) | 触屏虚拟摇杆与「斩」「闪」「蓄」「宝」按钮，含按下判定、冷却与宝物进度表现 |
 | [side_run.gd](Godot/side_run.gd) / [katana_rig.gd](Godot/katana_rig.gd) | 左右跑步骨骼及肩、肘、腕、刀的攻击链 |

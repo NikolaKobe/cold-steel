@@ -1,0 +1,66 @@
+{
+  "_doc": "灵魂卡牌（soul_cards.gd）。数值、词条、小卡效果都是雏形占位，字段说明见 README.md。",
+  "rules": {
+    "big_slots": 3,
+    "small_slots": 2,
+    "same_big": 1,
+    "affix_count": 3,
+    "room_small_chance": 0.3,
+    "shop_small": 1,
+    "min_cooldown": 0.4,
+    "level_costs": [20, 40, 70, 110],
+    "level_damage": 0.15
+  },
+  "affixes": [
+    {"id": "sharp", "name": "锋锐", "effect": "伤害 +10%", "modifiers": [{"stat": "damage", "op": "add", "value": 0.10}]},
+    {"id": "deadly", "name": "要害", "effect": "暴击率 +6%", "modifiers": [{"stat": "crit", "op": "add", "value": 0.06}]},
+    {"id": "swift", "name": "迅刃", "effect": "攻速 +8%", "modifiers": [{"stat": "attack_speed", "op": "add", "value": 0.08}]},
+    {"id": "light", "name": "轻身", "effect": "移速 +8%", "modifiers": [{"stat": "speed", "op": "add", "value": 0.08}]},
+    {"id": "long", "name": "长锋", "effect": "攻击距离 +10%", "modifiers": [{"stat": "reach", "op": "add", "value": 0.10}]},
+    {"id": "thirst", "name": "饮血", "effect": "命中吸血 +3%", "modifiers": [{"stat": "lifesteal", "op": "add", "value": 0.03}]},
+    {"id": "vital", "name": "厚生", "effect": "生命上限 +1 并回满", "modifiers": [{"stat": "max_hp", "op": "add_cap_heal", "value": 1.0, "cap": 10.0}]},
+    {"id": "broad", "name": "阔气", "effect": "剑气宽度 +10%", "modifiers": [{"stat": "wave_width", "op": "add", "value": 0.10}]}
+  ],
+  "big": [
+    {
+      "id": "reaper",
+      "boss": "spider_reaper",
+      "glyph": "葬",
+      "color": "#b5483f",
+      "murals": [{"title": "壁画一", "art": ""}, {"title": "壁画二", "art": ""}, {"title": "壁画三", "art": ""}],
+      "skill": {
+        "name": "横剪",
+        "effect": "葬刀蛛虚影附身，双镰横剪身前半圈",
+        "kind": "fan",
+        "damage": 70, "cooldown": 9.0, "windup": 0.32, "radius": 150, "degrees": 180, "push": 90, "shake": 1.6, "sound": "heavy_sweep",
+        "phantom": {"scale": 3.2, "ahead": 36, "light": 1.0, "windup": "scissor", "from": 0.40, "strike": "scissor", "hit": "clash"}
+      }
+    },
+    {
+      "id": "colossus",
+      "boss": "spider_colossus",
+      "glyph": "岳",
+      "color": "#6f7f8c",
+      "murals": [{"title": "壁画一", "art": ""}, {"title": "壁画二", "art": ""}, {"title": "壁画三", "art": ""}],
+      "skill": {
+        "name": "冲锋",
+        "effect": "负岳蛛虚影附身，撞穿一路，到头砸地",
+        "kind": "charge",
+        "damage": 55, "cooldown": 12.0, "windup": 0.30, "radius": 125, "degrees": 360, "push": 125, "shake": 3.0, "sound": "heavy_slam",
+        "distance": 250, "speed": 900, "half_width": 42, "path_share": 0.6,
+        "phantom": {
+          "scale": 3.4, "ahead": 26, "light": 1.35, "windup": "charge_windup", "from": 0.55, "run": "charge_run", "strike": "charge_slam", "hit": "slam",
+          "fx": {"start": "dig_burst_front", "trail": "dig_trail", "strike": "slam_shock", "debris": "charge_shock"}
+        }
+      }
+    }
+  ],
+  "small": [
+    {"id": "hunt", "enemy": "spider_basic", "glyph": "猎", "effect": "技能冷却 -15%", "price": 14, "art": "", "modifiers": [{"stat": "cooldown", "value": -0.15}]},
+    {"id": "ember", "enemy": "spider_fire", "glyph": "火", "effect": "技能伤害 +25%", "price": 16, "art": "", "modifiers": [{"stat": "damage", "value": 0.25}]},
+    {"id": "web", "enemy": "spider_silk", "glyph": "网", "effect": "技能范围 +20%", "price": 14, "art": "", "modifiers": [{"stat": "area", "value": 0.20}]},
+    {"id": "venom", "enemy": "spider_venom", "glyph": "毒", "effect": "技能命中后 3 秒内再造成 40% 伤害", "price": 16, "art": "", "modifiers": [{"stat": "venom", "value": 0.40}]},
+    {"id": "shell", "enemy": "spider_rock", "glyph": "岩", "effect": "放技能时无敌 1 秒", "price": 15, "art": "", "modifiers": [{"stat": "guard", "value": 1.0}]},
+    {"id": "echo", "enemy": "skeleton", "glyph": "骨", "effect": "0.4 秒后再打一下，伤害 35%", "price": 18, "art": "", "modifiers": [{"stat": "echo", "value": 0.35}]}
+  ]
+}
