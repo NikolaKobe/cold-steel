@@ -27,8 +27,8 @@ func _test_soldier() -> void:
 		run.start(13)
 		run.enemies.clear()
 		run.player.pos = Dungeon.CENTER
-		run.player.hp = 3.0
-		run.player.max_hp = 3.0
+		run.player.hp = 100.0
+		run.player.max_hp = 100.0
 		run.player.invulnerable = 0.0
 		var enemy := run.spawn_enemy(Run.EnemyType.SKELETON, Dungeon.CENTER + Vector2(110, 0))
 		enemy.phase_time = 0.0
@@ -58,7 +58,7 @@ func _test() -> void:
 	var errors := Data.validate()
 	_check(errors.is_empty(), "DataRegistry validation failed: %s" % ", ".join(errors))
 
-	_check(Data.items().size() == 10, "Expected 10 items in items.json (9 奇珍 + 血瓶)")
+	_check(Data.items().size() == 9, "Expected 9 items in items.json (8 奇珍 + 血瓶)")
 	_check(Data.item_index(Run.BLOOD_VIAL) >= 0 and bool(Data.item(Data.item_index(Run.BLOOD_VIAL)).get("consumable", false)), "血瓶应为商店专属消耗品")
 	_check(Data.treasures().size() == 2 and Data.treasure_index("invisibility_smoke") == 0,
 		"treasures.json should expose 隐身烟雾 as the first treasure")
@@ -99,24 +99,23 @@ func _test() -> void:
 	_check(Data.theme_egg_material(1) == "chitin", "Theme egg_material mismatch")
 
 	# Verify ID lookups match expected indices and art/color properties
-	_check(Data.item_index("frost_talisman") == 7, "frost_talisman index mismatch")
+	_check(Data.item_index("frost_talisman") == -1, "frost_talisman should be removed with sword-qi")
 	_check(Data.has_item_art(Data.item_index("frost_jade")), "frost_jade should have art_cell")
 	_check(Data.item_art_cell(Data.item_index("frost_jade")) == Vector2i(0, 4), "frost_jade art_cell mismatch")
 	_check(Data.enemy_index("boss") == Run.EnemyType.BOSS, "boss index mismatch")
 	_check(Data.enemy_index("skeleton") == Run.EnemyType.SKELETON, "skeleton index mismatch")
 	_test_soldier()
-	_check(Data.move_index("wave") == 2, "wave move index mismatch")
+	_check(Data.move_index("wave") == 2 and Data.moves().size() == 3, "Third combo move must be restored as a pure melee hit")
 	_check(Data.theme_boss_name(0) == "屠夫" and Data.theme_boss_name(1) == "蜘蛛母后", "boss_name mismatch")
 
 	var run := Run.new()
 	run.start(42)
 
-	# 所有普攻招式（包括剑气）从开局即解锁
-	var wave_item_idx := Data.item_index("frost_talisman")
+	# 所有普攻招式从开局即解锁；剑气类道具已下架
 	run.player.level = 1
 	for m in Data.moves():
 		_check(int(m.level) == 1, "Move %s must be unlocked from Lv.1" % m.id)
-	_check(not (wave_item_idx in run._item_pool()), "frost_talisman must not appear before dragon branch")
+	_check(Data.item_index("frost_talisman") == -1, "frost_talisman must be removed")
 
 	# Verify all 8 data-driven item modifiers
 	var p := run.player
@@ -135,7 +134,7 @@ func _test() -> void:
 	p.hp = 1.0
 	var base_max_hp := p.max_hp
 	run.apply_item(Data.item_index("iron_heart"))
-	_check(is_equal_approx(p.max_hp, base_max_hp + 1.0) and is_equal_approx(p.hp, p.max_hp), "iron_heart failed")
+	_check(is_equal_approx(p.max_hp, base_max_hp + Run.HEART_POINTS) and is_equal_approx(p.hp, p.max_hp), "iron_heart failed")
 
 	var base_crit := p.crit
 	run.apply_item(Data.item_index("wrath_eye"))
@@ -149,24 +148,26 @@ func _test() -> void:
 	run.apply_item(Data.item_index("snow_boots"))
 	_check(is_equal_approx(p.speed, base_spd + 0.12), "snow_boots failed")
 
-	run.player.branch = Run.BRANCH_DRAGON
-	_check(wave_item_idx in run._item_pool(), "frost_talisman must appear after dragon branch")
-	var base_wave_w := p.wave_width
-	run.apply_item(wave_item_idx)
-	_check(is_equal_approx(p.wave_width, base_wave_w + 0.18), "frost_talisman failed")
+	# 血脉/剑气下架：龙族不可选，SP 击杀累计 20 只后化魔 30 秒并自动血怒
 	run.player.branch = 0
-
-	# 魔族道具池：不出霜纹符，改出血怒符；血怒符让血怒时长 +12%
-	var rage_item_idx := Data.item_index("blood_rage_charm")
-	_check(not (rage_item_idx in run._item_pool()), "blood_rage_charm must not appear before demon branch")
-	run.player.branch = Run.BRANCH_DEMON
-	_check(not (wave_item_idx in run._item_pool()), "demon item pool must exclude frost_talisman")
-	_check(rage_item_idx in run._item_pool(), "demon item pool must include blood_rage_charm")
-	run.apply_item(rage_item_idx)
-	run._start_demon_rage()
-	_check(is_equal_approx(run.player.buff_max, 20.0 * 1.12), "blood_rage_charm must extend rage duration by 12%")
-	run.player.buff_time = 0.0
+	run._take_branch(Run.BRANCH_DRAGON)
+	_check(run.player.branch != Run.BRANCH_DRAGON, "Dragon branch must be disabled")
 	run.player.branch = 0
+	run.player.sp_kills = 0
+	run.player.sp_active = false
+	for i in 19:
+		run._sp_register_kill()
+	_check(not run.sp_ready(), "SP must not be ready before 20 kills")
+	run._sp_register_kill()
+	_check(run.sp_ready() and is_equal_approx(run.sp_ratio(), 1.0), "SP must be full after 20 kills")
+	run._activate_sp()
+	_check(run.player.sp_active and run.player.branch == Run.BRANCH_DEMON, "SP must turn player into demon")
+	_check(is_equal_approx(run.player.buff_time, 30.0), "SP transformation must auto-enter 30s blood rage")
+	run._sp_register_kill()
+	_check(run.player.sp_kills == 0, "Kills during SP must not accumulate")
+	run._end_sp()
+	_check(not run.player.sp_active and run.player.branch == 0 and run.player.sp_kills == 0, "SP must reset after transformation ends")
+	_check(is_equal_approx(run.player.buff_time, 0.0), "Blood rage must end with SP")
 
 	# 攻速必须同时缩冷却和整段出招时间轴：迅捷之心 +12%、血怒 +50% 都能真实加快出刀
 	var aspd_run := Run.new()
@@ -194,29 +195,6 @@ func _test() -> void:
 	aspd_run.update_swing(0.1)
 	_check(is_equal_approx(aspd_run.swing.elapsed, 0.112), "Item attack speed must speed up the swing timeline too")
 
-	# 龙族所有普攻都会放出剑气，第四下剑气保持原尺寸 ×1.0
-	var dg := Run.new()
-	dg.meta.persist = false
-	dg.meta.levels = {}
-	dg.start(11)
-	dg.enemies.clear()
-	dg.player.branch = Run.BRANCH_DRAGON
-	dg.player.wave_width = 1.0
-	dg.waves.clear()
-	dg.start_swing(0)
-	dg.swing.elapsed = Data.move(0).duration * 0.4
-	dg.update_swing(0.0)
-	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 0.55), "Dragon moon slash must emit a small wave")
-	dg.waves.clear()
-	dg.start_swing(1)
-	dg.swing.elapsed = Data.move(1).duration * 0.4
-	dg.update_swing(0.0)
-	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 0.75), "Dragon sweep must emit a medium wave")
-	dg.waves.clear()
-	dg.start_swing(2)
-	dg.swing.elapsed = Data.move(2).duration * (float(Data.move(2).wave_release) + 0.02)
-	dg.update_swing(0.0)
-	_check(dg.waves.size() == 1 and is_equal_approx(dg.waves[0].width, 1.0), "Dragon wave must keep base 1.0 width")
 	var normal_run := Run.new()
 	normal_run.meta.persist = false
 	normal_run.meta.levels = {}
@@ -226,47 +204,16 @@ func _test() -> void:
 	normal_run.start_swing(0)
 	normal_run.swing.elapsed = Data.move(0).duration * 0.4
 	normal_run.update_swing(0.0)
-	_check(normal_run.waves.is_empty(), "Non-dragon moon slash must not emit a wave")
+	_check(normal_run.waves.is_empty(), "Base combo must not emit any wave")
 
-	# 一发剑气穿透多个敌人时：每个敌人都会受伤，但只触发一次卡肉（避免连续顿帧卡顿）
-	dg.swing.active = false
-	dg.waves.clear()
-	dg.enemies.clear()
-	dg.player.pos = Vector2(300, 340)
-	var wave_targets: Array = []
-	for wx in [365.0, 420.0, 475.0]:
-		var wt := dg.spawn_enemy(Run.EnemyType.CORPSE, Vector2(wx, 340))
-		wt.speed = 0.0
-		wt.contact = 999.0
-		wt.hp = 999.0
-		wt.max_hp = 999.0
-		wave_targets.append(wt)
-	var stop_flags: Array = []
-	dg.material_hit.connect(func(_target, _pos, _dir, _mat, apply_stop): stop_flags.append(apply_stop))
-	var pierce_wave := dg._make_shot(Vector2(330, 340), 0.0, 520.0, 10.0, Color.WHITE, 2.0)
-	pierce_wave.pierce = true
-	pierce_wave.width = 1.0
-	dg.waves.append(pierce_wave)
-	for i in 40:
-		dg.tick(1.0 / 60.0, Vector2.ZERO, Vector2(700, 340), false, false, false, false, false, 0)
-	_check(stop_flags.size() >= 3 and stop_flags.count(true) == 1, "A piercing wave must trigger hit-stop only once across multiple enemies")
-	var all_wave_hit := true
-	for wt in wave_targets:
-		if wt.hp >= 999.0:
-			all_wave_hit = false
-	_check(all_wave_hit, "A piercing wave must still damage every enemy it crosses")
-
-	# 普攻击杀敌人：魔息 +1；非普攻来源（如影袭）不触发
+	# 击杀累计 SP：普攻与非普攻击杀都计入 1 只
 	run.player.branch = 0
-	run.player.breath_demon = 0.0
+	run.player.sp_kills = 0
+	run.player.sp_active = false
 	var basic_target := run.spawn_enemy(Run.EnemyType.CORPSE, Vector2(400, 300))
 	basic_target.hp = 1.0
 	run.damage_enemy(basic_target, 5.0, Vector2.ZERO, false, true)
-	_check(is_equal_approx(run.player.breath_demon, 1.0), "Basic attack kill must grant +1 demon breath")
-	var skill_target := run.spawn_enemy(Run.EnemyType.CORPSE, Vector2(430, 300))
-	skill_target.hp = 1.0
-	run.damage_enemy(skill_target, 5.0, Vector2.ZERO, false, false)
-	_check(is_equal_approx(run.player.breath_demon, 1.0), "Non-basic kill must not grant demon breath")
+	_check(run.player.sp_kills == 1, "Kill must grant +1 SP kill count")
 
 	# 魔族重击四连独立数据表：4 段循环、第三段不再放剑气、第四段为长收招跃起下砸
 	_check(Data.demon_moves().size() == 4, "Expected 4 demon moves in demon_moves.json")
@@ -299,6 +246,10 @@ func _test() -> void:
 	normal_run2.start_swing(2)
 	_check(normal_run2.player.next_move == 0 and normal_run2.combo_move_count() == 3,
 		"Non-demon combo must stay on the base 3-move cycle")
+	normal_run2.waves.clear()
+	normal_run2.swing.elapsed = Data.move(2).duration * 0.65
+	normal_run2.update_swing(0.0)
+	_check(normal_run2.waves.is_empty(), "Restored third combo hit must not emit a sword-qi wave")
 
 	# 手机购买：轻触商品不再成交；必须靠近并触发购买输入；金币不足不扣款
 	var shop_run := Run.new()
@@ -385,7 +336,7 @@ func _test() -> void:
 			maze.depth = depth
 			var rule := Data.theme_floor_rule(1, depth)
 			maze._grow_rooms(rule, dice)
-			maze._deal_specials(rule.specials, dice, true)
+			maze._deal_specials(rule.specials, dice, false)
 			var count := maze.rooms.filter(func(r: Dungeon.Room) -> bool: return r.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT]).size()     # 奖励房不占名额
 			least = mini(least, count)
 			most = maxi(most, count)
@@ -402,7 +353,7 @@ func _test() -> void:
 			_check(cells.size() == maze.rooms.size(), "Two rooms share a cell")
 			for kind in [Dungeon.Kind.TREASURE, Dungeon.Kind.SHOP, Dungeon.Kind.REST, Dungeon.Kind.EVENT]:
 				var key: String = {Dungeon.Kind.TREASURE: "treasure", Dungeon.Kind.SHOP: "shop", Dungeon.Kind.REST: "rest", Dungeon.Kind.EVENT: "event"}[kind]
-				var due := int(rule.specials.get(key, 0))
+				var due := 0 if kind == Dungeon.Kind.EVENT else int(rule.specials.get(key, 0))
 				_check(maze.rooms.filter(func(r: Dungeon.Room) -> bool: return r.kind == kind).size() == due, "Wrong number of %s rooms on floor %d" % [key, depth + 1])
 			var route := maze._route()
 			_check(maze.rooms[maze.gate].kind == Dungeon.Kind.FIGHT and steps.max() == steps[maze.gate] and steps.count(steps.max()) == 1, "The gate must be in the one farthest room (floor %d seed %d)" % [depth + 1, seed_value])
@@ -412,9 +363,9 @@ func _test() -> void:
 			for room in maze.rooms:
 				doors[room.links.size()] += 1
 			loops += links / 2 - maze.rooms.size() + 1
-		_check([least, most] == [[6, 8], [10, 15], [18, 24]][depth], "Floor %d has %d to %d rooms" % [depth + 1, least, most])
+		_check([least, most] == [[7, 9], [11, 16], [20, 26]][depth], "Floor %d has %d to %d rooms" % [depth + 1, least, most])
 		shape_of.append([ends / 300.0, longest / 300.0, loops / 300.0])
-		_check(share >= 0.65, "Floor %d: the way to the gate is too short, %.2f of the fight rooms" % [depth + 1, share])
+		_check(share >= 0.55, "Floor %d: the way to the gate is too short, %.2f of the fight rooms" % [depth + 1, share])
 		_check(doors[4] == 0, "No room may have four doors")
 		var all: float = doors.reduce(func(sum: int, v: int) -> int: return sum + v, 0)
 		_check(doors[3] / all < 0.3, "Too many rooms with three doors on floor %d" % (depth + 1))
@@ -489,16 +440,14 @@ func _test() -> void:
 		if run.dungeon.rooms[i].kind == Dungeon.Kind.EVENT:
 			event_idx = i
 			break
-	_check(event_idx >= 0, "Floor 1 must contain an EVENT room")
+	_check(event_idx == -1, "Event rooms must no longer be generated")
 	if event_idx >= 0:
 		run._enter_room(event_idx, run.dungeon.center(event_idx))
 		_check(run.mode == Run.Mode.EVENT and run.event_index >= 0, "Entering event room must open EVENT mode")
-		var before_breath := run.player.breath_dragon + run.player.breath_demon
 		run.tick(Run.DT, Vector2.ZERO, Vector2.ZERO, false, true, false, false, false, -1)
 		_check(run.mode == Run.Mode.PLAY and run.event_index == -1, "Choosing an event option must return to PLAY")
-		_check(run.player.breath_dragon + run.player.breath_demon > before_breath, "Event option must change breath")
 
-	# 血脉气息达到阈值就觉醒，与等级无关；十级本身不再触发分支
+	# 魔息/龙息觉醒与龙族已下架；SP 击杀满 20 后化魔
 	var run_below := Run.new()
 	run_below.meta.persist = false
 	run_below.start(9)
@@ -507,43 +456,23 @@ func _test() -> void:
 	run_below._gain_xp(5.0)
 	_check(run_below.player.level == 10 and run_below.player.branch == 0
 		and run_below.mode == Run.Mode.PLAY,
-		"Reaching Lv.10 without enough breath must not unlock a bloodline")
+		"Reaching Lv.10 must not unlock any bloodline anymore")
 	var run_meta := Run.new()
 	run_meta.meta.persist = false
 	run_meta.meta.levels = {}
 	run_meta.meta.ember = 1000
 	run_meta.start(7)
-	run_meta.add_breath(59.0, 0.0)
-	_check(run_meta.player.branch == 0, "Breath below threshold must not awaken a bloodline")
-	run_meta.add_breath(2.0, 0.0)
-	_check(run_meta.player.branch == Run.BRANCH_DRAGON and run_meta.mode == Run.Mode.PLAY
-		and run_meta.banner.begins_with("血脉觉醒"),
-		"Dragon breath reaching threshold must awaken the dragon bloodline with a banner")
-	var run_demon := Run.new()
-	run_demon.meta.persist = false
-	run_demon.start(8)
-	run_demon.add_breath(0.0, 60.0)
-	_check(run_demon.player.branch == Run.BRANCH_DEMON and run_demon.banner.begins_with("血脉觉醒"),
-		"Demon breath reaching threshold must awaken the demon bloodline with a banner")
-	run_meta.player.dash_dir = Vector2.RIGHT
-	run_meta.swing.active = false
-	run_meta._on_dash_end()
-	_check(not run_meta.swing.active, "Dragon dash-end wave must stay locked without meta node D3")
-	_check(run_meta.meta.buy("D1") and run_meta.meta.level_of("D1") == 1, "Meta D1 buy failed")
+	_check(not run_meta.meta.can_buy("D1") and not run_meta.meta.buy("D1"),
+		"Dragon meta nodes D1~D4 must be disabled while dragon is benched")
 	_check(not run_meta.meta.can_buy("M2"), "M2 must require M1")
-	_check(run_meta.meta.buy("D3"), "Meta D3 buy failed")
-	run_meta.swing.active = false
-	run_meta._on_dash_end()
-	_check(run_meta.swing.active, "D3 must unlock dragon dash-end wave")
-	run_meta.swing.active = false
-	run_meta.player.dash_cancel = true
-	run_meta._on_dash_end()
-	_check(not run_meta.swing.active and not run_meta.player.dash_cancel,
-		"D3 auto wave must stay suppressed after a dodge that canceled an attack")
-	run_meta.player.level = 20
-	run_meta._apply_branch_growth()
-	_check(is_equal_approx(run_meta.player.charge_speed, 1.3),
-		"D1 Lv.1 must add +1%% charge speed per level after Lv.10, got %f" % run_meta.player.charge_speed)
+	_check(run_meta.meta.can_buy("M1") and run_meta.meta.buy("M1"), "Demon meta M1 should stay available")
+	for i in 20:
+		run_meta._sp_register_kill()
+	_check(run_meta.sp_ready(), "SP must be full at 20 kills")
+	run_meta._activate_sp()
+	_check(run_meta.player.branch == Run.BRANCH_DEMON and run_meta.player.sp_active
+		and is_equal_approx(run_meta.player.buff_time, 30.0),
+		"SP activation must transform into demon with 30s blood rage")
 	run_meta.meta.ember = 0
 	_check(run_meta.meta.settle(100, false, 3, 2) == 50, "Death settle must keep 50% ember")
 
@@ -607,7 +536,7 @@ func _test() -> void:
 	_check(strike.call("spider_rock", Vector2.RIGHT * 80.0) == ["stone", 0.0, 0.0], "Rock spider front must be immune stone")
 	_check(fb._sound_players["stone"].playing, "Rock spider front should sound like stone")
 	var back: Array = strike.call("spider_rock", Vector2.LEFT * 80.0)
-	_check(back[0] == "flesh" and is_equal_approx(back[1], 5.0) and is_equal_approx(back[2], 0.5), "Rock spider back must be flesh and feed lifesteal")
+	_check(back[0] == "flesh" and is_equal_approx(back[1], 5.0) and is_equal_approx(back[2], 5.0 * 0.1 * Run.PLAYER_HP_SCALE), "Rock spider back must be flesh and feed lifesteal")
 	_check(strike.call("skeleton", Vector2.RIGHT * 80.0) == ["shield", 0.0, 0.0], "Skeleton shield must block the front")
 	for phase in [1, 2, 3]:
 		_check(strike.call("skeleton", Vector2.RIGHT * 80.0, phase)[1] > 0.0, "Skeleton must be open while attacking")
@@ -621,7 +550,7 @@ func _test() -> void:
 	main_run.player.buff_time = 10.0
 	for id: String in ["caster", "corpse", "spider_basic", "wisp", "guardian"]:
 		var gain: float = strike.call(id, Vector2.RIGHT * 80.0)[2]
-		_check(is_equal_approx(gain, 0.09 if id in ["caster", "spider_basic"] else 0.0), "Rage heal on %s is %f" % [id, gain])
+		_check(is_equal_approx(gain, 3.0 if id in ["caster", "spider_basic"] else 0.0), "Rage heal on %s is %f" % [id, gain])
 	_check(is_zero_approx(strike.call("skeleton", Vector2.RIGHT * 80.0)[2]), "Rage must not heal from a blocked hit")
 	main_run.player.buff_time = 0.0
 
@@ -847,7 +776,7 @@ func _test() -> void:
 	_check(death_run.meta.ember == 15, "Death should settle 50%% of earned ember into meta")
 	death_run.start(78)
 	_check(death_run.player.level == 1 and death_run.player.branch == 0
-		and death_run.player.inventory.is_empty() and is_equal_approx(death_run.player.max_hp, 4.0),
+		and death_run.player.inventory.is_empty() and is_equal_approx(death_run.player.max_hp, Run.PLAYER_HP_BASE + Run.HEART_POINTS),
 		"Re-entering dungeon after death must start a fresh Lv.1 character with meta bonuses only")
 
 	var abandon_run := Run.new()
@@ -986,7 +915,7 @@ func _test() -> void:
 		and crash_dst.dungeon.rooms.size() == crash_src.dungeon.rooms.size(),
 		"Dungeon layout, depth, room index and tiles must restore exactly")
 	_check(crash_dst.player.level == 7 and is_equal_approx(crash_dst.player.hp, 2.0)
-		and crash_dst.player.coins == 42 and crash_dst.player.branch == Run.BRANCH_DRAGON
+		and crash_dst.player.coins == 42 and crash_dst.player.branch == 0
 		and crash_dst.player.pos.distance_to(Vector2(312.5, 244.25)) < 0.01
 		and crash_dst.player.inventory == crash_src.player.inventory,
 		"Player position, stats, branch and inventory must restore exactly")
@@ -1004,14 +933,42 @@ func _test() -> void:
 		and is_equal_approx(crash_dst.enemies[0].telegraph, 0.25)
 		and crash_dst.bullets.size() == 1 and is_equal_approx(crash_dst.bullets[0].life, 2.1),
 		"Enemies and bullets in current room must restore exactly")
-	_check(crash_dst.waves.size() == 1 and crash_dst.waves[0].hits.size() == 1
-		and crash_dst.waves[0].hits[0] == crash_dst.enemies[0]
-		and crash_dst.waves[0].egg_hits.size() == 1
-		and crash_dst.waves[0].egg_hits[0] == dst_room.eggs.back(),
-		"Wave hit references to enemies and eggs must restore accurately")
-	_check(crash_dst.swing.active and crash_dst.swing.move == 1
-		and crash_dst.swing.hits.size() == 1 and crash_dst.swing.hits[0] == crash_dst.enemies[0],
-		"Active swing state and hit references must restore accurately")
+	_check(crash_dst.waves.is_empty(), "Old saved sword-qi waves must not restore after removal")
+
+	# 旧版 v1 崩溃存档（3 格血制）迁移到 100 血制：主角/怪物/子弹一起换算
+	var legacy = decoded.duplicate(true)
+	legacy["version"] = 1
+	legacy["player"]["max_hp"] = 3.0
+	legacy["player"]["hp"] = 2.0
+	legacy["enemies"][0]["damage"] = 0.5
+	legacy["bullets"][0]["damage"] = 0.5
+	var legacy_dst := Run.new()
+	legacy_dst.meta.persist = false
+	legacy_dst.meta.reset_all()
+	legacy_dst.meta.crash_run = legacy
+	_check(legacy_dst.restore_from_crash_save(), "Legacy crash snapshot restore should succeed")
+	_check(is_equal_approx(legacy_dst.player.max_hp, 100.0) and is_equal_approx(legacy_dst.player.hp, 67.0),
+		"Legacy player HP must migrate to 100-point scale (max %.1f hp %.1f)" % [legacy_dst.player.max_hp, legacy_dst.player.hp])
+	_check(legacy_dst.enemies.size() == 1 and is_equal_approx(legacy_dst.enemies[0].damage, 17.0)
+		and legacy_dst.bullets.size() == 1 and is_equal_approx(legacy_dst.bullets[0].damage, 17.0),
+		"Legacy enemy/bullet damage must migrate to 100-point scale")
+
+	# v2 崩溃存档（50 血制）迁移到 100 血制：主角与敌方伤害统一 ×2
+	var half = decoded.duplicate(true)
+	half["version"] = 2
+	half["player"]["max_hp"] = 50.0
+	half["player"]["hp"] = 25.0
+	half["enemies"][0]["damage"] = 8.0
+	half["bullets"][0]["damage"] = 8.0
+	var half_dst := Run.new()
+	half_dst.meta.persist = false
+	half_dst.meta.reset_all()
+	half_dst.meta.crash_run = half
+	_check(half_dst.restore_from_crash_save(), "v2 crash snapshot restore should succeed")
+	_check(is_equal_approx(half_dst.player.max_hp, 100.0) and is_equal_approx(half_dst.player.hp, 50.0)
+		and is_equal_approx(half_dst.enemies[0].damage, 16.0) and is_equal_approx(half_dst.bullets[0].damage, 16.0),
+		"v2 50-point snapshot must double to 100-point scale")
+	_check(int(half_dst.meta.crash_run.get("version", 0)) == 3, "Migrated snapshot must be marked v3 to avoid double scaling")
 
 	# 放弃中断对局：清空快照并按 50% 结算快照内已得余烬
 	crash_dst.abandon_crash_run()

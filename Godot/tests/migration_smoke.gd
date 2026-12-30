@@ -308,16 +308,12 @@ func _test_combat() -> void:
 	_check(enemy.hp == 60.0 and run.swing.hits.size() == 1 and run.swing.direction == -1,
 		"Sweep timing or damage changed")
 
-	run.enemies.clear()
-	enemy = run.spawn_enemy(Run.EnemyType.WISP, run.player.pos + Vector2(200, 0))
-	enemy.hp = 200.0
+	_check(Run.Data.moves().size() == 3, "Base combo should keep all three melee hits")
+	run.waves.clear()
 	run.start_swing(2)
-	for i in 40:
-		run.update_swing(Run.DT)
-	_check(run.waves.size() == 1, "Sword wave should fire once")
 	for i in 60:
-		run.update_waves(Run.DT)
-	_check(is_equal_approx(enemy.hp, 200.0 - 32.0 * 1.15), "Sword wave should hit once")
+		run.update_swing(Run.DT)
+	_check(run.waves.is_empty(), "Third melee hit must not emit a sword-qi wave")
 
 	run.enemies.clear()
 	var splitter := run.spawn_enemy(Run.EnemyType.SPLITTER, Vector2(700, 300))
@@ -327,8 +323,8 @@ func _test_combat() -> void:
 	_check(run.enemies.size() == 3 and run.enemies[1].type == Run.EnemyType.MINI,
 		"Splitter should summon two enemies exactly once")
 	run.player.invulnerable = 0.0
-	run.hurt_player(0.5)
-	_check(run.player.hp == 2.5, "Half-heart damage changed")
+	run.hurt_player(17.0)
+	_check(run.player.hp == 83.0, "Half-heart damage changed")
 
 func _test_doors() -> int:
 	var checks := 0

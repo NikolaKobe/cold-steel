@@ -378,16 +378,17 @@ func _input_rules() -> void:
 	_check(run.swing.active and run.swing.charged, "Neutral dragon dodge must still trigger D3 wave")
 
 func _check_clip_timing(motion: ArmedMotion) -> void:
-	var frames := [14, 17, 42]
+	var clip_frames := [14, 17, 42]     # 源 GLB 剪辑帧数（Regular_C 源剪辑 42 帧不变）
+	var move_frames := [14, 17, 31]     # 招式时长帧数：第三下大劈收招 f22~f41 压缩到 f22~f30，共 31 帧
 	for move in 3:
 		var clip: StringName = ArmedMotion.ATTACKS[move]
 		_check(motion._animation.has_animation(clip), "Missing combo clip %s" % clip)
 		var length: float = motion._animation.get_animation(clip).length
-		_check(absf(length - float(frames[move] - 1) / 30.0) < 0.002,
+		_check(absf(length - float(clip_frames[move] - 1) / 30.0) < 0.002,
 			"Clip %s length diverged from 30fps frames" % clip)
 		var data: Dictionary = Run.Data.move(move)
-		_check(absf(float(data.duration) - float(frames[move]) / 30.0) < 0.001,
-			"Move %d duration must match its 30fps frame count" % move)
+		_check(absf(float(data.duration) - float(move_frames[move]) / 30.0) < 0.001,
+			"Move %d duration must match its 30fps frame count (%d frames)" % [move, move_frames[move]])
 		_check(float(data.contact_start) > 0.0 and float(data.contact_end) > float(data.contact_start),
 			"Move %d contact window invalid" % move)
 

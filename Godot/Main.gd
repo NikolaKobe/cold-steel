@@ -358,7 +358,8 @@ func _physics_process(dt: float) -> void:
 		dash_pressed = true
 	_dash_shift_down = dash_shift_down
 	_dash_l_down = dash_l_down
-	var charge_held := Input.is_action_pressed(&"charge") \
+	# SP 键（K / 鼠标右键 / 手机 SP 按钮）：满 20 杀后按下化魔；长按不再蓄力
+	var sp_pressed := Input.is_action_just_pressed(&"charge") \
 		or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	var mouse_pos := get_local_mouse_position()
 	# 瞄准角统一成「屏幕系罗盘角」（与朝向贴图/剑气八向一致）：鼠标取「主角屏幕位置 → 光标」的方向。
@@ -425,32 +426,16 @@ func _physics_process(dt: float) -> void:
 		touch.treasure_cd = run.treasure_cooldown(cd_id)
 		touch.treasure_cd_ratio = clampf(1.0 - touch.treasure_cd / maxf(0.01, run.treasure_cooldown_total(cd_id)), 0.0, 1.0)
 		touch.dash_ratio = clampf(1.0 - run.player.dash_cooldown / Run.DASH_COOLDOWN, 0.0, 1.0)
-		touch.charge_unlocked = run.player.level >= Data.move(Data.move_index("wave")).level
-		touch.demon_mode = run.player.branch == Run.BRANCH_DEMON
-		if run.player.branch == Run.BRANCH_DEMON:
-			# 魔族的蓄力键改成血怒：冷却条按 30 秒 CD 走，血怒生效时按钮保持满亮
-			if run.player.buff_cd > 0.0:
-				touch.charge_ratio = clampf(1.0 - run.player.buff_cd / 30.0, 0.0, 1.0)
-				touch.charge_ready = false
-			else:
-				touch.charge_ratio = 1.0 if run.player.buff_time > 0.0 else 0.0
-				touch.charge_ready = run.player.buff_time > 0.0
-		else:
-			touch.charge_ratio = clampf(run.player.charge_time / Run.CHARGE_TIME, 0.0, 1.0)
-			touch.charge_ready = run.player.charge_time >= Run.CHARGE_TIME
-		if touch.charge_held:
-			charge_held = true
+		touch.charge_unlocked = true
+		touch.demon_mode = run.player.sp_active
+		touch.charge_ratio = run.sp_ratio()
+		touch.charge_ready = run.sp_ready() or run.player.sp_active
+		touch.charge_held = false
+		if touch.charge_pressed:
+			sp_pressed = true
+		aim_point = run.player.pos + Vector2.from_angle(run.facing_angle()) * 240.0
 		if touch.tap_pos.x >= 0.0:         # 触点是整块画布的坐标，16:9 时界面居中、左边让出一条，换算到界面坐标再判点中了什么
 			tap = Vector2(maxf(0.0, touch.tap_pos.x - position.x), touch.tap_pos.y - position.y)
-		if touch.charge_held and not run.player.charging:
-			# 手机端蓄力：不拖拽瞄准，起手这一帧按主角当前面朝方向（8 向朝向）定方向
-			aim_point = run.player.pos + Vector2.from_angle(run.facing_angle()) * 240.0
-		elif run.player.charging:
-			# 蓄力期间方向已锁定（起手时定的面朝方向）
-			aim_point = run.player.pos + Vector2.from_angle(run.player.aim) * 240.0
-		else:
-			# 手机端普攻：不再用攻击键/摇杆瞄准，也不再自动瞄最近敌人，一律按主角当前面朝的方向出招
-			aim_point = run.player.pos + Vector2.from_angle(run.facing_angle()) * 240.0
 		if tap.x >= 0.0:
 			if run.mode == Run.Mode.PAUSE:
 				if not PAUSE_PANEL.has_point(tap) and pause_confirm_action == "":
@@ -528,7 +513,7 @@ func _physics_process(dt: float) -> void:
 		meta_pressed = false
 		dash_pressed = false
 		dash_held = false
-		charge_held = false
+		sp_pressed = false
 		treasure_pressed = false
 		skill_pressed = -1
 		tap = Vector2(-1.0, -1.0)
@@ -678,7 +663,7 @@ func _physics_process(dt: float) -> void:
 	hero_audio.advance(dt)
 	enemy_audio.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
-		dash_pressed, dash_held, charge_held, treasure_pressed, skill_pressed)
+		dash_pressed, dash_held, false, treasure_pressed, sp_pressed, skill_pressed)
 	_update_hero_footsteps(simulation_dt)
 	_sync_pc_title_scale_mode()
 	if touch != null:
@@ -933,8 +918,7 @@ func _sync_touch_buy_button() -> void:
 
 func _keyboard_attack_pressed() -> bool:
 	# 用实体按键状态区分输入源：Input.action_press 之类测试/脚本合成的动作不会命中这里
-	return Input.is_physical_key_pressed(KEY_J) or Input.is_physical_key_pressed(KEY_SPACE) \
-		or Input.is_physical_key_pressed(KEY_K)
+	return Input.is_physical_key_pressed(KEY_J) or Input.is_physical_key_pressed(KEY_SPACE)
 
 func _keyboard_facing_dir(movement: Vector2) -> Vector2:
 	# 面前的方向：正在按移动键时取输入方向（可边走边转刀），否则沿用角色最后一次面向；
@@ -1013,17 +997,10 @@ func _draw_hud() -> void:
 		_draw_title()
 		return
 	var p := run.player
-	_panel(Rect2(80, 18, 260, 44))
+	_panel(Rect2(60, 18, 300, 44))
 	_panel(Rect2(620, 18, 260, 44))
-	_label("生命", Vector2(92, 45), 14, MUTED)
-	for i in int(p.max_hp):
-		var slot := Rect2(130 + i * 19, 31, 15, 14)
-		hud.draw_rect(slot, Color("#392b3f"))
-		slot.size.x *= clampf(p.hp - i, 0.0, 1.0)
-		if slot.size.x > 0:
-			hud.draw_rect(slot, Color("#d97683"))
-		if i < p.hp:
-			hud.draw_line(slot.position, slot.position + Vector2(slot.size.x, 0), Color("#fac3b9"), 1)
+	_label("生命", Vector2(70, 46), 15, MUTED)
+	_draw_player_hp_bar(Rect2(102, 23, 222, 37), p.hp, p.max_hp)
 	_draw_atlas_icon(Vector2i(2, 7), Vector2(644, 40), 24.0)
 	_label(str(p.coins), Vector2(662, 46), 18, GOLD)
 	_label("Lv.%d" % p.level, Vector2(728, 45), 15, TEXT)
@@ -1035,9 +1012,7 @@ func _draw_hud() -> void:
 	_center("第 %d 层 · %s" % [run.dungeon.depth + 1,
 		Data.theme_name(run.dungeon.theme_at(run.dungeon.depth))],
 		Vector2(480, 48), 23, TEXT)
-	if p.branch == 0:
-		_draw_breath_bar(Rect2(128, 68, 204, 9), p.breath_dragon, Color("#f0c66b"), "龙息")
-		_draw_breath_bar(Rect2(664, 68, 208, 9), p.breath_demon, Color("#dd6259"), "魔息")
+	_draw_sp_bar(Rect2(102, 66, 222, 22), run.sp_ratio(), p.sp_active, run.sp_ready(), p.sp_time)
 	_draw_items()
 	_draw_treasure_button()
 	_draw_skill_slots()
@@ -1329,18 +1304,59 @@ func _draw_socket_view() -> void:
 	_draw_card_button(CARD_OK, verb if touch != null else verb + " (J)", CYAN)
 	_draw_card_button(CARD_CANCEL, "不要" if touch != null else "不要 (Esc)", MUTED)
 
-func _draw_breath_bar(bar: Rect2, value: float, color: Color, title: String) -> void:
-	_label(title, bar.position + Vector2(-34, 10), 13, Color(color.r, color.g, color.b, 0.88))
-	hud.draw_rect(bar, Color("#1b1725"))
-	var fill := bar.size.x * clampf(value / 100.0, 0.0, 1.0)
-	if fill > 0.0:
-		var shown := color if value < Run.BREATH_THRESHOLD else color.lightened(0.28)
-		hud.draw_rect(Rect2(bar.position, Vector2(fill, bar.size.y)), shown)
-	hud.draw_rect(bar, EDGE, false, 1)
-	# 气息达到阈值即觉醒，画一道刻度
-	var mark_x := bar.position.x + bar.size.x * (Run.BREATH_THRESHOLD / 100.0)
-	hud.draw_line(Vector2(mark_x, bar.position.y - 2), Vector2(mark_x, bar.position.y + bar.size.y + 2),
-		Color(1.0, 1.0, 1.0, 0.6), 1)
+## 主角生命条（Seedream 素材）：雕花空血条框 + 血条填充贴图按 hp / max_hp 裁切，右侧显示「当前/上限」
+const HP_BAR_FRAME := preload("res://assets/ui/hp_bar_frame.png")
+const HP_BAR_FILL := preload("res://assets/ui/hp_bar_fill.png")
+const HP_BAR_SLOT := Rect2(0.0802, 0.2992, 0.8393, 0.4705)     # 框图里空槽的内边界（归一化）
+func _draw_player_hp_bar(rect: Rect2, hp: float, max_hp: float) -> void:
+	var cap := maxf(max_hp, 1.0)
+	var ratio := clampf(hp / cap, 0.0, 1.0)
+	var slot := Rect2(rect.position + Vector2(rect.size.x * HP_BAR_SLOT.position.x, rect.size.y * HP_BAR_SLOT.position.y),
+		Vector2(rect.size.x * HP_BAR_SLOT.size.x, rect.size.y * HP_BAR_SLOT.size.y))
+	hud.draw_texture_rect(HP_BAR_FRAME, rect, false)
+	if ratio > 0.0:
+		var fw := float(HP_BAR_FILL.get_width()) * ratio
+		var fh := float(HP_BAR_FILL.get_height())
+		hud.draw_texture_rect_region(HP_BAR_FILL,
+			Rect2(slot.position, Vector2(slot.size.x * ratio, slot.size.y)),
+			Rect2(0.0, 0.0, fw, fh))
+	# 数字压在血条槽内右侧，加一层深色描边阴影保证满血/空血都看得清
+	var shown_hp := int(ceil(clampf(hp, 0.0, cap) - 0.001))
+	var shown_max := int(round(cap))
+	var txt := "%d/%d" % [shown_hp, shown_max]
+	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+	var tp := Vector2(slot.end.x - tw - 10.0, slot.position.y + slot.size.y * 0.5 + 5.0)
+	_label(txt, tp + Vector2(1.0, 1.0), 14, Color("#1a0f16"))
+	_label(txt, tp, 14, Color("#fff1ec"))
+
+
+## SP 槽（Seedream 素材）：血条下方，雕花暗铁空框 + 魔气血焰填充；满 20 杀发亮提示，化魔期间按剩余时间显示
+const SP_BAR_FRAME := preload("res://assets/ui/sp_bar_frame.png")
+const SP_BAR_FILL := preload("res://assets/ui/sp_bar_fill.png")
+const SP_SLOT := Rect2(0.075, 0.34, 0.85, 0.30)     # 框图里空槽内边界（归一化）
+func _draw_sp_bar(rect: Rect2, ratio: float, active: bool, ready: bool, left_secs := 0.0) -> void:
+	var slot := Rect2(rect.position + Vector2(rect.size.x * SP_SLOT.position.x, rect.size.y * SP_SLOT.position.y),
+		Vector2(rect.size.x * SP_SLOT.size.x, rect.size.y * SP_SLOT.size.y))
+	hud.draw_rect(Rect2(slot.position - Vector2(1, 1), slot.size + Vector2(2, 2)), Color("#150f1c"))
+	if ratio > 0.0:
+		var fw := float(SP_BAR_FILL.get_width()) * ratio
+		var fh := float(SP_BAR_FILL.get_height())
+		hud.draw_texture_rect_region(SP_BAR_FILL,
+			Rect2(slot.position, Vector2(slot.size.x * ratio, slot.size.y)),
+			Rect2(0.0, 0.0, fw, fh))
+	hud.draw_texture_rect(SP_BAR_FRAME, rect, false)
+	var txt := ""
+	if active:
+		txt = "化魔 %.1fs" % left_secs
+	elif ready:
+		txt = "SP 已满 · 按 K 化魔"
+	else:
+		txt = "SP %d/%d" % [int(round(ratio * Run.SP_KILLS_REQUIRED)), Run.SP_KILLS_REQUIRED]
+	var fs := 11
+	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var tp := Vector2(slot.position.x + (slot.size.x - tw) * 0.5, slot.position.y + slot.size.y * 0.5 + 4.0)
+	_label(txt, tp + Vector2(1.0, 1.0), fs, Color("#1a0f16"))
+	_label(txt, tp, fs, Color("#ffe9df") if not ready and not active else Color("#fff6c8"))
 
 func _draw_minimap() -> void:
 	# 只画去过的房间；右上角对齐，去过的地方多了格子缩小、框往左下长
@@ -1389,10 +1405,8 @@ func _draw_moves() -> void:
 		var rect := Rect2(219 + i * 133, 550, 124, 33)
 		var unlocked: bool = run.player.level >= move.level
 		var active := unlocked and run.swing.active and run.swing.move == i
-		# 魔族四连用 demon_moves.json 的招式名；龙族保留第三式「龙吟剑气」改名
+		# 魔族四连用 demon_moves.json 的招式名；凡刃为基础两连
 		var name: String = move.name
-		if not demon and i == Data.move_index("wave") and run.player.branch == Run.BRANCH_DRAGON:
-			name = "龙吟剑气"
 		_panel(rect, CYAN if active else EDGE)
 		_label(name, rect.position + Vector2(11, 22), 16, TEXT if unlocked else MUTED.darkened(0.32))
 		_label("Lv.%d" % move.level, rect.position + Vector2(79, 22), 12, CYAN if active else MUTED)
@@ -2603,7 +2617,10 @@ func _draw_meta() -> void:
 			MUTED if owned else (TEXT.darkened(0.12) if affordable else MUTED.darkened(0.35)))
 		var status := ""
 		var status_color := MUTED
-		if lv >= max_lv:
+		if bool(def.get("disabled", false)):
+			status = "暂时下放"
+			status_color = Color("#776c88")
+		elif lv >= max_lv:
 			status = "已满"
 			status_color = accent
 		elif not run.meta.req_ok(def):
@@ -2632,7 +2649,10 @@ func _meta_click(pos: Vector2) -> void:
 		if not META_CARDS[i].has_point(pos):
 			continue
 		var def: Dictionary = nodes[i]
-		if run.meta.buy(def.id):
+		if bool(def.get("disabled", false)):
+			meta_msg = "%s 暂时下放，无法解锁" % def.name
+			meta_msg_time = 2.2
+		elif run.meta.buy(def.id):
 			meta_msg = "%s 已解锁至 Lv.%d" % [def.name, run.meta.level_of(def.id)]
 			meta_msg_time = 2.4
 		elif not run.meta.req_ok(def):
@@ -2668,9 +2688,9 @@ func _draw_rewards() -> void:
 		_center(Data.item(item).effect, Vector2(center.x, 389), 17, CYAN if selected else MUTED)
 
 const BRANCH_CARDS := [
-	{"name": "龙族血脉", "line1": "剑气贯穿万物", "line2": "蓄力更快 · 剑气更宽",
-		"line3": "十五级起双发剑气", "color": Color("#e8c06a")},
-	{"name": "魔族后裔", "line1": "蓄力化为血怒", "line2": "攻速 +50% · 击中回血",
+	{"name": "龙族血脉", "line1": "暂时下放中", "line2": "龙息与剑气体系已下架",
+		"line3": "待后续版本回归", "color": Color("#e8c06a")},
+	{"name": "魔族后裔", "line1": "SP 化魔 · 血怒 30 秒", "line2": "攻速 +50% · 击中回血",
 		"line3": "十五级起闪避更远", "color": Color("#d1605c")}]
 
 func _draw_branch() -> void:

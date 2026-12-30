@@ -349,6 +349,8 @@ func rank() -> int:
 	return Data.theme_tier(theme) + depth
 
 func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true) -> void:
+	# 奇遇房已从副本移除：无论调用方传什么，都不再生成 EVENT 房间
+	allow_event = false
 	depth = floor_index
 	if depth == 0:
 		_roll_themes(rng)
@@ -501,7 +503,7 @@ func _deal_specials(specials: Dictionary, rng: RandomNumberGenerator, allow_even
 	var route := _route()
 	var pool := range(1, rooms.size()).filter(func(i: int) -> bool: return not route.has(i))
 	for use: Array in [["treasure", Kind.TREASURE], ["shop", Kind.SHOP], ["event", Kind.EVENT], ["rest", Kind.REST]]:
-		if use[1] == Kind.EVENT and not allow_event:     # 已觉醒血脉就不再出奇遇
+		if use[1] == Kind.EVENT:     # 奇遇房已取消：不再生成
 			continue
 		for _i in mini(int(specials.get(use[0], 0)), pool.size()):
 			var ends := pool.filter(func(i: int) -> bool: return rooms[i].links.size() == 1) if use[1] == Kind.TREASURE else []
@@ -558,15 +560,6 @@ func _walk_rooms(rng: RandomNumberGenerator, allow_event: bool) -> void:
 		var rest := pool[rng.randi_range(0, pool.size() - 1)]
 		if rooms[rest].kind == Kind.FIGHT:
 			rooms[rest].kind = Kind.REST
-	# 每层再留一间奇遇房，给血脉气息的抉择用；已觉醒血脉的层不再生成
-	if allow_event:
-		var event_pool: Array[int] = []
-		for index in pool:
-			if rooms[index].kind == Kind.FIGHT:
-				event_pool.append(index)
-		if not event_pool.is_empty():
-			rooms[event_pool[rng.randi_range(0, event_pool.size() - 1)]].kind = Kind.EVENT
-
 ## 房间各部分的随机种子；固定房的写在数据里，每一局都长一个样
 func _room_seed(room: Room, salt: int) -> int:
 	if room.lair:

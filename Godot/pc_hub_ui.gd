@@ -76,12 +76,12 @@ const BLOODLINE_NAMES := ["凡刃 · 未觉醒", "龙族血脉", "魔族后裔"]
 const MOVE_LORE := [
 	"右手正握霜月，自体侧斜撩而上，起手藏锋、落点极快。",
 	"回身横抹身前，刃锋扫过一大片扇面，衔接月斩的收势。",
-	"沉身举刀过顶再重重下劈，刀落时破空剑气顺势斩出。",
+	"沉身举刀过顶再重重下劈，收招压缩为 31 帧并保持低伏收势。",
 ]
 const MOVE_DESC := [
 	"标准三连第一段（14 帧 / 0.47s）：f07 斜撩命中，扇面偏向身前左侧，带小幅踏前。",
 	"标准三连第二段（17 帧 / 0.57s）：f07–f08 贴身横抹，扇面偏向身前右侧，压制正面。",
-	"标准三连第三段（61 帧 / 2.03s）：f19 大劈命中并放出剑气，收招保留完整低伏定格再起身。",
+	"标准三连第三段（31 帧 / 1.03s）：f19–f22 大劈命中，取消剑气后保留完整低伏定格再起身。",
 ]
 const DEMON_MOVE_LORE := [
 	"举刀过顶蓄势后重斩而下，刃势沉猛，落点带起一圈尘。",
@@ -147,7 +147,7 @@ func open(p_in_run: bool, initial_tab := -1) -> void:
 	if initial_tab >= 0 and initial_tab < TABS.size():
 		tab_index = initial_tab
 	if in_run and run != null:
-		preview_branch = clampi(int(run.player.branch), 0, 2)
+		preview_branch = 2 if int(run.player.branch) == 2 else 0
 		if tab_index == 3:
 			sub_index = 0
 	else:
@@ -257,12 +257,8 @@ func handle_input(mouse_pos: Vector2, confirm: bool, pause: bool) -> void:
 
 	# Z / C 切换人物血脉预览形态（局外）
 	if not in_run:
-		if _just_key(KEY_Z):
-			preview_branch = posmod(preview_branch - 1, 3)
-			queue_redraw()
-			return
-		if _just_key(KEY_C):
-			preview_branch = posmod(preview_branch + 1, 3)
+		if _just_key(KEY_Z) or _just_key(KEY_C):
+			_cycle_preview()
 			queue_redraw()
 			return
 
@@ -330,12 +326,8 @@ func _handle_click(mouse_pos: Vector2, items: Array) -> void:
 	if not in_run:
 		var left_arrow := Rect2(CREST_HEADER_RECT.position + Vector2(6, 6), Vector2(36, 24))
 		var right_arrow := Rect2(Vector2(CREST_HEADER_RECT.end.x - 42, CREST_HEADER_RECT.position.y + 6), Vector2(36, 24))
-		if left_arrow.has_point(mouse_pos):
-			preview_branch = posmod(preview_branch - 1, 3)
-			queue_redraw()
-			return
-		if right_arrow.has_point(mouse_pos):
-			preview_branch = posmod(preview_branch + 1, 3)
+		if left_arrow.has_point(mouse_pos) or right_arrow.has_point(mouse_pos):
+			_cycle_preview()
 			queue_redraw()
 			return
 
@@ -442,11 +434,11 @@ func _list_hit_index(pos: Vector2, total: int) -> int:
 func _sub_count() -> int:
 	match tab_index:
 		0: return 3 # 太刀 / 血脉 / 行囊
-		1: return 4 # 全部 / 龙族 / 魔族 / 通用
+		1: return 3 # 全部 / 魔族 / 通用（龙族已下放隐藏）
 		2: return 2 # 四式 / 身法
 		3: return 2 if in_run else 1 # 当前层 / 七界
 		4: return 2 # 觉醒试炼 / 战绩
-		5: return 3 # 异兽 / 奇珍 / 奇遇
+		5: return 2 # 异兽 / 奇珍（奇遇房已移除）
 		CARD_TAB: return 2 if in_run else 3 # 带着的大卡 / 养大卡（局外） / 小卡
 	return 1
 
@@ -454,11 +446,11 @@ func _sub_count() -> int:
 func _sub_labels() -> PackedStringArray:
 	match tab_index:
 		0: return PackedStringArray(["兵", "脉", "囊"])
-		1: return PackedStringArray(["全", "龙", "魔", "通"])
+		1: return PackedStringArray(["全", "魔", "通"])
 		2: return PackedStringArray(["式", "法"])
 		3: return PackedStringArray(["图", "界"]) if in_run else PackedStringArray(["界"])
 		4: return PackedStringArray(["试", "录"])
-		5: return PackedStringArray(["兽", "器", "遇"])
+		5: return PackedStringArray(["兽", "器"])
 		CARD_TAB: return PackedStringArray(["带", "小"]) if in_run else PackedStringArray(["带", "养", "小"])
 	return PackedStringArray(["全"])
 
@@ -466,10 +458,15 @@ func _sub_labels() -> PackedStringArray:
 func _has_live_player() -> bool:
 	return in_run
 
+func _cycle_preview() -> void:
+	# 龙族已下放：预览只在凡刃与魔族之间切换
+	preview_branch = 2 if preview_branch != 2 else 0
+
 func _display_branch() -> int:
 	if _has_live_player() and run != null:
-		return clampi(int(run.player.branch), 0, 2)
-	return preview_branch
+		var br := clampi(int(run.player.branch), 0, 2)
+		return 2 if br == 2 else 0
+	return 2 if preview_branch == 2 else 0
 
 
 func _branch_accent(br: int) -> Color:
@@ -571,9 +568,9 @@ func _current_items() -> Array[Dictionary]:
 						"accent": _branch_accent(_display_branch()),
 						"tier": "太刀",
 						"stats": [["基础伤害", "16 ~ 32"], ["斩击频率", "0.50s 起"], ["暴击倍率", "×1.85"]],
-						"perk_title": "霜月流 · 四段连斩",
-						"desc": "随等级提升依次解锁月斩、突刺、环斩与破空剑气；十级血脉觉醒后刀身与剑气随龙金或魔红重铸。",
-						"footer": ["蓄力: 9 级解锁", "闪避: Shift / L"],
+						"perk_title": "霜月流 · 三段连斩",
+						"desc": "月斩、横抹、大劈三段基础连斩（大劈不再放剑气）；SP 槽击杀 20 只怪积满后按 SP 键化魔 30 秒。",
+						"footer": ["连段: 月斩→横抹→大劈", "SP 键: K / 右键"],
 						"quote": "「刀锋不问来处，只记斩过之骨。」",
 						"icon_cell": Vector2i(1, 2),
 					})
@@ -583,10 +580,10 @@ func _current_items() -> Array[Dictionary]:
 						"badge": "10级蜕变",
 						"accent": C_GOLD,
 						"tier": "淬炼",
-						"stats": [["龙脉路径", "金焰剑气"], ["魔裔路径", "血怒连斩"], ["传承加成", "局外生效"]],
-						"perk_title": "脉纹染色 · 刀光共鸣",
-						"desc": "局内龙息或魔息率先达到 60 点，十级时将自动觉醒对应血脉；若两者均未满 60，则亲手抉择。",
-						"footer": ["判定阈值: 60", "上限: 100"],
+						"stats": [["凡刃", "两段连斩"], ["魔族", "SP 化魔 30s"], ["传承加成", "局外生效"]],
+						"perk_title": "SP 化魔 · 血怒连斩",
+						"desc": "击杀怪物累计 SP，杀满 20 只后按下 SP 键即可化魔 30 秒并自动开启血怒；龙族暂时下放。",
+						"footer": ["SP 上限: 20 杀", "变身持续: 30 秒"],
 						"quote": "「气行刀先，一念分龙魔。」",
 						"icon_cell": Vector2i(2, 2),
 					})
@@ -611,26 +608,12 @@ func _current_items() -> Array[Dictionary]:
 						"badge": "初始" if _display_branch() != 0 else "当前",
 						"accent": C_CYAN,
 						"tier": "初阶",
-						"stats": [["形态", "平衡太刀"], ["蓄力", "强化单道剑气"], ["闪避", "70px 疾冲"]],
+						"stats": [["形态", "平衡太刀"], ["连段", "月斩 + 横抹 + 大劈"], ["闪避", "70px 疾冲"]],
 						"perk_title": "无垢剑心 · 蓄势待发",
-						"desc": "未觉醒任何血脉时的初始剑士姿态，保留完整的月斩、突刺、环斩、剑气四段连招体系。",
-						"footer": ["9级: 剑气蓄力", "10级: 血脉觉醒"],
+						"desc": "未化魔时的初始剑士姿态，保留月斩、横抹、大劈三段连斩；杀满 20 只怪可按 SP 键化魔 30 秒。",
+						"footer": ["SP: 20 杀积满", "变身: 30 秒"],
 						"quote": "「心如止水，刃如寒霜。」",
 						"icon_cell": Vector2i(1, 2),
-					})
-					out.append({
-						"kind": "bloodline_preview",
-						"branch": 1,
-						"title": "龙族血脉 · 金焰",
-						"badge": "龙脉" if _display_branch() != 1 else "当前",
-						"accent": C_DRAGON,
-						"tier": "龙族",
-						"stats": [["核心", "贯穿剑气"], ["蓄力", "穿墙加宽"], ["15级", "双流剑气"]],
-						"perk_title": "真龙之息 · 御风双流",
-						"desc": "蓄力速度随等级递增，剑气可穿透一切阻挡物；配合传承节点「御风」「双流」可实现闪避甩气与双道剑气齐发。",
-						"footer": ["需龙息 ≥ 60 自动觉醒", "对应传承: D1~D4"],
-						"quote": "「金芒破壁，一啸山摧。」",
-						"icon_cell": Vector2i(0, 4),
 					})
 					out.append({
 						"kind": "bloodline_preview",
@@ -639,10 +622,10 @@ func _current_items() -> Array[Dictionary]:
 						"badge": "魔裔" if _display_branch() != 2 else "当前",
 						"accent": C_DEMON,
 						"tier": "魔族",
-						"stats": [["核心", "血怒嗜杀"], ["蓄力键", "开启血怒 20s"], ["15级", "长影瞬斩"]],
+						"stats": [["核心", "血怒嗜杀"], ["SP 键", "化魔 30s"], ["15级", "长影瞬斩"]],
 						"perk_title": "渊魔血怒 · 影袭刷新",
-						"desc": "开启血怒后攻速 +50% 且命中回血；第四段普攻进化为大范围血环斩。配合传承节点「影袭」「长影」可凭击杀无限刷新闪避。",
-						"footer": ["需魔息 ≥ 60 自动觉醒", "对应传承: M1~M4"],
+						"desc": "SP 键化魔后自动进入 30 秒血怒：攻速 +50% 且命中回血，普攻切换为魔族重击四连，并解锁影袭。",
+						"footer": ["SP: 20 杀积满", "变身持续: 30 秒"],
 						"quote": "「以伤换命，血染长廊。」",
 						"icon_cell": Vector2i(1, 4),
 					})
@@ -675,18 +658,18 @@ func _current_items() -> Array[Dictionary]:
 							if bool(Data.item(i).get("consumable", false)):
 								continue
 							out.append(_item_entry(i, 0))
-		1: # 传承
+		1: # 传承（龙族已下放：隐藏龙族节点与龙族筛选）
 			for def: Dictionary in Data.meta_nodes():
 				var br := int(def.branch)
-				if sub_index == 1 and br != 1:
+				if br == 1:
 					continue
-				if sub_index == 2 and br != 2:
+				if sub_index == 1 and br != 2:
 					continue
-				if sub_index == 3 and br != 0:
+				if sub_index == 2 and br != 0:
 					continue
 				var lv: int = run.meta.level_of(def.id)
 				var max_lv: int = def.costs.size()
-				var accent := C_DRAGON if br == 1 else (C_DEMON if br == 2 else C_CYAN)
+				var accent := C_DEMON if br == 2 else C_CYAN
 				var badge := "已满" if lv >= max_lv else ("需前置" if not run.meta.req_ok(def) else "%d 烬" % int(def.costs[lv]))
 				var req_name := "无" if str(def.req).is_empty() else str(Data.meta_node(str(def.req)).name)
 				var costs_str := PackedStringArray()
@@ -704,11 +687,11 @@ func _current_items() -> Array[Dictionary]:
 						["前置传承", req_name],
 						["所需余烬", "已满" if lv >= max_lv else "%d 余烬" % int(def.costs[lv])],
 					],
-					"perk_title": "%s · %s" % ["龙族" if br == 1 else ("魔族" if br == 2 else "通用"), def.name],
+					"perk_title": "%s · %s" % ["魔族" if br == 2 else "通用", def.name],
 					"desc": str(def.desc) + "。局外铭刻只在对应血脉觉醒后生效（通用节点全程生效）。",
 					"footer": ["各阶消耗: " + " / ".join(costs_str), "当前余烬: %d" % run.meta.ember],
 					"quote": "「余烬不灭，古脉常存。」",
-					"icon_cell": Vector2i(0, 4) if br == 1 else (Vector2i(1, 4) if br == 2 else Vector2i(2, 3)),
+					"icon_cell": Vector2i(1, 4) if br == 2 else Vector2i(2, 3),
 				})
 		2: # 招式
 			if sub_index == 0:
@@ -720,8 +703,6 @@ func _current_items() -> Array[Dictionary]:
 				for i in moves.size():
 					var m: Dictionary = moves[i]
 					var mname: String = m.name
-					if br != 2 and i == Data.move_index("wave") and br == 1:
-						mname = "龙吟剑气"
 					var cur_lv: int = run.player.level if _has_live_player() else 1
 					var unlocked := cur_lv >= int(m.level)
 					out.append({
@@ -750,21 +731,21 @@ func _current_items() -> Array[Dictionary]:
 					"tier": "身法",
 					"stats": [["无敌时间", "0.26s"], ["基础冷却", "2.00s"], ["长按效果", "×1.45 疾跑"]],
 					"perk_title": "闪避与血脉蜕变",
-					"desc": "向移动方向瞬间冲刺约 70px；龙族解锁「御风」后收尾甩出剑气；魔族解锁「影袭」后化影瞬移 96px 并斩伤路径敌人。",
-					"footer": ["无伤闪过攻击: 龙息 +1", "影袭斩杀: 魔息 +3"],
+					"desc": "向移动方向瞬间冲刺约 70px；SP 化魔期间解锁「影袭」，化影瞬移并斩伤路径敌人。",
+					"footer": ["SP 来源: 击杀 +1", "变身期间不累计"],
 					"quote": "「步法如烟，失之毫厘。」",
 					"icon_cell": Vector2i(4, 4),
 				})
 				out.append({
 					"kind": "move",
-					"title": "九级蓄力 / 血怒",
-					"badge": "K / 右键",
+					"title": "SP 化魔 / 血怒",
+					"badge": "K / SP",
 					"accent": C_GOLD,
 					"tier": "奥义",
-					"stats": [["解锁等级", "Lv.9"], ["蓄满时长", "1.00s"], ["强化倍率", "宽×1.65 伤×1.45"]],
-					"perk_title": "剑气蓄势与魔族血怒",
-					"desc": "凡刃与龙族按住蓄力可放出穿透阻挡的加宽剑气（15级双发）；魔族改为开启持续 20 秒的血怒状态，攻速 +50% 且命中回血。",
-					"footer": ["血怒冷却: 30s", "蓄力期间可自由移动转向"],
+					"stats": [["SP 积满", "击杀 20 只"], ["变身时长", "30 秒"], ["附带效果", "血怒 / 魔族连段"]],
+					"perk_title": "SP 化魔与魔族血怒",
+					"desc": "击杀怪物累计 SP，杀满 20 只后按下 SP 键化魔 30 秒：自动开启血怒（攻速 +50% 且命中回血），普攻切换为魔族重击四连；变身结束后清空 SP 才能重新累计。",
+					"footer": ["变身期间击杀不累计", "结束后重新计数"],
 					"quote": "「蓄势如满月，一发破重围。」",
 					"icon_cell": Vector2i(2, 3),
 				})
@@ -823,32 +804,19 @@ func _current_items() -> Array[Dictionary]:
 					})
 		4: # 目标
 			if sub_index == 0:
-				var dragon_v := float(run.player.breath_dragon) if _has_live_player() else 0.0
-				var demon_v := float(run.player.breath_demon) if _has_live_player() else 0.0
+				var sp_kills := int(run.player.sp_kills) if _has_live_player() else 0
+				var sp_active := bool(run.player.sp_active) if _has_live_player() else false
 				out.append({
 					"kind": "goal",
-					"title": "龙息觉醒 · 60 阈值",
-					"badge": "%.0f/60" % dragon_v if _has_live_player() else "判定",
-					"accent": C_DRAGON,
-					"tier": "龙脉",
-					"stats": [["当前龙息", "%.0f / 100" % dragon_v], ["觉醒阈值", "60"], ["主渠道", "奇遇抉择 / 闪避"]],
-					"perk_title": "十级自动觉醒条件",
-					"desc": "十级时若龙息 ≥ 60 且高于魔息，将自动觉醒龙族血脉；否则在龙魔未满 60 时保留手动二选一卡片。",
-					"footer": ["满蓄剑气命中3敌: +2", "无敌闪避: +1"],
-					"quote": "「克己蓄势，方见真龙。」",
-					"icon_cell": Vector2i(0, 4),
-				})
-				out.append({
-					"kind": "goal",
-					"title": "魔息觉醒 · 60 阈值",
-					"badge": "%.0f/60" % demon_v if _has_live_player() else "判定",
+					"title": "SP 化魔 · 20 杀积满",
+					"badge": ("化魔中" if sp_active else "%d/20" % sp_kills) if _has_live_player() else "判定",
 					"accent": C_DEMON,
 					"tier": "魔脉",
-					"stats": [["当前魔息", "%.0f / 100" % demon_v], ["觉醒阈值", "60"], ["主渠道", "献祭 / 影袭杀"]],
-					"perk_title": "十级自动觉醒条件",
-					"desc": "十级时若魔息 ≥ 60 且高于龙息，将自动堕入魔族血脉。事件中多选贪婪与破毁选项可快速积累魔息。",
-					"footer": ["血怒连杀: +2", "影袭斩杀: +3 · 破卵: +1"],
-					"quote": "「嗜血狂攻，不死不休。」",
+					"stats": [["所需击杀", "20 只"], ["变身时长", "30 秒"], ["附带状态", "自动血怒"]],
+					"perk_title": "杀满 20 只 · 按 SP 键化魔",
+					"desc": "每次击杀累计 1 点 SP，杀满 20 只后按 K / 右键 / 手机 SP 键化魔 30 秒；变身期间击杀不累计，结束后清空 SP 重新计数。",
+					"footer": ["血怒: 攻速 +50% · 命中回血", "血怒期间击杀: 不累计 SP"],
+					"quote": "「魔息已逝，血契唯凭杀数。」",
 					"icon_cell": Vector2i(1, 4),
 				})
 				out.append({
@@ -860,7 +828,7 @@ func _current_items() -> Array[Dictionary]:
 					"stats": [["通关余烬", "+%d" % int(Data.meta_settle().win_ember)], ["每日首胜", "+%d" % int(Data.meta_settle().daily_win_ember)], ["阵亡保留", "50%"]],
 					"perk_title": "余烬结算规则",
 					"desc": "每下一层获得 +5 余烬，击败首领 +20，打通一个副本 +60；即使中途刀折也会保留 50% 所得余烬。",
-					"footer": ["「余烬掌控」可再 +15%", "总计 10 个传承节点"],
+					"footer": ["「余烬掌控」可再 +15%", "龙族传承暂时下放"],
 					"quote": "「每一次折戟，都为下一刃蓄火。」",
 					"icon_cell": Vector2i(1, 7),
 				})
@@ -902,10 +870,10 @@ func _current_items() -> Array[Dictionary]:
 							"stats": [
 								["基础生命", "%.0f" % float(e.hp)],
 								["移动速度", "%.0f" % float(e.speed)],
-								["接触伤害", "%.2f" % float(e.damage)],
+								["接触伤害", "%.0f" % float(e.damage)],
 							],
 							"perk_title": "受击材质: %s · 经验 +%d" % [str(e.hit_material), int(e.xp)],
-							"desc": "每深入一层，敌人生命提升 +38%%、移动速度提升 +4.5%%、伤害提升 +12%%（最高 1.5 倍）。击退系数 %.2f。" % float(e.push_factor),
+							"desc": "每深入一层，敌人生命提升 +38%%、移动速度提升 +4.5%%、伤害提升 +12%%（伤害上限 %d 点）。击退系数 %.2f。" % [roundi(float(Data.enemy_scaling().get("damage_cap", 25.0))), float(e.push_factor)],
 							"footer": ["行为模组: %s" % str(e.ai), "体型半径: %.0fpx" % float(e.radius)],
 							"quote": "「幽暗所育之物，皆畏寒钢。」",
 							"icon_cell": Vector2i(4, 3),
@@ -927,13 +895,13 @@ func _current_items() -> Array[Dictionary]:
 							"accent": C_CYAN,
 							"tier": "抉择",
 							"stats": [
-								["选项 A · 龙", str(opts[0].fx) if opts.size() > 0 else "-"],
-								["选项 B · 魔", str(opts[1].fx) if opts.size() > 1 else "-"],
+								["选项 A", str(opts[0].fx) if opts.size() > 0 else "-"],
+								["选项 B", str(opts[1].fx) if opts.size() > 1 else "-"],
 								["触发位置", "奇遇房"],
 							],
-							"perk_title": "遇事抉择 · 塑形血脉",
+							"perk_title": "遇事抉择 · 旅途奇遇",
 							"desc": "%s\nA：%s\nB：%s" % [str(ev.desc), opt_a, opt_b],
-							"footer": ["十级觉醒前出现", "每层至多 1 间"],
+							"footer": ["每层至多 1 间", "不改变血脉"],
 							"quote": "「一念仁慈或贪婪，皆入血脉之中。」",
 							"icon_cell": Vector2i(2, 3),
 						})
@@ -1047,7 +1015,7 @@ func _item_entry(item_idx: int, owned_count: int) -> Dictionary:
 func _effective_max_hp() -> float:
 	if _has_live_player() and run != null:
 		return run.player.max_hp
-	return 3.0 + float(run.meta.level_of("G2")) if run != null else 3.0
+	return Run.PLAYER_HP_BASE + float(run.meta.level_of("G2")) * Run.HEART_POINTS if run != null else Run.PLAYER_HP_BASE
 
 
 func _theme_boss_label(idx: int) -> String:

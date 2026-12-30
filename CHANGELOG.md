@@ -1,5 +1,19 @@
 # 开发记录
 
+## 2026-12-30 合并 master（v2.05～v2.12）到卡牌分支，卡牌适配 100 血制与 SP 化魔
+
+- **原因**：`master` 已更新到 v2.12（100 血制、新刀光、取消剑气与龙族、SP 化魔），与卡牌分支在 5 个文件上冲突，推送后无法直接合入。
+- **冲突处理**：
+  - `Godot/run.gd`：`tick()` 末尾两边各加了一个参数，合并后顺序为 `sp_pressed`、`skill_pressed`；`Pickup` 保留两种卡牌拾取物。
+  - `Godot/Main.gd`：手机按键改用 SP 逻辑，保留 16:9 触点换算；技能槽、卡牌弹窗与新血条、SP 条都保留，去掉已取消的气息条。
+  - `Godot/pc_hub_ui.gd`：典籍页去掉奇遇，保留卡牌页；`Godot/data_registry.gd`：沿用抽出的 `_make_modifiers()`，生命上限默认封顶改为 334。
+- **卡牌适配（`Godot/data/cards.json`）**：「厚生」由生命上限 +1 改为 +34（封顶 334）；剑气已取消，「阔气」（剑气宽度 +10%）换成「久怒」（血怒时间 +12%），词条不再接受 `wave_width`。
+- **文档**：`README.md` 操作表的「蓄力剑气」改为「化魔（SP）」；`Godot/data/README.md` 更新词条可用属性。
+- **验证**（Godot 4.8）：
+  - 无界面通过 15 项：`soul_cards_test`（907 项）、`data_system_test`、`migration_smoke`、`hp_scale_test`、`spider_colossus_test`、`spider_reaper_test`、`spider_combat_test`、`town_ui_test`、`floor1_rules_test`、`attack_token_test`、`jux_blink_test`、`qi_collision_test`、`demon_rage_pursuit_test`、`cavern_layout_test`、`cavern_props_test`。
+  - 开窗口通过 5 项：`cavern_flow_test`、`demon_heavy_shop_test`、`spider_reaper_view_test`、`town_life_test`、`town_sky_test`；电脑与触屏布局、两招虚影 6 个朝向截图检查。
+  - 未通过 2 项：`treasure_smoke_test`（1 处）、`jux_phantom_test`（2 处），断言的都是已取消的蓄力；在未合并的 `master` 上失败相同，本次没有改。
+
 ## 2026-12-30 两张大卡改用「横剪」「冲锋」，释放时身上现出 Boss 虚影
 
 - **原因**：上一条里两张大卡的技能是占位。现在定为葬刀蛛的横剪、负岳蛛的冲锋，释放时像从异世界把那只 Boss 召来：只有出招的头和前爪现出实形，后面的身体用粒子过渡掉。
@@ -41,6 +55,110 @@
   - 无界面：新增 `soul_cards_test.gd` 892 项，失败 0；`data_system_test`、`migration_smoke`（商店件数断言改为带着大卡时多一张）、`town_ui_test`、`spider_reaper_test`、`spider_colossus_test`、`spider_combat_test`、`treasure_smoke_test`、`floor1_rules_test`、`attack_token_test`、`jux_blink_test`、`jux_phantom_test`、`qi_collision_test`、`demon_rage_pursuit_test`、`cavern_layout_test`、`cavern_props_test` 通过。
   - 开窗口：`cavern_flow_test`、`spider_reaper_view_test`、`demon_heavy_shop_test` 通过；电脑与 `--touch` 两种布局截图检查了技能槽、弹窗、结算页和卡牌页，按键 1 与带偏移的触点都能放出技能、点中插槽。
 - **待确认**：词条池、数值和掉率、升级方式、壁画与小故事都还没定；没有在真机上试过。
+## 2026-12-30 恢复普通形态第三下普攻「大劈」（不放剑气）+ 构建 v2.12（versionCode 113）
+
+- **第三下普攻回归**：`data/moves.json` 恢复第三段 `wave`（显示名「大劈」，31 帧 / 1.0333s，命中 f19–f22，伤害 32、范围 190° / 64px、击退 150、冷却 1.1s），普通形态连段恢复为「月斩 → 横抹 → 大劈」。
+- **仍然无剑气**：第三下只保留近战大劈判定与 `Regular_C` 动作，不发射剑气弹体；蓄力剑气、龙族普攻剑气、满蓄释放动画、幻影剑气均保持关闭。
+- **文案**：主城图鉴兵刃/凡刃预览/招式说明恢复三段连斩描述并注明大劈不放剑气。
+- **测试**：`data_system_test`、`migration_smoke` 通过，并校验第三下不产生剑气。
+- **构建**：版本号升至 `version/code=113`、`2.12`；APK `137,505,349 B`（md5 `7b1d014b0d98fe30e757236c7dda145c`，aapt2 确认 versionCode 113 / versionName 2.12）；EXE `250,948,408 B`（md5 `414a5efc620af5a3cfb4c2863e3c1f1e`，2.12.0.0，需同目录 Spine DLL）。
+
+## 2026-12-30 取消魔息龙息与剑气体系 / 龙族暂时下放 / 新增 SP 化魔系统 + 构建 v2.11（versionCode 112）
+
+- **取消魔息与龙息**：移除气息累计、60 阈值觉醒、事件加减气息与 HUD 气息条；奇遇选项改为生命等实际收益。
+- **取消剑气类技能**：普攻改为「月斩 → 横抹」两段；停用蓄力放剑气、龙族普攻剑气、满蓄释放动画与幻影复制剑气；旧存档飞行剑气不再恢复；下架霜纹符（剑气加宽），血怒符保留并继续生效。
+- **龙族暂时下放**：主城图鉴龙族预览卡、目标卡、传承页 D1~D4 隐藏并禁购，旧存档龙族读档回凡刃；魔族重击四连、影袭、M1~M4 保留。
+- **不再生成奇遇房**：副本生成阶段关闭 EVENT 房。
+- **SP 系统**：K / 右键 / 手机按钮改为 SP 键；血条下方新增 Seedream SP 槽（暗铁雕花框 + 血气填充）；击杀 20 只积满，按下化魔 30 秒并自动血怒（复用魔族觉醒横幅）；变身期间不累计，结束后清空重新计数；血怒符与 M2 可延长血怒时长。
+- **同步远端**：合并 GitHub `493256f`（蛛巢高物遮挡层石柱发黑/错位/遮挡提前失效修复）。
+- **构建**：版本升至 `version/code=112`、`2.11`；APK `137,505,349 B`（md5 `5a2ed34317485a3434bb3f5bb5aa282a`，aapt2 确认 versionCode 112 / versionName 2.11）；EXE `250,948,008 B`（md5 `4573882e39441b979c26e268344afc12`，2.11.0.0，需同目录 `libspine_godot.windows.template_release.x86_64.dll`）。
+
+## 2026-12-30 隐身烟雾轮廓改冷蓝反光描边（方案 A）+ 构建 v2.10（versionCode 111）
+
+- **隐身描边（`Godot/shaders/stealth_rim.gdshader`）**：旧版纯黑框（`#040306`、radius 1.6、α 0.95）改为方案 A 冷蓝反光细边：`rim_color=(0.62,0.85,1.0)`、radius 1.15px、α 0.58，另加 12 方向采样的淡外柔晕（`glow_alpha 0.20`、`glow_radius 3.0`）；仍只画人物外轮廓、不覆盖本体，隐身本体不透明度保持 20%。
+- **预留开关（`Godot/battlefield.gd`）**：新增 `stealth_body_opacity := 0.0`（>0 时覆盖隐身本体不透明度下限，A+C 方案用 0.38），当前保持 0.0。
+- **验证**：xvfb+opengl3 实机抓帧对比 现状 / A / A+C（下砸瞬间、烟雾扩散中、消散三个时段），确认 A 方案冷蓝细边在深色地砖与灰烟上轮廓清晰且无黑框。
+- **版本**：`export_presets.cfg` 升至 `version/code=111`、`version/name="2.10"`、Windows `2.10.0.0`。
+- **构建产物**：`apk/冷刃回廊.apk`（md5 `a816a70cd4a98c8f8602b61ebf13768d`，versionCode 111 / versionName 2.10）；`exe/冷刃回廊.exe`（md5 `70fa7328be5d04c9a82cb30cf6fd8103`，2.10.0.0，需与同目录 `libspine_godot.windows.template_release.x86_64.dll` 一起使用）。
+
+
+## 2026-12-30 普攻刀光第三代重做（双插槽真实挥砍逐帧挤出扇形拖尾）+ 游戏内刀光统一 + 构建 v2.09（versionCode 110）
+
+- **推翻旧刀光**：删除 `Godot/blade_trail_fx.gd`、`Godot/shaders/blade_trail.gdshader`（旧双插槽 40px 外扩/预采样整段弧表/月牙参数化体系）及 `armed_motion.gd` 中 Old Trail 插槽/缓存/采样函数；不再外扩剑尖。
+- **新刀光 `Godot/blade_slash_fx.gd` + `Godot/shaders/blade_slash.gdshader`**：
+  - 绑死 `hand_R/Moonlit` 武器本地双插槽：剑柄 `(0,0,0)`、剑尖 `(0,0.08536,-0.757)`（真实刀尖），3D 正交相机投影换算为游戏像素（`SIZE.x/CAMERA_SIZE`，减 `ANCHOR`）。
+  - 不改动作速度（原 30fps 逐帧踩点，无时间变速）；`ArmedMotion.sample_blade_arc()` 每帧在 `[上一帧动画时间 → 当前帧动画时间]` 按 1/4 动画帧细分采样真实插槽，`BladeSlashFx` 将「剑柄→剑尖」线段逐段挤出扇形网格（内缘=剑柄轨迹、外缘=剑尖轨迹），采样点固定在世界屏幕坐标，收招/中断后定格 0.14s 从起手端向刃端蚀刻淡出（最多保留 4 道）。
+  - 线条平滑：每帧对整条历史轨迹做 Chaikin 角切平滑 ×2（端点与当前刀线不动）；shader 用高斯柔带刃线（rim/rim_core/edge）+ 低频柔丝 + 外柔晕，内缘柔化透明。
+  - 图层：作为 `battlefield` 子节点绘制在战场 `_draw` 之上（主角之上、地板之上），无 `show_behind_parent`。
+- **游戏内刀光统一到新系统（`Godot/battlefield.gd`）**：普通三连（月斩/横抹/剑气）、魔族重击四连（`HEAVY_ACTIVE_RATIO = [0.7727,0.6667,0.8095,0.6071]`，沿用 `run.blade_tint()` 猩红/龙族金色调色）、「并列」幻影（独立 `_phantom_slash_fx`，青蓝色、整体不透明度 0.55）全部改由 `BladeSlashFx` 绘制；删除幻影的旧 `katana.draw_smear` 绘制；仅 `--classic-idle` 2D 回退保留旧程序化挥砍。
+- **测试与验证**：`data_system_test`、`migration_smoke`、`attack_token_test`、`jux_phantom_test` 通过；xvfb+opengl3 实机抓帧确认普通三连（含血脉调色）、魔族重击四连红扇面、八向连段正常，刀光位于主角上层。
+- **版本**：`export_presets.cfg` 升至 `version/code=110`、`version/name="2.09"`、Windows `2.09.0.0`。
+- **构建产物**：`apk/冷刃回廊.apk`（131 MiB，md5 `e7dece1a09bfbbc5e6a8df9c7572e126`，aapt2 确认 versionCode 110 / versionName 2.09，无 tools/tmp 残留）；`exe/冷刃回廊.exe`（239 MiB，md5 `a2e3aadebc06c442a373179eebee4cec`，版本资源 2.09.0.0，需与同目录 `libspine_godot.windows.template_release.x86_64.dll` 一起使用）。
+
+
+## 2026-12-29 普攻刀光重做：弧线平滑 + 起手缓入 + 大劈收招压缩 + 收招后 0.1s 留场 / 0.2s 流体消散 + 剑尖插槽前伸 40px + 构建 v2.08（versionCode 109）
+
+- **弧线平滑（`Godot/blade_trail_fx.gd`）**：绑骨后的刀光轨迹先做 3 点二项式平滑（权重 0.25/0.5/0.25，首尾不动），再按向心 Catmull-Rom（α=0.5）高密采样，并按累计弧长均匀重采样为 30 段；内外弧共享平滑中线和法线，解决绑骨后弧度不规则。
+- **起手不透明度缓入（`Godot/armed_motion.gd`）**：所有普攻（Regular_A/B/C 与 Heavy_A–D 共 7 个剪辑）统一使用 `pow(ramp, 2.2)`，起手 f0 为 0%、收招前 100%，收招帧起清空并归零；修复满蓄等非 ATTACK 分支未归零 `blade_trail_opacity` 的问题。
+- **第三击大劈收招缩短（`Godot/armed_motion.gd`、`Godot/data/moves.json`）**：`Regular_C` 的 f0–f22 不变，f23–f30 线性映射源 f24.375–f41（f30 即源末帧 f41）；招式时长 1.4s→1.0333s（31 帧），同步调整 `contact_start/contact_end/wave_release/cooldown`，源 GLB 剪辑仍 42 帧。
+- **收招刀光留场与流体消散（`Godot/blade_trail_fx.gd`、`Godot/shaders/blade_trail.gdshader`、`Godot/battlefield.gd`）**：取消旧版“冻结残影”，改为收招后最后一帧网格在场固定留 0.1 秒，随后 0.2 秒内由 `wipe` uniform 从起点拖尾向刃口呈流体擦除（沿弧噪声 + 下垂流纹 + 柔化前沿）；最多同时保留 4 道，不随角色移动。刀光改为每道独立 `MeshInstance2D` 子节点，修复 `_draw()` + `ArrayMesh.surface_set_material` 路径下冻结后 shader uniform 不更新的问题。
+- **刀光剑尖插槽前伸（`Godot/armed_motion.gd`）**：`BladeTipSocket` 由实际刀尖 `(0,0.085,-0.757)`（距刀柄约 44.6px）沿刀身方向前伸 40px 至 `(0,0.1612,-1.4361)`（距刀柄约 84.6px），新增 `CAMERA_SIZE=2.733333`、`TRAIL_TIP_EXTEND_PX=40.0` 换算；刀身长度不变，刀光外缘随采样末端外扩。
+- **测试与验证**：`tests/armed_combat_scene.gd` 的 `_check_clip_timing` 拆为源剪辑帧 `[14,17,42]` 与招式帧 `[14,17,31]`；`data_system_test`、`migration_smoke`、`attack_token_test`、`jux_phantom_test`（headless）与 `demon_heavy_shop_test`（xvfb+opengl3）此前回归通过。实机抓帧验证普攻三连 60fps 时间线（月斩→横抹→剑气）、八向连段、收招留场 0.1s/流体消散 0.2s 与剑尖前伸前后对比；xvfb+opengl3 抓帧渲染正常。
+- **版本**：`Godot/export_presets.cfg` 升至 `version/code=109`、`version/name="2.08"`、Windows `2.08.0.0`。
+- **构建产物**：
+  - `apk/冷刃回廊.apk`：137,234,597 B，md5 `13cb8861e55ee73768793216ab31630e`，`--export-debug "Android"`，aapt2 确认 versionCode 109 / versionName 2.08，仅 arm64-v8a，无 tools/tmp 残留，已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：250,680,120 B，md5 `a8d25ab1b29ab08c4d8ab121657b7ab6`，`--export-release "Windows Desktop"`，需与同目录 `libspine_godot.windows.template_release.x86_64.dll`（1.7 MB，md5 `65b966f1ba52782609fadaff546013f4`）一起使用，版本资源 2.08.0.0。
+
+## 2026-12-29 怪物总体伤害下降 50% + 构建 v2.07（versionCode 108）
+
+- **怪物输出统一减半（主角 100 血制与回复/吸血数值不变）**：`Godot/data/enemies.json` 基础伤害 14~34 → **7~17**（wisp/caster/corpse/splitter/五种小蜘蛛 8、charger/skeleton 13、mini 7、guardian/boss/岩甲/葬刀蛛/负岳蛛 17）；深度成长 +12%/层不变，`damage_cap` 50→**25**；燃烧 1.66→**0.83**/跳、中毒 2.0→**1.0**/跳；施法者子弹与 BOSS 弹幕固定伤害 8.0→**4.0**（`run.gd`）。招式内 `damage` 字段仍为 ×`enemy.damage` 的倍率，随基准自动减半。
+- **默认值与图鉴**：`data_registry.gd` 缺省敌人伤害 16→8、`damage_cap` 50→25；`pc_hub_ui.gd` 图鉴缺省上限与文案同步为 25。
+- **测试**：`hp_scale_test` 改为断言「100 血池 + 怪物 7~17 / 上限 25 / 血石 BOSS 17 / 固定弹道 4.0」；`spider_combat_test` 喷火预期按减半后伤害调整。`data_system_test`、`migration_smoke`、`spider_reaper_test`、`spider_colossus_test` 回归通过。
+- **版本**：`export_presets.cfg` 升至 `version/code=108`、`version/name="2.07"`、Windows `2.07.0.0`；已构建 APK / EXE / Spine DLL。
+
+
+## 2026-12-29 100 血制数值换算 + 透视烟雾动画替换 + 隐身黑框轮廓 + 构建 v2.06（versionCode 107）
+
+- **100 血制（`Godot/run.gd`、`data/*.json`、`data_registry.gd`）**：主角初始生命统一上调到 **100**（`PLAYER_HP_BASE=100`、`HEART_POINTS=34`、`PLAYER_HP_HARD_CAP=334`、`BLOOD_VIAL_HEAL=34`、`PLAYER_HP_SCALE=100/3`）；敌人基础伤害 14~34（wisp/caster/corpse/splitter 16、charger/skeleton 26、mini 14、guardian/boss/岩甲/葬刀蛛/负岳蛛 34），深度伤害上限 50，燃烧 1.66/跳、中毒 2.0/跳；血瓶/休息/下一层/坚盾每级/铁护心 +34（铁护心 cap 334），事件 ±34（负面下限 34）；血怒命中回血 3.0、自损 1.84/s 下限 4.0；吸血按 100/3 折算；默认敌人伤害 16、`damage_cap` 50、道具 `cap` 334。`pc_hub_ui` 图鉴上限文案同步为 50。
+- **崩溃存档迁移 v3（`run.gd`）**：`to_crash_save_dict` 的 `version` 2→3；`restore_from_crash_save` 对 v1（旧 3 格血制）按 100/3 一次换算 `player.hp/max_hp`、`enemies[].damage`、`bullets[].damage`，对 v2（50 血制）统一 ×2；迁移结果写回 `meta.crash_run` 并标 `version=3`，防止二次放大。`tests/data_system_test` 补 v1 与 v2 两条迁移断言。
+- **烟雾动画重制（24° HD-2D 透视）**：按蛛巢俯角重做 `assets/fx/smoke_seedream_sheet.png`（4×2、每格 96×96、8 帧、1.0 秒、帧时序 ticks `[2,4,4,4,4,4,4,4]`），灰色硬边像素烟团，贴地横向椭圆扩散并向上隆起；已替换进游戏并通过 xvfb 实机裂隙实拍验证。
+- **隐身黑框轮廓（`battlefield.gd` + `shaders/stealth_rim.gdshader`）**：新增 `StealthRim` 子节点与边缘描边 shader，主角隐身（20% 透明）时沿当前姿态（ArmedMotion / 蓄力序列 / 蓄力斩 / 2D 剑士）贴图外缘绘一圈黑色描边、不覆盖人物内部；非隐身与闪避消失期间隐藏。
+- **测试**：`hp_scale_test`（100 血制全套数值）、`data_system_test`（v1/v2 存档迁移）、`treasure_smoke_test`（烟雾贴图 + 隐身黑框轮廓）、`floor1_rules_test`（血瓶 +34）、`migration_smoke`（半心 17 伤害）、`spider_combat_test`（100 血池）、`spider_reaper_test`、`spider_colossus_test` 等 headless 回归通过；xvfb+OpenGL 实机截图核对 100/100 血条、新烟雾 8 帧动画与隐身黑框轮廓。
+- **版本**：`export_presets.cfg` 升至 `version/code=107`、`version/name="2.06"`、Windows `file_version/product_version="2.06.0.0"`。
+
+
+## 2026-12-29 主角 50 血制数值换算 + 暗黑奇幻雕花血条 UI 接入 + 构建 v2.05（versionCode 106）
+
+- **50 血制口径（`Godot/run.gd`）**：主角初始生命由旧 3 格改为 **50 点**（`PLAYER_HP_BASE=50`、`HEART_POINTS=17`，1 旧格≈17 点、`PLAYER_HP_HARD_CAP=167`、换算倍率 `PLAYER_HP_SCALE=50/3`）。
+  - **敌人基础伤害**（`Godot/data/enemies.json`）：旧 0.4~1.0 → 7~17（wisp/charger 8/13、caster/corpse/splitter 8、mini 7、skeleton 13、guardian/boss/岩甲/葬刀蛛/负岳蛛 17、五种小蜘蛛 8/17），深度成长 +12%/层不变，`damage_cap` 1.5→25.0；招式里的 `damage`（喷火 0.16、毒液 0.8、葬刀蛛/负岳蛛各段 0.25~1.5 等）仍是 ×`enemy.damage` 的倍率不换算；施法者子弹与 BOSS 弹幕由固定 0.5 → 8.0。燃烧 0.05→0.83/跳（0.5s）、中毒 0.06→1.0/跳（0.8s）。
+  - **血石地窟通用 BOSS 近战**（`run.gd` 进 BOSS 房处）：原先硬编码 `boss.damage = 1.0` 覆盖，改取数据表基准 `Data.enemy(BOSS).damage`（17 点、不吃层数成长），接触 17 / 砸地 19.6~23 点。
+  - **回复类**：血瓶 / 休息点 / 下一层 / 铁护心 均 +17（铁护心 cap 167 并回满）；局外「坚盾」每级 +17；奇遇事件 HP ±17（负面事件下限 17）。
+  - **血怒**：命中回血 0.09→1.5；每秒自损 0.055→0.92，血量下限 0.12→2.0。
+  - **吸血**：吸血指环 +5% 按 50 血制折算（`damage × lifesteal × PLAYER_HP_SCALE`），保持旧 3 格血制下的回血占比。
+  - **默认值**（`Godot/data_registry.gd`、`run.gd`）：敌人缺省伤害 8.0、`damage_cap` 缺省 25.0、道具修饰符 `cap` 缺省 167.0，`add_cap_heal` 在 cap≤0 时回退 167。
+  - **崩溃存档 v1→v2**（`run.gd`）：`version` 1→2；读取 v1 存档时把主角 `hp/max_hp`、`enemies[].damage`、`bullets[].damage` 按 50/3 四舍五入迁移（玩家剑气 `waves` 不换算），迁移结果标 `version=2` 并回写内存缓存，避免同一快照二次迁移；迁移后 hp≤0 清档回新鲜开局。
+- **血条 UI 接入**（Seedream 5.5 生成素材）：新增 `Godot/assets/ui/hp_bar_frame.png`（1024×171 暗黑奇幻金属荆棘雕花框）与 `hp_bar_fill.png`（1024×128 血色流光填充）；`Godot/Main.gd` 新增 `_draw_player_hp_bar()`：血条面板加宽为 60,18,300×44，框体画在 (102,23,222×37)，按槽位归一化 `(0.0802,0.2992,0.8393,0.4705)` 裁切填充贴图，`hp/max_hp` 比例实时裁切、空血不画填充，数字「当前/上限」压在槽内右侧（浅色字 + 深色阴影描边），显示取整 `ceil(hp-0.001)`；「生命」标签、龙息条位置不变。PC hub 敌人图鉴「接触伤害」改整数显示、描述由旧「最高 1.5 倍」改为「伤害上限 25 点」。
+- **测试**：新增 `Godot/tests/hp_scale_test.gd`（50 血池/坚盾 2 级 84、16 种敌人伤害 7~17、深度成长 8.96 与封顶 25、血石第 3 层通用 BOSS 近战 17、wisp 接触实测扣 8、吸血 16×5%×50/3、血怒 0.92/s 与 2.0 下限、事件 ±17、铁护心 50→67 与 150→167 回满）；同步更新 `data_system_test`（50/50、吸血折算断言）、`migration_smoke`（`hurt_player(8.5)` → 41.5 血）、`spider_combat_test`（50.0）、`floor1_rules_test`（血瓶 +17）、`spider_reaper_test`（迷宫用例血池 3.0→50.0、归一化用例补注释）。
+- **审核（子 Agent 只读审核 → 修复 → 复审 PASS）**：首轮发现 1 major（血石通用 BOSS 1.0 漏改）+ 5 minor（hub 文案 1.5 倍残留、葬刀蛛测试旧血池、迁移未回写缓存、缺数值回归断言、CHANGELOG），修复后复审 PASS；报告见 `/home/user/Doubao/chats/38461835732423170/hp_audit_report.md`。
+- **验证**：headless 回归 `hp_scale_test`、`data_system_test`、`migration_smoke`、`floor1_rules_test`、`spider_reaper_test`（166 项 0 失败）、`spider_combat_test`、`spider_colossus_test`（1400 项 0 失败）、`attack_token_test`、`jux_blink_test`、`jux_phantom_test`、`treasure_smoke_test`、`qi_collision_test`、`cavern_layout_test`、`cavern_props_test`、`town_ui_test` 全部通过；xvfb + OpenGL 实机 HUD 截图核对 50/50、26/50、7/50、0/50、67/67、167/167 六种状态（`/home/user/Doubao/chats/38461835732423170/hp_bar_ingame_check.png`）。
+- **版本**：`export_presets.cfg` 升至 `version/code=106`、`version/name="2.05"`、Windows `file_version/product_version="2.05.0.0"`。
+- **构建 v2.05**：
+  - `apk/冷刃回廊.apk`：137,213,808 B，md5 `2f96c169c126d76384e4fd3c353a63dd`，`--export-debug "Android"`，aapt2 确认 versionCode 106 / versionName 2.05，含 `hp_bar_frame.png / hp_bar_fill.png` 导入资源，仅 arm64-v8a，无 tools/tmp 残留。
+  - `exe/冷刃回廊.exe`：250,669,824 B，md5 `d04826a358a2e7ece50dbd9b86fec625`，`--export-release "Windows Desktop"`，需与同目录 `libspine_godot.windows.template_release.x86_64.dll` 一起使用，版本资源 2.05.0.0。
+
+## 2026-12-29 合并 GitHub 新内容（负岳蛛 / 第三层守关 / 新像素画法 / 母蛛隐身修复）并重新构建（v2.04，versionCode 105）
+
+- **合并远端 `c26ca97`（PR #18，Maxiia）**：带入重型 Boss 负岳蛛及第三层守关、两只 Boss 与主角的新像素画法、母蛛待机/走路隐身修复（`COVER_ONLY` 避免遮挡裁边）、葬刀蛛规则与普攻场景测试修复；仅 `CHANGELOG.md` 有文本冲突，已保留双方全部条目。
+- **回归**：`qi_collision_test`、`floor1_rules_test`、`data_system_test`、`migration_smoke`、`attack_token_test`、`cavern_layout_test`、`spider_colossus_test`（1400 项 0 失败）、`spider_reaper_test`（166 项 0 失败）全部通过；v2.03 的龙族穿透剑气 X 光剪影在合并后保留。
+- **版本**：`export_presets.cfg` 升至 `version/code=105`、`version/name="2.04"`、Windows `file_version/product_version="2.04.0.0"`。
+
+
+## 2026-12-29 龙族穿透剑气被高物遮挡时显示 X 光白色半透明剪影（v2.03，versionCode 104）
+
+- **剑气 X 光（`Godot/battlefield.gd`）**：复用现有 `_xray` 层与 `xray.gdshader`（白色半透明 0.55）。`_refresh_over` 在检测敌人之余，遍历 `run.waves`：`wave.pierce` 为真且 `cavern.covers(wave.pos, radius * 1.2)` 有遮挡时显示 `_xray`；新增 `_qi_xray_covered(wave)` 与发光槽 `cover_cut` 共用同一遮挡判定，`_draw_qi_xray(on)` 在被高物挡住的位置用与发光槽同一格贴图、同一像素矩形、同一 `fade` 再画一遍，由 `xray.gdshader` 仅保留 `cover_tex` 盖住的像素并输出白色半透明剪影。普通不穿透剑气、小怪 X 光与主角遮挡逻辑不变；残辉/消散同样跟随 `fade` 淡出。
+- **测试**：`qi_collision_test`、`floor1_rules_test` 通过；xvfb + OpenGL 实机截图确认龙族剑气飞到高物（石墙/柱子）后，被挡住部分显示为白色半透明月牙剪影、位置与贴图重合。
+- **版本**：`export_presets.cfg` 升至 `version/code=104`、`version/name="2.03"`、Windows `file_version/product_version="2.03.0.0"`。
+
 
 ## 2026-12-29 修复蛛巢高物遮挡层发黑、比例错位与柱顶提前失效
 

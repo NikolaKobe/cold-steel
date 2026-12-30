@@ -483,6 +483,11 @@ func _test_main_scene() -> void:
 	_check(game.run.player.stealth_time > 0.0, "Main run should reach stealth state at f13")
 	_check(game.run.player.smoke_time < 0.0, "Main run should exit Smoke_Slam at the slam frame (no recovery)")
 	_check(absf(game.battlefield._player_tint().a - 0.2) < 0.001, "Battlefield tint should be 20%% during stealth")
+	# 隐身时人物应有黑色轮廓层（StealthRim），且使用当前渲染帧贴图
+	game.battlefield._sync_stealth_rim(game.run.player.pos)
+	_check(game.battlefield.stealth_rim.visible and game.battlefield.stealth_rim.tex != null
+		and game.battlefield.stealth_rim.src.has_area() and game.battlefield.stealth_rim.material != null,
+		"Stealth must show a black outline rim around the player's current pose")
 	# 推进到 5 秒隐身窗口结束（约 300 tick）后恢复 100% 不透明
 	var stealth_ticks := 0
 	while game.run.player.stealth_time > 0.0 and stealth_ticks < 400:

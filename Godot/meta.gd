@@ -334,6 +334,8 @@ func next_cost(id: String) -> int:
 	return int(def.costs[lv]) if lv < def.costs.size() else -1
 
 func can_buy(id: String) -> bool:
+	if bool(Data.meta_node(id).get("disabled", false)):
+		return false
 	var cost := next_cost(id)
 	if cost < 0:
 		return false

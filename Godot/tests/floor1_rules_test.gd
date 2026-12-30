@@ -52,7 +52,7 @@ func _initialize() -> void:
 				_check(d.next_boss_room() == -1, "进过 Boss 房后不再提前标红")
 				nb += 1
 	_check(vial_seen > 0, "商店刷新池应能刷出血瓶（%d / %d 格）" % [vial_seen, slots])
-	# 血瓶购买：2/3 血 + 20 金 → 买下 3/3 血、12 金、商品消耗；满血不提示、不能买
+	# 血瓶购买：80/100 血 + 20 金 → 买下满血 100/100、12 金、商品消耗；满血不提示、不能买
 	var run2 = Run.new()
 	run2.meta.persist = false
 	run2.start(3, 1)
@@ -60,14 +60,14 @@ func _initialize() -> void:
 	var room = run2.dungeon.rooms[run2.dungeon.index]
 	room.pickups.clear()
 	run2.mode = Run.Mode.PLAY
-	run2.player.hp = 2.0
+	run2.player.hp = 80.0
 	run2.player.coins = 20
 	var at: Vector2 = run2.player.pos + Vector2(20, 0)
 	run2._add_pickup(DataRegistry.item_index(Run.BLOOD_VIAL), at, 8)
 	_check(not run2.nearby_shop_pickup().is_empty(), "受伤时血瓶应可购买")
 	run2._update_pickups(true)
-	_check(is_equal_approx(run2.player.hp, 3.0) and run2.player.coins == 12 and room.pickups.is_empty(),
-		"买血瓶应回 1 血、扣 8 金并消耗商品（hp %.1f coins %d）" % [run2.player.hp, run2.player.coins])
+	_check(is_equal_approx(run2.player.hp, 100.0) and run2.player.coins == 12 and room.pickups.is_empty(),
+		"买血瓶应回 34 血并封顶、扣 8 金并消耗商品（hp %.1f coins %d）" % [run2.player.hp, run2.player.coins])
 	run2._add_pickup(DataRegistry.item_index(Run.BLOOD_VIAL), at, 8)
 	_check(run2.nearby_shop_pickup().is_empty(), "满血时血瓶不弹购买提示")
 	run2._update_pickups(true)

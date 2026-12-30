@@ -48,7 +48,7 @@ func _fight_room(run: Run) -> void:
 func _tick(run: Run, times := 1, skill := -1) -> void:
 	for i in times:
 		run.tick(DT, Vector2.ZERO, run.player.pos + Vector2.RIGHT * 100.0, false, false, false, false, false, 0,
-			false, false, false, false, skill if i == 0 else -1)
+			false, false, false, false, false, skill if i == 0 else -1)
 
 
 func _enemy(run: Run, id: String, offset: Vector2):

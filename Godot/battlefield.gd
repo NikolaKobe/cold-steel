@@ -6,6 +6,7 @@ const Run = preload("res://run.gd")
 const ArmedMotion = preload("res://armed_motion.gd")
 const SideRun = preload("res://side_run.gd")
 const KatanaRig = preload("res://katana_rig.gd")
+const BladeSlashFx = preload("res://blade_slash_fx.gd")
 const CombatFeedback = preload("res://combat_feedback.gd")
 const SoulCards = preload("res://soul_cards.gd")
 const CardArt = preload("res://card_art.gd")
@@ -104,7 +105,7 @@ const SMOKE_PUFFS: Array[Texture2D] = [
 	preload("res://assets/fx/smoke_puff_1.png"),
 	preload("res://assets/fx/smoke_puff_2.png"),
 ]
-# Seedream 灰色像素烟雾动画：4×2 精灵图，每格 96×96，8 帧硬边不透明中性灰，30fps 下各帧持续 tick = [2,4,4,4,4,4,4,4]（共 1.0 秒）
+# 烟雾动画（24° HD-2D 俯视透视重制）：4×2 精灵图，每格 96×96，8 帧灰色硬边像素烟团，30fps 下各帧持续 tick = [2,4,4,4,4,4,4,4]（共 1.0 秒）
 const SMOKE_FX_SHEET := preload("res://assets/fx/smoke_seedream_sheet.png")
 const SMOKE_FX_CELL := 96
 const SMOKE_FX_COLS := 4
@@ -185,6 +186,10 @@ var open_doors := false
 const MAX_MESSAGES := 20
 var messages: Array[Dictionary] = []
 var katana := KatanaRig.new()
+var _blade_slash_fx: BladeSlashFx
+var _phantom_slash_fx: BladeSlashFx
+var stealth_rim: StealthRim = StealthRim.new()
+var stealth_body_opacity := 0.0      ## >0 时覆盖隐身本体不透明度下限（A+C 方案用 0.38；0=沿用宝物数据 0.2）
 var walk_distance := 0.0
 var walking := false
 var charge_slash_playing := false
@@ -226,6 +231,16 @@ var _qi_back_slots: Array = []       ## 后层发光槽：飞得比主角远时�
 var _qi_front_slots: Array = []      ## 前层发光槽：画在角色之上、高物遮挡层（_over）之下
 var _qi_cover_tex: Texture2D
 var _qi_fx: Node2D                     ## 撞墙消散时飞散的碎光（加色）
+
+
+## 隐身烟雾的黑色描边层：用边缘 shader 只画人物轮廓外的一圈黑框，人物本体仍是 20% 透明
+class StealthRim extends Node2D:
+	var tex: Texture2D
+	var src := Rect2()
+	var dest := Rect2()
+	func _draw() -> void:
+		if tex != null:
+			draw_texture_rect_region(tex, dest, src)
 
 
 class QiDraw extends Node2D:
@@ -277,6 +292,16 @@ func _ready() -> void:
 	add_child(background)
 	background.draw.connect(_draw_room)
 	add_child(katana)
+	_blade_slash_fx = BladeSlashFx.new()
+	add_child(_blade_slash_fx)
+	_phantom_slash_fx = BladeSlashFx.new()
+	add_child(_phantom_slash_fx)
+	var stealth_mat := ShaderMaterial.new()
+	stealth_mat.shader = preload("res://shaders/stealth_rim.gdshader")
+	stealth_rim.material = stealth_mat
+	stealth_rim.texture_filter = TEXTURE_FILTER_NEAREST
+	stealth_rim.visible = false
+	add_child(stealth_rim)
 	# Rasterize the rig at the source pixel scale, then upscale like the frame atlas.
 	side_run_view.size = Vector2i(72, 44)
 	side_run_view.transparent_bg = true
@@ -506,6 +531,12 @@ func _refresh_over() -> void:
 		if (enemy.hp > 0.0 or enemy.death > 0.0) and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
 			xray = true
 			break
+	# 龙族穿透剑气飞到高物后面时，同样把被挡住的部分画成白色半透明剪影（X 光层）
+	if not xray:
+		for wave: Run.Shot in run.waves:
+			if _qi_xray_covered(wave):
+				xray = true
+				break
 	_xray.visible = xray
 	if xray:
 		_xray.queue_redraw()
@@ -560,6 +591,33 @@ func _draw_xray() -> void:
 			continue
 		_draw_enemy_xray(on, enemy)
 	on.draw_set_transform_matrix(Transform2D.IDENTITY)
+	_draw_qi_xray(on)
+
+
+## 龙族穿透剑气是否被高物挡住（与发光槽的 cover_cut 判定完全一致）
+func _qi_xray_covered(wave: Run.Shot) -> bool:
+	if cavern == null or not wave.pierce:
+		return false
+	var m := _wave_metrics(wave)
+	if m.is_empty():
+		return false
+	return cavern.covers(wave.pos, float(m.radius) * 1.2)
+
+
+## 穿透剑气的 X 光剪影：与发光槽同一格贴图、同一矩形，交给 _xray 的 xray.gdshader 只保留被高物盖住的像素并输出白色半透明
+func _draw_qi_xray(on: CanvasItem) -> void:
+	for wave: Run.Shot in run.waves:
+		if not wave.pierce:
+			continue
+		var st := _qi_wave_state(wave)
+		if st.is_empty() or float(st.cut) <= 0.0:
+			continue
+		var sheet := _qi3_sheet(run.player.branch, int(st.di))
+		if sheet == null:
+			continue
+		var ss: float = st.px_size
+		var region := Rect2(st.cell_origin * QI3_SHEET_SIZE, Vector2(QI3_CELL, QI3_CELL))
+		on.draw_texture_rect_region(sheet, Rect2(st.origin, Vector2(ss, ss)), region, Color(1.0, 1.0, 1.0, float(st.fade)))
 
 
 func _draw_enemy_xray(on: CanvasItem, enemy: Run.Enemy) -> void:
@@ -626,6 +684,10 @@ func refresh(dt: float) -> void:
 	if run.dungeon.rooms.is_empty():
 		drop_cavern()
 		_update_qi_layers()
+		if _blade_slash_fx != null:
+			_blade_slash_fx.cancel_all()
+		if _phantom_slash_fx != null:
+			_phantom_slash_fx.cancel_all()
 		return
 	_sync_cavern(dt)
 	_update_qi_layers()
@@ -646,6 +708,7 @@ func refresh(dt: float) -> void:
 				messages.remove_at(i)
 	_update_charge_slash(dt)
 	_refresh_armed_motion(dt)
+	_sync_blade_slash_fx(dt)
 	_refresh_skeletons(dt)
 	_refresh_side_run()
 	queue_redraw()
@@ -1500,12 +1563,7 @@ func _draw_phantom() -> void:
 		draw_colored_polygon(PackedVector2Array([
 			shead + sperp * 0.5, swaist + sperp * sbulge * 0.40, stail,
 			swaist - sperp * sbulge * 0.40, shead - sperp * 0.5]), Color(0.62, 0.94, 1.0, 0.62 * st * op))
-	# 幻影自己的青色刀光（动作与主角 0.5 秒前完全同步）
-	var gp: float = run.phantom_progress
-	if run.phantom_swing.active and gp > 0.10 and gp < 0.62 and phantom_motion != null and phantom_motion.ready_to_draw:
-		katana.draw_smear(self, run.phantom_swing.move, run.phantom_swing.angle,
-			0.0 if run.phantom_swing.direction < 0 else 1.0, gp,
-			Color(0.38, 0.84, 1.0, 0.95 * op), func(_t: float) -> Vector2: return pos.round())
+	# 幻影的青色刀光改由 _phantom_slash_fx（与主角同一套双插槽扇形拖尾）绘制
 	var boost := 0.18 * pulse
 	if phantom_charge_breath:
 		# 最新蓄力序列：与主角同一张 swordsman-charge-breath.png、同一锚点/朝向/帧号
@@ -1529,8 +1587,117 @@ func _draw_phantom() -> void:
 	else:
 		_draw_swordsman(pos, _facing_row(run.phantom_facing.angle()), 0, Color(0.52, 0.88, 1.0, 0.60 * op))
 
+
+# ===== 剑柄/剑尖双插槽刀光（真实挥砍轨迹采样 + expo 扇形涂抹 + 月牙网格 shader） =====
+func _player_draw_base(foot: Vector2) -> Transform2D:
+	if cavern == null:
+		return Transform2D.IDENTITY
+	var k := _near(foot)
+	return Transform2D(0.0, Vector2(k, k), 0.0, to_screen(foot) - position - foot * k)
+
+func _blade_slash_palette() -> Array[Color]:
+	var move: int = run.swing.move
+	var tint_override: Color = run.blade_tint()
+	var bright := Color(1.0, 0.995, 0.97)
+	var middle := Color(0.80, 0.94, 0.97)
+	var dim := Color(0.52, 0.70, 0.86)
+	if move == 2 and tint_override.a <= 0.0:
+		bright = Color(0.96, 1.0, 0.96)
+		middle = Color(0.70, 0.90, 0.80)
+		dim = Color(0.44, 0.70, 0.62)
+	if tint_override.a > 0.0:
+		bright = Color(tint_override.r, tint_override.g, tint_override.b).lightened(0.35)
+		middle = Color(tint_override.r, tint_override.g, tint_override.b)
+		dim = Color(tint_override.r, tint_override.g, tint_override.b).darkened(0.28)
+	return [bright, middle, dim]
+
+## 刀光按地图 24° 俯角透视直接投影：世界/地图像素 → 画面局部坐标（与 to_screen 同一套洞穴透视）
+func _project_slash_point(world: Vector2) -> Vector2:
+	return to_screen(world) - position
+
+## 刀光：绑死剑柄 / 剑尖（实际刀尖，不外扩）双骨骼插槽，按原速动画逐帧细分采样真实插槽、
+## 沿真实挥砍斜面挤出扇形拖尾；普通三连、魔族重击四连、「并列」幻影统一走这一套（BladeSlashFx）。
+## 收招 / 中断后定格并 0.14s 蚀刻淡出。2D 经典回退（--classic-idle）仍保留旧程序化挥砍。
+var _slash_sample_serial := -1
+var _slash_sample_time := 0.0
+var _phantom_slash_serial := -1
+var _phantom_slash_time := 0.0
+
+func _blade_slash_ratio(move: int, branch: int) -> float:
+	if branch == Run.BRANCH_DEMON:
+		if move >= 0 and move < BladeSlashFx.HEAVY_ACTIVE_RATIO.size():
+			return float(BladeSlashFx.HEAVY_ACTIVE_RATIO[move])
+		return -1.0
+	if move >= 0 and move < BladeSlashFx.ACTIVE_RATIO.size():
+		return float(BladeSlashFx.ACTIVE_RATIO[move])
+	return -1.0
+
+func _phantom_slash_palette() -> Array:
+	# 前三项为配色，第四项为整体不透明度（幻影减半）
+	return [Color(0.70, 0.93, 1.0), Color(0.38, 0.84, 1.0), Color(0.24, 0.56, 0.74), 0.55]
+
+func _sync_blade_slash_fx(dt: float) -> void:
+	if _blade_slash_fx == null:
+		return
+	var player := run.player
+	var sw := run.swing
+	var screen_pos: Vector2 = to_screen(player.pos) - position
+	var hero_ok: bool = run.mode == Run.Mode.PLAY and player.hp > 0.0 and player.blink <= 0.0 \
+		and not (player.held and reapers.showing())
+	var hero_active := false
+	var hero_move: int = int(sw.move)
+	var new_samples: Array = []
+	if hero_ok and sw.active and not sw.charged:
+		var ratio: float = _blade_slash_ratio(hero_move, int(player.branch))
+		if ratio > 0.0:
+			var window_secs: float = ratio * float(run.move_data(hero_move).duration)
+			hero_active = float(sw.elapsed) < window_secs
+	if hero_ok and hero_active:
+		if armed_motion != null and armed_motion.ready_to_draw:
+			var cur_t: float = armed_motion.blade_pose_time
+			if run._hero_swing_serial != _slash_sample_serial:
+				_slash_sample_serial = run._hero_swing_serial
+				_slash_sample_time = cur_t
+				new_samples = armed_motion.sample_blade_arc(0.0, cur_t)
+			elif cur_t > _slash_sample_time + 0.0005:
+				new_samples = armed_motion.sample_blade_arc(_slash_sample_time, cur_t)
+				_slash_sample_time = cur_t
+		_blade_slash_fx.update(dt, true, run._hero_swing_serial, hero_move, screen_pos, new_samples, _blade_slash_palette())
+	else:
+		_slash_sample_serial = -1
+		_blade_slash_fx.update(dt, false, 0, -1, screen_pos, [], [])
+
+	# 「并列」幻影：青蓝色，动作与主角 0.5 秒前同步
+	if _phantom_slash_fx == null:
+		return
+	var psw = run.phantom_swing
+	var p_ok: bool = run.mode == Run.Mode.PLAY and player.hp > 0.0 and run.phantom_active and not run.phantom_hidden \
+		and phantom_motion != null and phantom_motion.ready_to_draw
+	var phantom_active := false
+	var phantom_move: int = int(psw.move)
+	var phantom_pos: Vector2 = to_screen(run.phantom_pos) - position
+	var p_samples: Array = []
+	if p_ok and psw.active and not psw.charged and run.phantom_progress >= 0.0:
+		var pra: float = _blade_slash_ratio(phantom_move, int(player.branch))
+		if pra > 0.0 and float(run.phantom_progress) < pra:
+			phantom_active = true
+	if p_ok and phantom_active:
+		var p_t: float = phantom_motion.blade_pose_time
+		if run._phantom_swing_serial != _phantom_slash_serial:
+			_phantom_slash_serial = run._phantom_swing_serial
+			_phantom_slash_time = p_t
+			p_samples = phantom_motion.sample_blade_arc(0.0, p_t)
+		elif p_t > _phantom_slash_time + 0.0005:
+			p_samples = phantom_motion.sample_blade_arc(_phantom_slash_time, p_t)
+			_phantom_slash_time = p_t
+		_phantom_slash_fx.update(dt, true, run._phantom_swing_serial, phantom_move, phantom_pos, p_samples, _phantom_slash_palette())
+	else:
+		_phantom_slash_serial = -1
+		_phantom_slash_fx.update(dt, false, 0, -1, phantom_pos, [], [])
+
 func _draw_player() -> void:
 	var player := run.player
+	stealth_rim.visible = false
 	if player.held and reapers.showing():       # 钉在镰爪上：由那副骨架画，见 ReaperTroop
 		return
 	# 判定圆心 pos 已经跟着前踏前移（run.charge_lunge_offset）；影子、拖尾、速度线都按 pos 画，跟着人一起走。
@@ -1556,6 +1723,8 @@ func _draw_player() -> void:
 			Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), false, defeat_tint)
 		return
 	var invisible: bool = player.stealth_time > 0.0
+	if invisible:
+		_sync_stealth_rim(pos)
 	if cavern == null:                          # 蛛巢里是真投影，见 _draw_player_shade
 		draw_ellipse_shadow(pos + Vector2(0, 3), 14, 0.7 * (run.smoke_opacity() if invisible else 1.0))
 	var trail: Array[Vector2] = run.player.dash_trail
@@ -1588,11 +1757,6 @@ func _draw_player() -> void:
 	if player.invulnerable > 0.0 and not invisible and int(player.invulnerable * 20) % 2 == 0:
 		draw_arc(pos, 17, 0, TAU, 24, Color("#da7377"), 2, true)
 	if armed_motion != null and armed_motion.ready_to_draw:
-		if _show_attack_pose() and not _show_charge_slash():
-			# 普攻三连的刀光窗口按 UAL2 动作重新对齐；满蓄剑气改用居合斩像素序列自带刀光
-			var progress := run.swing_progress()
-			katana.draw_smear(self, run.swing.move, run.swing.angle, 1.0,
-				progress, run.blade_tint(), _attack_grip_at.bind(pos.round()))
 		if _show_charge_breath():
 			# 新蓄力序列（下蹲压低成低弓步）根骨原地不动，直接画在判定圆心 pos
 			_draw_charge_breath(pos)
@@ -1722,8 +1886,10 @@ func _draw_attack(pos: Vector2, direction: int, frame: int, tint: Color) -> void
 
 func _player_tint() -> Color:
 	var player := run.player
-	# 隐身烟雾生效期间，主角本体（含奔跑 / 蓄力 / 居合斩等所有像素序列）不透明度降到 20%
-	var ghost := run.smoke_opacity() if player.stealth_time > 0.0 else 1.0
+	# 隐身烟雾生效期间，主角本体（含奔跑 / 蓄力 / 居合斩等所有像素序列）不透明度降到 20%（可选下限覆盖）
+	var ghost: float = 1.0
+	if player.stealth_time > 0.0:
+		ghost = maxf(run.smoke_opacity(), stealth_body_opacity)
 	# 攻击动作期间受击用 hit_flash；普通受击动画（Hurt）复用同一套淡白高频闪烁，不再红染
 	var flash := player.hit_flash
 	if flash <= 0.0 and player.hurt > 0.0:
@@ -1817,6 +1983,60 @@ func _draw_blink_afterimage() -> void:
 		var facing := _facing_row(run._screen_angle(player.afterimage_pos, player.afterimage_pos + player.blink_dir))
 		var tint := Color(1.0, 0.42, 0.46, (0.55 + 0.45 * flash) * fade)
 		_draw_swordsman(player.afterimage_pos, facing, 0, tint)
+
+## 隐身时给人物套一圈黑色轮廓：按当前渲染姿态（ArmedMotion / 蓄力序列 / 蓄力斩 / 2D 剑士）取同一贴图与同一锚点，
+## 交给 StealthRim 的边缘 shader 只画轮廓外的黑框，不遮挡 20% 透明的本体。
+func _sync_stealth_rim(pos: Vector2) -> void:
+	var tex: Texture2D = null
+	var src := Rect2()
+	var dest := Rect2()
+	var xf := _base
+	if armed_motion != null and armed_motion.ready_to_draw:
+		if _show_charge_breath():
+			var frame := _charge_breath_frame()
+			var row := _facing_row(run.player.aim) * CHARGE_BREATH_ROWS_PER_DIR + floori(frame / float(CHARGE_BREATH_COLUMNS))
+			tex = CHARGE_BREATH_SHEET
+			src = Rect2(Vector2(frame % CHARGE_BREATH_COLUMNS, row) * CHARGE_BREATH_CELL, Vector2.ONE * CHARGE_BREATH_CELL)
+			dest = Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE)
+		elif _show_charge_slash():
+			var frame := _charge_slash_frame()
+			var row := charge_slash_row * CHARGE_SLASH_ROWS_PER_DIR + floori(frame / float(CHARGE_SLASH_COLUMNS))
+			tex = CHARGE_SLASH_SHEET
+			src = Rect2(Vector2(frame % CHARGE_SLASH_COLUMNS, row) * CHARGE_SLASH_CELL, Vector2.ONE * CHARGE_SLASH_CELL)
+			dest = Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE)
+		else:
+			tex = armed_motion.pixel_view.get_texture()
+			src = Rect2(Vector2.ZERO, Vector2(tex.get_size()))
+			dest = Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE)
+	elif side_run_active:
+		var mirror := -1.0 if _player_direction() == 4 else 1.0
+		var center := pos.round()
+		tex = side_run_view.get_texture()
+		src = Rect2(Vector2.ZERO, Vector2(side_run_view.size))
+		dest = Rect2(-side_run.position * 2.0, Vector2(side_run_view.size) * 2.0)
+		xf = _base * Transform2D(0.0, Vector2(mirror, 1.0), 0.0, center)
+	else:
+		var direction := _player_direction()
+		var frame := _swordsman_frame()
+		if _show_attack_pose() and frame == 6:
+			tex = KatanaRig.STRIKE
+			src = Rect2(0, direction * SWORDSMAN_CELL, SWORDSMAN_CELL, SWORDSMAN_CELL)
+		else:
+			var is_walk := frame >= 1 and frame <= 4
+			tex = SWORDSMAN_WALK if is_walk else SWORDSMAN
+			var col := _walk_frame() if is_walk else frame
+			src = Rect2(Vector2(col, direction) * Vector2.ONE * SWORDSMAN_CELL, Vector2.ONE * SWORDSMAN_CELL)
+		dest = Rect2(pos.round() - SWORDSMAN_ANCHOR, Vector2.ONE * SWORDSMAN_CELL)
+	if tex == null:
+		stealth_rim.visible = false
+		return
+	stealth_rim.transform = xf
+	stealth_rim.tex = tex
+	stealth_rim.src = src
+	stealth_rim.dest = dest
+	stealth_rim.visible = true
+	stealth_rim.queue_redraw()
+
 
 func _draw_swordsman(pos: Vector2, direction: int, frame: int, tint: Color) -> void:
 	var cell_size := Vector2.ONE * SWORDSMAN_CELL
@@ -2283,7 +2503,7 @@ func _draw_treasure_icon(pos: Vector2, size: float, treasure_idx: int, owned: bo
 	draw_arc(pos + Vector2(0.0, -size * 0.05), size * 0.46, 0.0, TAU, 24, accent, 1.6, true)
 
 
-## 隐身烟雾特效：Seedream 8 帧灰色像素烟团动画（不透明硬边、无淡出）。
+## 隐身烟雾特效：按 24° 俯视透视重制的 8 帧灰色像素烟团动画（贴地椭圆扩散，硬边无淡出）。
 ## 地上的烟雾动画持续 1.0 秒（隐身/无敌仍 5 秒）；帧时序 30fps 下 [2,4,4,4,4,4,4,4] tick。
 func _smoke_fx_frame(t: float) -> int:
 	var acc := 0.0

@@ -51,7 +51,7 @@
 
 ### 5. 灵魂卡牌
 - `cards.json` 的 `rules`：`big_slots` 最多带几张大卡，`small_slots` 每张大卡几个插槽，`same_big` 同名大卡最多带几张，`affix_count` 每张抽几个词条，`room_small_chance` 战斗房清完掉小卡的概率，`shop_small` 商店摆几张小卡，`min_cooldown` 小卡最多把冷却压到原来的几成，`level_costs` 逐级升级要多少余烬（条数 + 1 就是满级），`level_damage` 每级技能伤害加几成。
-- `affixes`：带着大卡就生效的被动。`modifiers` 与道具同一套写法，支持 `damage`、`crit`、`attack_speed`、`speed`、`reach`、`lifesteal`、`wave_width`、`rage_duration`、`max_hp`。加词条只改这里；条数不能少于 `affix_count`。
+- `affixes`：带着大卡就生效的被动。`modifiers` 与道具同一套写法，支持 `damage`、`crit`、`attack_speed`、`speed`、`reach`、`lifesteal`、`rage_duration`、`max_hp`（100 血制，一颗心是 34）。加词条只改这里；条数不能少于 `affix_count`。
 - `big`：`boss` 是掉它的守关怪（一只 Boss 一张）；`glyph` / `color` 占位画用；`murals` 每幅壁画的 `title` 和 `art`（图片路径，留空画占位），掉落时随机一幅；`skill` 的 `windup` 是起手几秒，`degrees` 是扇形张角（360 为一圈），`sound` 用 `hero_sounds.json` 的音效 id。`kind` 是 `fan`（原地打一个扇形或一圈）或 `charge`（朝瞄准方向冲出去，到头再砸一圈）；冲锋另要 `distance` 冲多远、`speed` 每秒多快、`half_width` 路线半宽、`path_share` 沿途撞人打几成伤害。抓取、投掷这类要在 `soul_cards.gd` 里另写。
 - `skill.phantom`：放技能时叠在主角身上的 Boss 虚影，不写就没有，只有骨架 Boss 能配。只有头和前爪现出实形，后面的身体由程序碎成粒子。`scale` 是大小（Boss 本体 5.1，随技能范围一起放大），`ahead` 往前探多少像素（免得挡住主角），`light` 原画偏暗时提亮几倍；`windup` / `run` / `strike` 是起手、冲锋、打中时播的动作，名字取自那只 Boss 的时间表（`spider_boss.json` / `colossus_boss.json`），`from` 是起手从第几秒播起，`hit` 是打中对应的事件名，起手结束时正好播到它，并放那只 Boss 这个事件的声音。`fx` 是地上的特效（`combat_fx.json` 的 id）：`start` 起跑、`trail` 沿途、`strike` 与 `debris` 砸地，后两个随范围缩放。
 - `small`：`enemy` 是哪种小怪（取它的名字和颜色），`modifiers` 的 `stat` 可以是 `damage` / `cooldown` / `area`（按比例加减）、`venom`（命中后 3 秒内再造成几成伤害）、`guard`（放技能时无敌几秒）、`echo`（隔 0.4 秒再打一下，打几成伤害；冲锋只再砸一次地，人不会再冲）。

@@ -31,6 +31,7 @@ func _arena(at: Vector2, octant := 0, rage := false) -> Run:
 	var boss := run.spawn_enemy(Data.enemy_index("spider_reaper") as Run.EnemyType, run.dungeon.center())
 	boss.charge_angle = wrapf(octant * PI / 4.0, -PI, PI)
 	boss.raged = rage
+	# 规则用例把 Boss 伤害压到 1.0、血池设成 9.0 做自归一化（只验证命中次数与倍率），不依赖 50 血制的全局数值
 	boss.damage = 1.0
 	run.player.max_hp = 9.0
 	run.player.hp = 9.0
@@ -253,7 +254,7 @@ func _guards_first_floor() -> void:
 		_check(boss.display_name == "葬刀蛛" and not maze.blocks_circle(boss.pos, boss.radius) and boss.pos.distance_to(run.player.pos) > 300.0, "葬刀蛛站的地方不对 %s" % boss.pos)
 		var acted := false
 		for i in 60 * 20:                              # 主角站在门口不动，它得走得过来
-			run.player.hp = 3.0
+			run.player.hp = 100.0
 			run.tick(DT, Vector2.ZERO, boss.pos, false, false, false, false, false, 0)
 			acted = acted or boss.act.contains("scissor") or boss.act.contains("thrust")
 		_check(acted, "种子 %d：主角站在门口，葬刀蛛 20 秒没打过来" % (200 + seed_value))
@@ -261,7 +262,7 @@ func _guards_first_floor() -> void:
 		var back := Run.Dungeon.new()
 		_check(back.from_save_dict(JSON.parse_string(JSON.stringify(maze.to_save_dict()))) and back.rooms[back.gate].guard == "spider_reaper" and back.tiles == maze.tiles, "存读档后守关房变了")
 		run.damage_enemy(boss, 99999.0, Vector2.RIGHT, false)
-		run.player.hp = 3.0
+		run.player.hp = 100.0
 		run.tick(DT, Vector2.ZERO, boss.pos, false, false, false, false, false, 0)
 		_check(run._floor_has_gate(), "葬刀蛛死了，下层之门没开")
 		for depth in [1, 2]:

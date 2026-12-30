@@ -50,15 +50,15 @@
     {
       "id": "iron_heart",
       "name": "铁护心",
-      "effect": "生命上限 +1 并回满",
+      "effect": "生命上限 +34 并回满",
       "price": 16,
       "color": "#de7a81",
       "modifiers": [
         {
           "stat": "max_hp",
           "op": "add_cap_heal",
-          "value": 1.0,
-          "cap": 10.0
+          "value": 34.0,
+          "cap": 334.0
         }
       ]
     },
@@ -109,25 +109,6 @@
       ]
     },
     {
-      "id": "frost_talisman",
-      "name": "霜纹符",
-      "effect": "剑气宽度 +18%",
-      "price": 18,
-      "color": "#66e0f2",
-      "art_cell": [
-        2,
-        3
-      ],
-      "requires_move": "wave",
-      "modifiers": [
-        {
-          "stat": "wave_width",
-          "op": "add",
-          "value": 0.18
-        }
-      ]
-    },
-    {
       "id": "blood_rage_charm",
       "name": "血怒符",
       "effect": "血怒时间 +12%",
@@ -144,7 +125,7 @@
     {
       "id": "blood_vial",
       "name": "血瓶",
-      "effect": "立即回复 1 点生命",
+      "effect": "立即回复 34 点生命",
       "price": 8,
       "color": "#e0525a",
       "consumable": true

@@ -42,6 +42,9 @@ const CHARGE_LUNGE_OFFSETS := [
 ]
 # 任一侧血脉气息达到该值就立即觉醒对应血脉
 const BREATH_THRESHOLD := 60.0
+# SP 槽：击杀 20 只怪积满；按 SP 键化魔并自动进入 30 秒血怒，变身结束后清空重新累计
+const SP_KILLS_REQUIRED := 20
+const SP_DURATION := 30.0
 # 满蓄剑气在释放动画 f7（t=0.233s，刀尖速度峰值帧）出手：0.2333 / CHARGED_SWING_DURATION(0.52) ≈ 0.4487
 const WAVE_RELEASE_PROGRESS := 0.4487
 # 剑气八向图集逐帧播放：每帧占用的 30fps tick 数，合计 34 tick ≈ 1.133 s（与 battlefield.gd 的 QI_FRAME_TICKS 一致，绘制/判定同一帧）
@@ -149,9 +152,13 @@ const HIT_FLASH_DURATION := 0.36
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META, CARD }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM, SPIDER_REAPER, SPIDER_COLOSSUS }
 enum Pickup { SMALL_CARD = -6, BIG_CARD = -5, TREASURE = -4, GATE = -3, CHEST = -2, REST = -1 }
-## 血瓶：商店专属消耗品（data/items.json 里 consumable=true），买下立刻回复 1 点生命，不占道具栏、不进宝箱/奇遇奖励池
+## 血瓶：商店专属消耗品（data/items.json 里 consumable=true），买下立刻回复 34 点生命，不占道具栏、不进宝箱/奇遇奖励池
 const BLOOD_VIAL := "blood_vial"
-const BLOOD_VIAL_HEAL := 1.0
+const PLAYER_HP_BASE := 100.0       # 初始生命 100 点（旧 3 格血换算）
+const PLAYER_HP_SCALE := PLAYER_HP_BASE / 3.0   # 旧 3 格血制 → 100 血制的换算倍率（33.333），存档迁移与按伤害比例的回血共用
+const HEART_POINTS := 34.0          # 旧 1 格血折合 34 点（3 格 ≈ 100）
+const PLAYER_HP_HARD_CAP := 334.0   # 旧 10 格上限折合 334 点
+const BLOOD_VIAL_HEAL := 34.0
 # 隐身烟雾宝物 id（data/treasures.json）
 const TREASURE_SMOKE := "invisibility_smoke"
 # 并列宝物（主动）：按 N 激活 10 秒；在主角所在位置生成幻影，按主角 0.5 秒前的移动与攻击行动，造成 20% 伤害
@@ -175,8 +182,8 @@ const ATTACK_TOKEN_YIELD_TIME := 0.06 ## 休眠刚结束的一小会儿先让位
 class Player:
 	var pos := Dungeon.START
 	var aim := -PI / 2.0
-	var hp := 3.0
-	var max_hp := 3.0
+	var hp := 100.0
+	var max_hp := 100.0
 	var invulnerable := 0.0
 	var hurt := 0.0
 	# 攻击动作期间受击的闪烁计时（1 → 0）
@@ -224,6 +231,9 @@ class Player:
 	var buff_time := 0.0
 	var buff_cd := 0.0
 	var charge_was_held := false
+	var sp_kills := 0
+	var sp_active := false
+	var sp_time := 0.0
 	var blink := 0.0
 	var blink_dir := Vector2.DOWN
 	var blink_trail: Array[Vector2] = []
@@ -328,6 +338,9 @@ class Player:
 			"ailments": ailments.duplicate(true),
 			"resists": resists.duplicate(),
 			"buff_max": buff_max,
+			"sp_kills": sp_kills,
+			"sp_active": sp_active,
+			"sp_time": sp_time,
 		}
 
 	func from_save_dict(data: Dictionary, item_count: int) -> void:
@@ -449,6 +462,13 @@ class Player:
 		dodge_check = maxf(0.0, float(data.get("dodge_check", 0.0)))
 		rage_kills = maxi(0, int(data.get("rage_kills", 0)))
 		buff_max = maxf(1.0, float(data.get("buff_max", buff_max)))
+		sp_kills = clampi(int(data.get("sp_kills", sp_kills)), 0, SP_KILLS_REQUIRED)
+		sp_active = bool(data.get("sp_active", false))
+		sp_time = maxf(0.0, float(data.get("sp_time", 0.0)))
+		if sp_active:
+			branch = BRANCH_DEMON
+		else:
+			branch = 0
 		for id: String in data.get("ailments", {}):
 			if Data.has_ailment(id):
 				ailments[id] = data.ailments[id].duplicate()
@@ -1003,8 +1023,8 @@ var _crash_save_timer := 0.0
 
 func _new_fresh_player() -> Player:
 	var fresh := Player.new()
-	# 局外「坚盾」：每条命开局多一格血；其他局内属性一律从 Lv.1 初始值开始
-	fresh.max_hp = 3.0 + meta.level_of("G2")
+	# 局外「坚盾」：每条命开局多 17 点生命；其他局内属性一律从 Lv.1 初始值开始
+	fresh.max_hp = PLAYER_HP_BASE + HEART_POINTS * meta.level_of("G2")
 	fresh.hp = fresh.max_hp
 	return fresh
 
@@ -1027,7 +1047,7 @@ func to_crash_save_dict(mode_override := -1) -> Dictionary:
 	for item_idx in offers:
 		offers_out.append(item_idx)
 	return {
-		"version": 1,
+		"version": 3,
 		"mode": save_mode,
 		"rng_seed": str(rng.seed),
 		"rng_state": str(rng.state),
@@ -1082,6 +1102,29 @@ func restore_from_crash_save() -> bool:
 	if typeof(p_raw) != TYPE_DICTIONARY or float(p_raw.get("hp", 0.0)) <= 0.0:
 		meta.clear_crash_run()
 		return false
+	# 崩溃存档迁移到 100 血制：v1（旧 3 格血制）按 100/3 直接换算；v2（50 血制）统一 ×2
+	var save_ver := int(data.get("version", 1))
+	if save_ver < 3:
+		p_raw = p_raw.duplicate(true)
+		data = data.duplicate(true)
+		data["player"] = p_raw
+		var mult := PLAYER_HP_SCALE if save_ver < 2 else 2.0
+		if save_ver < 2 and float(p_raw.get("max_hp", 0.0)) <= 10.5:
+			p_raw["max_hp"] = maxf(1.0, roundf(float(p_raw.get("max_hp", 3.0)) * mult))
+			p_raw["hp"] = clampf(roundf(float(p_raw.get("hp", 3.0)) * mult), 0.0, float(p_raw["max_hp"]))
+		elif save_ver >= 2:
+			p_raw["max_hp"] = maxf(1.0, float(p_raw.get("max_hp", 50.0)) * mult)
+			p_raw["hp"] = clampf(float(p_raw.get("hp", 50.0)) * mult, 0.0, float(p_raw["max_hp"]))
+		var dmg_mult := PLAYER_HP_SCALE if save_ver < 2 else 2.0
+		for raw_e in data.get("enemies", []):
+			if typeof(raw_e) == TYPE_DICTIONARY and raw_e.has("damage"):
+				raw_e["damage"] = roundf(float(raw_e["damage"]) * dmg_mult)
+		for raw_b in data.get("bullets", []):
+			if typeof(raw_b) == TYPE_DICTIONARY and raw_b.has("damage"):
+				raw_b["damage"] = roundf(float(raw_b["damage"]) * dmg_mult)
+		# 迁移结果立即回写内存里的崩溃快照并标成 v3：同一份快照再走 restore 时不会二次乘倍率
+		data["version"] = 3
+		meta.crash_run = data
 	player = _new_fresh_player()
 	player.from_save_dict(p_raw, Data.items().size())
 	if player.hp <= 0.0:
@@ -1116,7 +1159,7 @@ func restore_from_crash_save() -> bool:
 	if typeof(w_raw) == TYPE_ARRAY:
 		for raw_w in w_raw:
 			if typeof(raw_w) == TYPE_DICTIONARY:
-				waves.append(Shot.from_save_dict(raw_w, enemies, egg_list))
+				pass  # 剑气类技能已取消：旧存档中的飞行剑气不再恢复
 	swing = Swing.new()
 	var s_raw = data.get("swing", {})
 	if typeof(s_raw) == TYPE_DICTIONARY:
@@ -1241,7 +1284,7 @@ func end_run(keep_rewards := true) -> void:
 
 func _start_floor(depth: int) -> void:
 	# 血脉觉醒后不再生成血脉奇遇房
-	dungeon.generate(depth, rng, player.branch == 0)
+	dungeon.generate(depth, rng, false)
 	# generate() 内部会先 enter(0) 把起点房标成 visited，这里单独把这间新起点房计入经过房间数
 	_count_passed_room()
 	_enter_room(0, dungeon.start_position())
@@ -1263,13 +1306,13 @@ func next_floor() -> void:
 		return
 	ember_gained += int(settle_cfg.floor_ember)
 	player.coins += 6
-	player.hp = minf(player.max_hp, player.hp + 1.0)
+	player.hp = minf(player.max_hp, player.hp + HEART_POINTS)
 	_start_floor(dungeon.depth + 1)
 
 func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		confirm: bool, buy: bool, pause: bool, restart: bool, choice: int,
 		dash_pressed := false, dash_held := false, charge_held := false,
-		treasure_pressed := false, skill_pressed := -1) -> void:
+		treasure_pressed := false, sp_pressed := false, skill_pressed := -1) -> void:
 	movement_delta = Vector2.ZERO
 	movement_input = Vector2.ZERO
 	match mode:
@@ -1283,10 +1326,8 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 				mode = Mode.PLAY
 			return
 		Mode.BRANCH:
-			if choice != 0:
-				branch_pick = 0 if choice < 0 else 1
-			if confirm:
-				_take_branch(branch_pick + 1)
+			# 魔息/龙息觉醒与血脉二选一已取消；龙族暂时下放
+			mode = Mode.PLAY
 			return
 		Mode.REWARD:
 			if choice != 0:
@@ -1394,58 +1435,25 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			if player.smoke_time >= smoke_impact_time() - 0.0001:
 				_trigger_smoke_impact()
 				player.smoke_time = -1.0
-		# 闪避后 0.26 秒无敌里没挨打，算一次漂亮的闪避，涨一点龙息
-		if player.dodge_check > 0.0:
-			player.dodge_check -= dt
-			if player.dodge_check <= 0.0:
-				add_breath(1.0, 0.0)
+		player.dodge_check = maxf(0.0, player.dodge_check - dt)
 		player.hurt = maxf(0.0, player.hurt - 3.0 * dt)
 		player.hit_flash = maxf(0.0, player.hit_flash - dt / HIT_FLASH_DURATION)
 		player.cooldown = maxf(0.0, player.cooldown - dt)
 		player.dash_cooldown = maxf(0.0, player.dash_cooldown - dt)
 		var was_dashing := player.dash_time > 0.0
 		player.dash_time = maxf(0.0, player.dash_time - dt)
-		# 蓄力：按住时站定不动（不能移动、方向在起手时锁定）；满 1.0 秒后松手放出加宽剑气，按住太久则自动放出
-		var demon_ready: bool = player.branch != BRANCH_DEMON \
-			or (player.buff_cd <= 0.0 and player.buff_time <= 0.0)
-		var can_charge: bool = player.level >= Data.move(Data.move_index("wave")).level and not swing.active \
-			and player.cooldown <= 0.0 and player.dash_time <= 0.0 and demon_ready and player.smoke_time < 0.0
-		if charge_held and can_charge:
-			if not player.charging:
-				player.charge_lunge = Vector2.ZERO
-				# 起手这一帧按当前瞄准定住方向，之后蓄力期间不再改朝向
-				player.aim = (aim_point - player.pos).angle()
-				hero_action.emit("charge_start", false)
-			var prev_charge_time := player.charge_time
-			player.charging = true
-			player.charge_time = minf(player.charge_time + dt * player.charge_speed, CHARGE_OVERHOLD)
-			if player.branch != BRANCH_DEMON and prev_charge_time < CHARGE_TIME and player.charge_time >= CHARGE_TIME:
-				hero_action.emit("charge_ready", false)
-			if player.branch == BRANCH_DEMON and player.charge_time >= CHARGE_TIME:
-				# 魔族：蓄满吃血怒，不放剑气
-				player.charging = false
-				player.charge_time = 0.0
-				_start_demon_rage()
-			elif player.charge_time >= CHARGE_OVERHOLD:
-				player.charging = false
-				player.charge_time = 0.0
-				start_swing(Data.move_index("wave"))
-				swing.charged = true
-		else:
-			if player.charging and player.charge_time >= CHARGE_TIME and player.branch != BRANCH_DEMON:
-				# 蓄满后松手就放；一直按着则在超时后自动放出
-				player.charging = false
-				player.charge_time = 0.0
-				start_swing(Data.move_index("wave"))
-				swing.charged = true
-			elif player.charging:
-				player.charging = false
-				player.charge_time = 0.0
-		# 血怒的 30 秒 CD 从蓄力键松开那一刻开始算
-		if player.branch == BRANCH_DEMON and player.charge_was_held and not charge_held \
-				and player.buff_time > 0.0 and player.buff_cd <= 0.0:
-			player.buff_cd = 30.0
-		player.charge_was_held = charge_held
+		# SP 变身计时：30 秒结束后退回凡刃，清空 SP 并重新开始累计击杀
+		if player.sp_active:
+			player.sp_time = maxf(0.0, player.sp_time - dt)
+			if player.sp_time <= 0.0:
+				_end_sp()
+		player.charging = false
+		player.charge_time = 0.0
+		player.charge_was_held = false
+		# SP 键：集满 20 杀后按下化魔（血怒随变身自动开启 30 秒）
+		if sp_pressed and player.sp_kills >= SP_KILLS_REQUIRED and not player.sp_active \
+				and player.smoke_time < 0.0 and player.dash_time <= 0.0:
+			_activate_sp()
 		if player.charging:
 			attack = false
 		if dash_pressed and player.dash_cooldown <= 0.0 and player.smoke_time < 0.0:
@@ -1461,7 +1469,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 				_blink_strike()
 		if player.buff_time > 0.0:
 			player.buff_time = maxf(0.0, player.buff_time - dt)
-			player.hp = maxf(0.12, player.hp - 0.055 * dt)
+			player.hp = maxf(4.0, player.hp - 1.84 * dt)
 		player.buff_cd = maxf(0.0, player.buff_cd - dt)
 		player.slash_time = maxf(0.0, player.slash_time - dt)
 		if not cards.rush.is_empty():                # 大卡「冲锋」：跑步动画跟着冲的方向
@@ -1604,9 +1612,6 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	if room.cleared or room.spawned:
 		return
 	room.spawned = true
-	# 血脉觉醒后，本层里还没进过的奇遇房改回普通战斗房
-	if room.kind == Dungeon.Kind.EVENT and player.branch != 0:
-		room.kind = Dungeon.Kind.FIGHT
 	match room.kind:
 		Dungeon.Kind.FIGHT when not room.guard.is_empty():
 			# 走得慢的守在正中，进门就够得着；其余站到离门最远处（主角已经在正中时也是）
@@ -1636,7 +1641,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			boss.max_hp = float(bvar.hp_base) + float(bvar.hp_per_depth) * dungeon.depth
 			boss.hp = boss.max_hp
 			boss.speed = float(bvar.speed)
-			boss.damage = 1.0
+			boss.damage = float(Data.enemy(EnemyType.BOSS).damage)   # 通用 BOSS 近战按数据表基准（当前 17 点），不吃层数成长
 			boss.contact = 0.0
 			boss.phase_time = 1.8
 			_set_banner(boss.display_name if not boss.display_name.is_empty() else "守卫房间", 2.2)
@@ -1717,7 +1722,7 @@ func _item_pool() -> Array[int]:
 	for i in items.size():
 		var id: String = items[i].id
 		# 剑气强化道具（霜纹符）只在觉醒龙族后出现；血怒符只在觉醒魔族后出现
-		if id == "frost_talisman" and player.branch != BRANCH_DRAGON:
+		if id == "frost_talisman":
 			continue
 		if id == "blood_rage_charm" and player.branch != BRANCH_DEMON:
 			continue
@@ -1912,8 +1917,8 @@ func _update_pickups(buy: bool) -> void:
 				save_crash_snapshot()
 				return
 			Pickup.REST:
-				player.hp = minf(player.max_hp, player.hp + 1.0)
-				notice.emit(player.pos, "回复 1 点生命", Color.PALE_GREEN)
+				player.hp = minf(player.max_hp, player.hp + HEART_POINTS)
+				notice.emit(player.pos, "回复 %d 点生命" % int(HEART_POINTS), Color.PALE_GREEN)
 				pickups.remove_at(i)
 				save_crash_snapshot()
 			Pickup.BIG_CARD:
@@ -1960,7 +1965,7 @@ func _update_pickups(buy: bool) -> void:
 							player.hp = minf(player.max_hp, player.hp + BLOOD_VIAL_HEAL)
 							pickups.remove_at(i)
 							save_crash_snapshot()
-							notice.emit(pickup.pos, "回复 1 点生命", Color.PALE_GREEN)
+							notice.emit(pickup.pos, "回复 %d 点生命" % int(HEART_POINTS), Color.PALE_GREEN)
 							return
 						apply_item(item)
 						pickups.remove_at(i)
@@ -2133,7 +2138,9 @@ func _apply_modifier(mod: Dictionary) -> void:
 	var op: String = mod.op
 	var value: float = mod.value
 	if op == "add_cap_heal" and stat == "max_hp":
-		var cap: float = mod.get("cap", 10.0)
+		var cap: float = float(mod.get("cap", 0.0))
+		if cap <= 0.0:                                 # 数据表没写 cap 时回退到 100 血制的硬上限 334
+			cap = PLAYER_HP_HARD_CAP
 		player.max_hp = minf(cap, player.max_hp + value)
 		player.hp = player.max_hp
 		return
@@ -2313,54 +2320,6 @@ func facing_angle() -> float:
 	return qi_octant_angle(player.aim)
 
 
-func _spawn_phantom_wave(snap: Dictionary, origin: Vector2) -> void:
-	var angle: float = float(snap.angle)
-	var charged: bool = bool(snap.charged)
-	var color: Color = snap.wave_color
-	var branch: int = int(snap.branch)
-	var wave_move: int = Data.move_index("wave")
-	var is_finisher: bool = phantom_swing.move == wave_move and branch != BRANCH_DEMON and not phantom_swing.boost
-	if is_finisher:
-		var width: float = float(snap.wave_width) * (CHARGE_WIDTH if charged else 1.0)
-		var base_width := width
-		if bool(snap.dragon_dual):
-			width = base_width * 1.2
-		var dmg: float = float(Data.move(wave_move).damage) * float(snap.damage_mult) * (CHARGE_DAMAGE if charged else 1.15) * PHANTOM_DAMAGE_SCALE
-		if rng.randf() < float(snap.crit):
-			dmg *= 2.0
-		var launch := _qi_launch(origin, angle)
-		var wdir: Vector2 = launch.wdir
-		var wave := _make_shot(origin + wdir * 28.0, wdir.angle(), 580.0, dmg, color, 1.15)
-		wave.width = width
-		wave.charged = charged
-		wave.pierce = branch == BRANCH_DRAGON
-		wave.qi_di = int(launch.di)
-		waves.append(wave)
-		if bool(snap.dragon_dual):
-			var second := _make_shot(origin + wdir * 72.0, wdir.angle(), 600.0, dmg * 0.92, color, 1.15)
-			second.width = base_width
-			second.charged = charged
-			second.pierce = true
-			second.qi_di = int(launch.di)
-			waves.append(second)
-	else:
-		var move: Dictionary = move_data(phantom_swing.move)
-		var width_factor := 0.55 if phantom_swing.move == 0 else 0.75
-		var damage_factor := 0.50 if phantom_swing.move == 0 else 0.60
-		var launch := _qi_launch(origin, angle)
-		var wdir: Vector2 = launch.wdir
-		var wave := _make_shot(origin + wdir * 28.0, wdir.angle(), 540.0,
-			float(move.damage) * float(snap.damage_mult) * damage_factor * PHANTOM_DAMAGE_SCALE, color, 1.15)
-		wave.width = float(snap.wave_width) * width_factor
-		wave.charged = false
-		wave.pierce = true
-		wave.qi_di = int(launch.di)
-		waves.append(wave)
-	hero_action.emit("wave_cast", true)
-	if phantom_debug_log:
-		print("PHANTOM_WAVE move=%d charged=%s t=%.3f" % [phantom_swing.move, str(charged), time])
-
-
 func _phantom_blink_strike(snap: Dictionary) -> void:
 	# 幻影完成自己的「影袭」：沿主角影袭斩击路径结算 20% 伤害（独立触发影袭击杀）；命中才留青色斩痕
 	var trail_raw = snap.get("blink_trail", [])
@@ -2506,12 +2465,6 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 	if not phantom_swing.sound_played and not str(p_cue.sound).is_empty() and prog >= float(p_cue.at):
 		phantom_swing.sound_played = true
 		hero_action.emit(str(p_cue.sound), true)
-	var release_at: float = WAVE_RELEASE_PROGRESS if phantom_swing.charged else float(move.wave_release)
-	var wave_finisher: bool = phantom_swing.move == Data.move_index("wave") and int(snap.branch) != BRANCH_DEMON and not phantom_swing.boost
-	var dragon: bool = int(snap.branch) == BRANCH_DRAGON
-	if not phantom_swing.fired and _phantom_last_progress <= release_at and prog > release_at and (wave_finisher or dragon):
-		phantom_swing.fired = true
-		_spawn_phantom_wave(snap, origin)
 	phantom_progress = prog
 	_phantom_last_progress = prog
 
@@ -2643,7 +2596,6 @@ func _in_swing(position: Vector2, radius: float, reach: float, half_arc: float, 
 func update_swing(dt: float) -> void:
 	if not swing.active:
 		return
-	var wave_move: int = Data.move_index("wave")
 	var move: Dictionary = move_data(swing.move)
 	# 攻速不只缩冷却：整段出招的时间轴（前摇/命中帧/剑气释放/后摇）按攻速倍率同步加快
 	swing.elapsed += dt * swing.speed
@@ -2697,64 +2649,10 @@ func update_swing(dt: float) -> void:
 			player.aim = swing.angle
 			player.move_dir = Vector2.from_angle(swing.angle)
 	elif progress < 0.55:
-		# 满蓄放出的剑气（居合斩）不再顺着面向往前滑步：取消释放剑气时的前踏步，人留在蓄满前踏后的位置原地出手
-		var in_place_wave: bool = swing.move == wave_move and swing.charged
-		if not in_place_wave:
-			var step: float = move.lunge * sin(PI * progress / 0.55) * dt
-			player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(_fan_angle(player.pos, swing.angle)) * step)
-	var dragon: bool = player.branch == BRANCH_DRAGON
-	# 魔族普攻不放剑气；龙族保留全普攻剑气，凡刃保留第三下剑气
-	var wave_finisher: bool = swing.move == wave_move and player.branch != BRANCH_DEMON and not swing.boost
-	# 满蓄居合斩沿用旧进度；普攻大劈缩短后摇后按自身动画帧位（f18 下劈起始）发剑气
-	var release_at: float = WAVE_RELEASE_PROGRESS if swing.charged else float(move.wave_release)
-	if not swing.fired and progress > release_at and (wave_finisher or dragon):
-		swing.fired = true
-		hero_action.emit("wave_cast", false)
-		var angle := swing.angle
-		if wave_finisher:
-			# 第三下「剑气·大劈」：保持原尺寸（龙族全普攻带剑气，但最后一下不再额外放大）
-			var width: float = player.wave_width * (CHARGE_WIDTH if swing.charged else 1.0)
-			var base_width := width
-			var dragon_dual: bool = dragon and player.level >= 15 \
-				and meta.level_of("D4") > 0
-			if dragon_dual:
-				# 十五级后（需局外「双流」）是两道：贴近人物那道更宽，后面一道窄一点、拉开距离
-				width = base_width * 1.2
-			var damage: float = Data.move(wave_move).damage * _damage_multiplier() * (CHARGE_DAMAGE if swing.charged else 1.15)
-			if rng.randf() < player.crit:
-				damage *= 2.0
-			var launch := _qi_launch(player.pos, angle)
-			var wdir: Vector2 = launch.wdir
-			var wave := _make_shot(player.pos + wdir * 28.0,
-				wdir.angle(), 580.0, damage, wave_color(), 1.15)
-			wave.width = width
-			wave.charged = swing.charged
-			# 龙族的剑气连墙都能穿过去
-			wave.pierce = dragon
-			wave.qi_di = int(launch.di)
-			waves.append(wave)
-			if dragon_dual:
-				# 十五级后每一发后面都跟一发更宽的
-				var second := _make_shot(player.pos + wdir * 72.0,
-					wdir.angle(), 600.0, damage * 0.92, wave.color, 1.15)
-				second.width = base_width
-				second.charged = swing.charged
-				second.pierce = true
-				second.qi_di = int(launch.di)
-				waves.append(second)
-		else:
-			# 龙族所有普攻都带剑气：前两式按各自规格放出小剑气
-			var width_factor := 0.55 if swing.move == 0 else 0.75
-			var damage_factor := 0.50 if swing.move == 0 else 0.60
-			var launch := _qi_launch(player.pos, angle)
-			var wdir: Vector2 = launch.wdir
-			var wave := _make_shot(player.pos + wdir * 28.0,
-				wdir.angle(), 540.0, move.damage * _damage_multiplier() * damage_factor, wave_color(), 1.15)
-			wave.width = player.wave_width * width_factor
-			wave.charged = false
-			wave.pierce = true
-			wave.qi_di = int(launch.di)
-			waves.append(wave)
+		var step: float = move.lunge * sin(PI * progress / 0.55) * dt
+		player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(_fan_angle(player.pos, swing.angle)) * step)
+	if swing.charged:
+		swing.charged = false
 	if progress >= 1.0:
 		swing.active = false
 		pursuit_target = null
@@ -2768,7 +2666,6 @@ func _damage_egg(egg: Dungeon.Egg, direction := Vector2.RIGHT) -> void:
 	if egg.hp <= 0:
 		egg.broken = true
 		egg.break_time = 0.5
-		add_breath(0.0, 1.0)
 		if egg.area.size.x > 0:
 			# 大蜘蛛卵破了要一起清掉碰撞
 			dungeon.open_area(egg.area)
@@ -2827,9 +2724,9 @@ func _move_player(motion: Vector2) -> Vector2:
 	return player.pos
 
 func _start_demon_rage() -> void:
-	player.buff_max = (20.0 + (3.0 if meta.level_of("M2") > 0 else 0.0)) \
-		* (1.0 + player.rage_duration_bonus)
-	player.buff_time = player.buff_max
+	var dur: float = SP_DURATION * (1.0 + player.rage_duration_bonus)
+	player.buff_max = dur
+	player.buff_time = dur
 	player.rage_kills = 0
 	hero_action.emit("rage_start", false)
 	notice.emit(player.pos, "血怒", Color(1.0, 0.42, 0.36))
@@ -2838,14 +2735,7 @@ func _start_demon_rage() -> void:
 func _on_dash_end() -> void:
 	var canceled_attack := player.dash_cancel
 	player.dash_cancel = false
-	if player.branch == BRANCH_DRAGON:
-		# 龙族：闪避收尾甩剑气要靠局外「御风」解锁；用来取消出招/蓄力的闪避不再自动甩剑气，保证取消后能正常移动
-		if meta.level_of("D3") > 0 and not canceled_attack:
-			# dash_dir 是世界位移向量，写回屏幕系瞄准角前先反投影（_qi_launch 会再吸附 45° 档并 fan 换算）
-			player.aim = _world_dir_screen_angle(player.dash_dir)
-			start_swing(Data.move_index("wave"))
-			swing.charged = true
-	elif player.branch == BRANCH_DEMON:
+	if player.branch == BRANCH_DEMON:
 		# 魔族：人先在原地消失半秒，再在前方身位现身斩出
 		player.blink = 0.5
 		player.blink_dir = player.dash_dir
@@ -2907,7 +2797,7 @@ func _blink_strike() -> void:
 		player.slash_to = to
 		player.slash_time = 0.34
 	if killed > 0:
-		add_breath(0.0, 3.0 * killed)
+		pass
 		# 影袭击杀后刷新闪避要靠局外「长影」
 		if meta.level_of("M4") > 0:
 			player.dash_cooldown = 0.0
@@ -3425,9 +3315,6 @@ func update_waves(dt: float) -> void:
 			var allow_stop: bool = not wave.hit_stopped
 			wave.hit_stopped = true
 			damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false, not wave.charged, allow_stop, hitzone)
-			if wave.charged and not wave.breath_done and wave.hits.size() >= 3:
-				wave.breath_done = true
-				add_breath(2.0, 0.0)
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 			if egg.broken or egg in wave.egg_hits:
 				continue
@@ -3564,9 +3451,9 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 		mat_id = str(hitzone.get("material", mat_id))
 	var mat := Data.material(mat_id)
 	if player.buff_time > 0.0 and mat.living:          # 血怒只从活物身上回血
-		player.hp = minf(player.max_hp, player.hp + 0.09)
-	if player.hp > 0.0 and mat.lifesteal:              # 只有血肉之躯才吸得到血
-		player.hp = minf(player.max_hp, player.hp + damage * player.lifesteal)
+		player.hp = minf(player.max_hp, player.hp + 3.0)
+	if player.hp > 0.0 and mat.lifesteal:              # 只有血肉之躯才吸得到血；damage 沿用旧基准数值，回血按 100 血制倍率折算，保持与旧 3 格血制相同的回血占比
+		player.hp = minf(player.max_hp, player.hp + damage * player.lifesteal * PLAYER_HP_SCALE)
 	var armored: bool = bool(mat.armored)
 	var push_factor: float = def.push_factor
 	push_factor *= knockback_scale
@@ -3581,18 +3468,12 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 	var death_mat := enemy.hit_material if not enemy.hit_material.is_empty() else str(def.hit_material)
 	if enemy.ai != "spider":
 		enemy_action.emit(Data.enemy_death_sound(death_mat), enemy.pos)
-	if basic_hit:
-		# 普攻（含剑气）击杀敌人：魔息 +1
-		add_breath(0.0, 1.0)
 	kills += 1
+	_sp_register_kill()
 	combo = mini(30, combo + 1)
 	combo_time = 3.5
-	# 血怒期间每杀 5 个涨 2 点魔息
 	if player.buff_time > 0.0:
 		player.rage_kills += 1
-		if player.rage_kills >= 5:
-			player.rage_kills -= 5
-			add_breath(0.0, 2.0)
 	_gain_xp(def.xp)
 	if enemy.type == EnemyType.BOSS:
 		ember_gained += int(Data.meta_settle().boss_ember)
@@ -3620,25 +3501,62 @@ func _gain_xp(amount: float) -> void:
 	if leveled:
 		save_crash_snapshot()
 
-# 任意一侧血脉气息达到阈值即觉醒对应血脉（不再看等级）
-func _auto_branch() -> int:
-	var d := player.breath_dragon
-	var m := player.breath_demon
-	if d >= BREATH_THRESHOLD and d >= m:
-		return BRANCH_DRAGON
-	if m >= BREATH_THRESHOLD and m > d:
-		return BRANCH_DEMON
-	return 0
+# SP 槽：每次击杀 +1（变身期间不累计），杀满 20 只即可积满
+func _sp_register_kill() -> void:
+	if player.sp_active:
+		return
+	if player.sp_kills >= SP_KILLS_REQUIRED:
+		return
+	player.sp_kills = mini(SP_KILLS_REQUIRED, player.sp_kills + 1)
+	if player.sp_kills >= SP_KILLS_REQUIRED:
+		notice.emit(player.pos + Vector2(0, -24), "SP 已满", Color(1.0, 0.56, 0.46))
+		_set_banner("SP 已满 · 按 K / SP 键化魔", 2.0)
 
-func add_breath(dragon: float, demon: float) -> void:
-	if dragon != 0.0:
-		player.breath_dragon = clampf(player.breath_dragon + dragon, 0.0, 100.0)
-	if demon != 0.0:
-		player.breath_demon = clampf(player.breath_demon + demon, 0.0, 100.0)
-	if player.branch == 0:
-		var auto := _auto_branch()
-		if auto != 0:
-			_take_branch(auto, true)
+func sp_ratio() -> float:
+	if player.sp_active:
+		return clampf(player.sp_time / maxf(0.01, player.buff_max), 0.0, 1.0)
+	return clampf(float(player.sp_kills) / float(SP_KILLS_REQUIRED), 0.0, 1.0)
+
+func sp_ready() -> bool:
+	return not player.sp_active and player.sp_kills >= SP_KILLS_REQUIRED
+
+func _activate_sp() -> void:
+	if player.sp_active or player.sp_kills < SP_KILLS_REQUIRED:
+		return
+	player.sp_active = true
+	var sp_dur: float = (SP_DURATION + (3.0 if meta.level_of("M2") > 0 else 0.0)) * (1.0 + player.rage_duration_bonus)
+	player.buff_max = sp_dur
+	player.sp_time = sp_dur
+	player.sp_kills = 0
+	player.branch = BRANCH_DEMON
+	player.branch_level = 10
+	player.charging = false
+	player.charge_time = 0.0
+	_apply_branch_growth()
+	player.buff_time = sp_dur
+	player.buff_cd = 0.0
+	player.rage_kills = 0
+	hero_action.emit("rage_start", false)
+	notice.emit(player.pos, "魔族降临", Color(1.0, 0.42, 0.36))
+	_set_banner("魔族降临 · 血怒 %.0f 秒" % sp_dur, 2.0)
+	branch_awakened.emit(BRANCH_DEMON)
+
+func _end_sp() -> void:
+	while player.branch_level > 10:
+		if player.branch == BRANCH_DEMON:
+			player.attack_speed = maxf(0.1, player.attack_speed - 0.015 * meta.level_of("M1"))
+		player.branch_level -= 1
+	player.sp_active = false
+	player.sp_time = 0.0
+	player.sp_kills = 0
+	player.branch = 0
+	player.branch_level = 10
+	player.buff_time = 0.0
+	player.buff_cd = 0.0
+	player.rage_kills = 0
+	player.blade_glow = 0.0
+	player.eye_glow = 0.0
+	_set_banner("魔族之力消退 · SP 重新累计", 1.8)
 
 func _start_event() -> void:
 	event_index = rng.randi_range(0, Data.event_count() - 1)
@@ -3655,9 +3573,8 @@ func _resolve_event(pick: int) -> void:
 	var opt: Dictionary = ev.opts[clampi(pick, 0, ev.opts.size() - 1)]
 	event_index = -1
 	mode = Mode.PLAY
-	add_breath(float(opt.dragon), float(opt.demon))
 	if float(opt.hp) < 0.0:
-		player.hp = maxf(1.0, player.hp + float(opt.hp))
+		player.hp = maxf(HEART_POINTS, player.hp + float(opt.hp))
 	elif float(opt.hp) > 0.0:
 		player.hp = minf(player.max_hp, player.hp + float(opt.hp))
 	if int(opt.coins) > 0:
@@ -3673,6 +3590,8 @@ func _resolve_event(pick: int) -> void:
 	save_crash_snapshot()
 
 func _take_branch(choice: int, auto := false) -> void:
+	if choice == BRANCH_DRAGON:
+		return   # 龙族暂时下放
 	player.branch = choice
 	player.branch_level = 10
 	player.buff_time = 0.0
@@ -3697,11 +3616,7 @@ func _apply_branch_growth() -> void:
 		return
 	while player.branch_level < player.level:
 		player.branch_level += 1
-		if player.branch == BRANCH_DRAGON:
-			# 基础每级 +2% 蓄力速度，局外「蓄势」每级再叠 +1%/级（最多 4 级）
-			player.charge_speed += 0.02 + 0.01 * meta.level_of("D1")
-			player.wave_width += 0.06
-		elif player.branch == BRANCH_DEMON:
+		if player.branch == BRANCH_DEMON:
 			player.attack_speed += 0.015 * meta.level_of("M1")
 	_update_branch_visual()
 
@@ -4019,7 +3934,7 @@ func update_enemies(dt: float) -> void:
 				enemy.telegraph -= dt
 				if enemy.telegraph <= 0.0:
 					spawn_bullet(enemy.pos + Vector2.from_angle(angle) * 14.0,
-						angle, 175.0, 0.5, Color.LIGHT_STEEL_BLUE)
+						angle, 175.0, 4.0, Color.LIGHT_STEEL_BLUE)
 					enemy_action.emit("caster_cast", enemy.pos)
 					enemy.attack_time = 0.35
 					enemy.token_hold = 0.35
@@ -4275,5 +4190,5 @@ func _ranged_boss(enemy: Enemy, angle: float, distance: float, variant: int, rag
 		enemy_action.emit("boss_volley", enemy.pos)
 		for i in count:
 			spawn_bullet(enemy.pos, offset + TAU * i / count, 145.0 if spider else 150.0,
-				0.5, Color.MEDIUM_ORCHID if spider else Color.PALE_TURQUOISE)
+				4.0, Color.MEDIUM_ORCHID if spider else Color.PALE_TURQUOISE)
 	return velocity

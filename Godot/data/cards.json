@@ -18,8 +18,8 @@
     {"id": "light", "name": "轻身", "effect": "移速 +8%", "modifiers": [{"stat": "speed", "op": "add", "value": 0.08}]},
     {"id": "long", "name": "长锋", "effect": "攻击距离 +10%", "modifiers": [{"stat": "reach", "op": "add", "value": 0.10}]},
     {"id": "thirst", "name": "饮血", "effect": "命中吸血 +3%", "modifiers": [{"stat": "lifesteal", "op": "add", "value": 0.03}]},
-    {"id": "vital", "name": "厚生", "effect": "生命上限 +1 并回满", "modifiers": [{"stat": "max_hp", "op": "add_cap_heal", "value": 1.0, "cap": 10.0}]},
-    {"id": "broad", "name": "阔气", "effect": "剑气宽度 +10%", "modifiers": [{"stat": "wave_width", "op": "add", "value": 0.10}]}
+    {"id": "vital", "name": "厚生", "effect": "生命上限 +34 并回满", "modifiers": [{"stat": "max_hp", "op": "add_cap_heal", "value": 34.0, "cap": 334.0}]},
+    {"id": "wrath", "name": "久怒", "effect": "血怒时间 +12%", "modifiers": [{"stat": "rage_duration", "op": "add", "value": 0.12}]}
   ],
   "big": [
     {

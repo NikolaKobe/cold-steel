@@ -22,7 +22,7 @@ const FLOOR_HEIGHT := -0.476
 const EYES: Array[Vector3] = [Vector3(-0.050, 0.030, 0.073), Vector3(0.052, 0.030, 0.073)]
 const TURN_SPEED_SCALE := 1.3
 # Quaternius UAL2 Sword_Regular 标准三连（右手持刀，已烘焙进主角同一骨架）：
-# 月斩→Regular_A（斜撩，14 帧）、横抹→Regular_B（横抹，17 帧）、剑气→Regular_C（大劈+低伏收势，61 帧）
+# 月斩→Regular_A（斜撩，14 帧）、横抹→Regular_B（横抹，17 帧）、剑气→Regular_C（大劈+低伏收势，31 帧：收招压缩到 f22~f30）
 const ATTACKS: Array[StringName] = [&"Regular_A", &"Regular_B", &"Regular_C"]
 # 魔族专用重击四连（同骨架烘焙）：重斩→横扫→突刺→坠月（跃起下砸）
 const HEAVY_ATTACKS: Array[StringName] = [&"Heavy_A", &"Heavy_B", &"Heavy_C", &"Heavy_D"]
@@ -30,10 +30,12 @@ const CHARGED_ATTACKS: Array[StringName] = [&"Charged_Left", &"Charged_Right"]
 const CHARGE_STAND := &"Charge_Stand"
 const CHARGE_STEPS: Array[StringName] = [&"Charge_Forward", &"Charge_Right", &"Charge_Back", &"Charge_Left"]
 const CHARGE_STRIDE := 20.0
-# Grip origin and tip of Moonlit in the imported mesh coordinates.
-const BLADE_TIP := Vector3(0.0, 0.085, -0.757)
-# The bright cutting edge is on the lower side of the Moonlit cross section.
-const BLADE_EDGE := Vector3.DOWN
+# 正交相机高度：最终 160×160 画面正好覆盖 CAMERA_SIZE 个世界单位
+const CAMERA_SIZE := 2.733333
+# 普攻刀光双骨骼插槽（武器节点 hand_R/Moonlit 本地坐标）：
+# 剑柄=武器本地原点；剑尖=实际刀尖 (0, 0.08536, -0.757)，不外扩
+const BLADE_HILT_LOCAL := Vector3(0.0, 0.0, 0.0)
+const BLADE_TIP_LOCAL := Vector3(0.0, 0.08536, -0.757)
 # 画面按格走，像手画的像素动画；逻辑（步幅、朝向、出招进度、脚步声）仍是连续的
 const IDLE_RATE := 5.0
 const GAIT_POSES := 8
@@ -62,7 +64,8 @@ var _animation: AnimationPlayer
 var _skeleton: Skeleton3D
 var _weapon: MeshInstance3D
 var _weapon_rest: Transform3D
-var _blade_axes_inverse: Basis
+var _pose_time := 0.0
+var blade_pose_time := 0.0
 var _upper_arm: int
 var _forearm: int
 var _hand: int
@@ -106,9 +109,6 @@ func _ready() -> void:
 	_skeleton = model.find_children("*", "Skeleton3D", true, false)[0]
 	_weapon = _skeleton.get_node("hand_R/Moonlit")
 	_weapon_rest = _weapon.transform
-	var blade_axis := BLADE_TIP.normalized()
-	var edge_axis := BLADE_EDGE.slide(blade_axis).normalized()
-	_blade_axes_inverse = Basis(blade_axis, edge_axis, blade_axis.cross(edge_axis)).transposed()
 	_upper_arm = _skeleton.find_bone("upper_arm.R")
 	_forearm = _skeleton.find_bone("forearm.R")
 	_hand = _skeleton.find_bone("hand.R")
@@ -122,7 +122,7 @@ func _ready() -> void:
 
 	_camera = Camera3D.new()
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	_camera.size = 2.733333
+	_camera.size = CAMERA_SIZE
 	var environment := Environment.new()
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color.WHITE
@@ -359,6 +359,13 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 			playback_time = minf(playback * float(run.move_data(run.swing.move).duration), _clip_length)
 		frame = floori(playback_time * ACTION_RATE + 0.001)
 		playback_time = minf(frame / ACTION_RATE, _clip_length)
+		# 第三下大劈：收招从原 f22~f41 压缩到 f22~f30（f22 之后 19 帧回收势插值进 9 帧）
+		if clip == &"Regular_C" and attacking and not (run.swing.move == Run.Data.move_index("wave") and run.swing.charged):
+			frame = mini(frame, 30)
+			var src_frame := float(frame)
+			if frame > 22:
+				src_frame = 22.0 + float(frame - 22) * (19.0 / 8.0)
+			playback_time = clampf(src_frame / ACTION_RATE, 0.0, _clip_length)
 	_update_smoke_props(clip == SMOKE_CLIP, playback_time)
 	if not _blend_from.is_empty():
 		_blend_age = run.swing.elapsed if attacking else _blend_age + dt
@@ -374,6 +381,8 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 			_view_heading = _heading
 		_set_camera()
 		_animation.seek(playback_time, true)
+		_pose_time = playback_time
+		blade_pose_time = playback_time
 		if not _blend_from.is_empty():
 			var weight := smoothstep(0.0, 0.035 if attacking or dodging else 0.09, _blend_age)
 			if weight >= 1.0:
@@ -414,3 +423,37 @@ func _set_camera() -> void:
 	var direction := Vector3(sin(angle), 0.0, cos(angle))
 	_camera.look_at_from_position(direction * 4.24 + Vector3.UP * 0.90, Vector3(0, -0.032, 0.08))
 	_sun.rotation_degrees = Vector3(-47, rad_to_deg(angle) - 35.0, 0)
+
+# ===== 普攻刀光：剑柄 / 剑尖双骨骼插槽（实际刀尖，不外扩） =====
+## 当前帧武器双插槽在“主角精灵本地坐标”下的偏移（游戏像素，原点=主角脚点 pos）：
+## 3D 正交相机投影(320) → 像素视图 80(÷4) → 游戏里 2 倍放大绘制，并减去 ANCHOR。
+func blade_socket_offsets() -> Array:
+	if _skeleton == null or _weapon == null or _camera == null:
+		return [Vector2.ZERO, Vector2.ZERO]
+	var xf: Transform3D = _skeleton.global_transform * _skeleton.get_bone_global_pose(_hand) * _weapon.transform
+	var hilt_screen: Vector2 = _camera.unproject_position(xf * BLADE_HILT_LOCAL)
+	var tip_screen: Vector2 = _camera.unproject_position(xf * BLADE_TIP_LOCAL)
+	var k: float = SIZE.x / float(_model_view.size.x)
+	return [hilt_screen * k - ANCHOR, tip_screen * k - ANCHOR]
+
+## 沿真实挥砍动画在 [t0, t1]（当前剪辑的动画时间，秒）之间逐点采真实双插槽：
+## 每帧在上一帧姿态与当前帧姿态之间按 1/4 动画帧细分采样（最多 32 个），返回 Vector4(hilt.xy, tip.xy)。
+## 采样完恢复当前渲染姿态，不影响本帧画面。
+func sample_blade_arc(t0: float, t1: float) -> Array:
+	if _animation == null or _skeleton == null or _weapon == null or _camera == null or _clip == &"":
+		return []
+	var length: float = _animation.get_animation(_clip).length
+	var a: float = clampf(t0, 0.0, length)
+	var b: float = clampf(t1, 0.0, length)
+	if b <= a + 0.00005:
+		var offs0: Array = blade_socket_offsets()
+		return [Vector4(offs0[0].x, offs0[0].y, offs0[1].x, offs0[1].y)]
+	var steps: int = clampi(int(ceil((b - a) * ACTION_RATE * 4.0)), 1, 32)
+	var out: Array = []
+	for i in range(steps + 1):
+		var t: float = lerpf(a, b, float(i) / float(steps))
+		_animation.seek(t, true)
+		var offs: Array = blade_socket_offsets()
+		out.append(Vector4(offs[0].x, offs[0].y, offs[1].x, offs[1].y))
+	_animation.seek(_pose_time, true)
+	return out

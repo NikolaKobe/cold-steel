@@ -13,46 +13,50 @@
       "id": "D1",
       "branch": 1,
       "name": "蓄势",
-      "desc": "每级蓄力速度成长 +1%",
+      "desc": "每级蓄力速度成长 +1%（龙族下放中）",
       "costs": [
         15,
         25,
         40,
         60
       ],
-      "req": ""
+      "req": "",
+      "disabled": true
     },
     {
       "id": "D2",
       "branch": 1,
       "name": "广大",
-      "desc": "剑气范围 +3%",
+      "desc": "剑气范围 +3%（龙族下放中）",
       "costs": [
         15,
         25,
         40
       ],
-      "req": "D1"
+      "req": "D1",
+      "disabled": true
     },
     {
       "id": "D3",
       "branch": 1,
       "name": "御风",
-      "desc": "闪避收尾甩出剑气",
+      "desc": "闪避收尾甩出剑气（龙族下放中）",
       "costs": [
         40
       ],
-      "req": "D1"
+      "req": "D1",
+      "disabled": true
     },
     {
       "id": "D4",
       "branch": 1,
       "name": "双流",
-      "desc": "十五级起双发剑气",
+      "desc": "十五级起双发剑气（龙族下放中）",
       "costs": [
         60
       ],
-      "req": "D2"
+      "req": "D2",
+      "disabled": true
     },
     {
       "id": "M1",
@@ -111,7 +115,7 @@
       "id": "G2",
       "branch": 0,
       "name": "坚盾",
-      "desc": "初始生命 +1",
+      "desc": "初始生命 +34",
       "costs": [
         50,
         70

@@ -35,19 +35,19 @@
     },
     {
       "id": "wave",
-      "name": "剑气",
+      "name": "大劈",
       "damage": 32.0,
-      "cooldown": 1.45,
+      "cooldown": 1.1,
       "arc": 190.0,
       "arc_offset": -15.0,
       "reach": 64.0,
       "push": 150.0,
-      "duration": 1.4,
-      "contact_start": 0.4524,
-      "contact_end": 0.5238,
+      "duration": 1.0333,
+      "contact_start": 0.6129,
+      "contact_end": 0.7097,
       "lunge": 48.0,
       "level": 1,
-      "wave_release": 0.4286
+      "wave_release": 0.5806
     }
   ]
 }

@@ -4,7 +4,7 @@
     "hp_per_depth": 0.38,
     "speed_per_depth": 0.045,
     "damage_per_depth": 0.12,
-    "damage_cap": 1.5
+    "damage_cap": 25.0
   },
   "enemies": [
     {
@@ -13,7 +13,7 @@
       "radius": 8.0,
       "hp": 9.0,
       "speed": 108.0,
-      "damage": 0.5,
+      "damage": 8.0,
       "xp": 3,
       "color": "#b489da",
       "armored": false,
@@ -28,7 +28,7 @@
       "radius": 14.0,
       "hp": 30.0,
       "speed": 46.0,
-      "damage": 0.75,
+      "damage": 13.0,
       "xp": 5,
       "color": "#dc675f",
       "armored": true,
@@ -43,7 +43,7 @@
       "radius": 12.0,
       "hp": 20.0,
       "speed": 46.0,
-      "damage": 0.5,
+      "damage": 8.0,
       "xp": 5,
       "color": "#81b9d4",
       "armored": false,
@@ -58,7 +58,7 @@
       "radius": 32.0,
       "hp": 230.0,
       "speed": 66.0,
-      "damage": 1.0,
+      "damage": 17.0,
       "xp": 40,
       "color": "#df725f",
       "armored": false,
@@ -73,7 +73,7 @@
       "radius": 12.0,
       "hp": 16.0,
       "speed": 58.0,
-      "damage": 0.5,
+      "damage": 8.0,
       "xp": 4,
       "color": "#a9c198",
       "armored": false,
@@ -88,7 +88,7 @@
       "radius": 16.0,
       "hp": 26.0,
       "speed": 52.0,
-      "damage": 0.5,
+      "damage": 8.0,
       "xp": 3,
       "color": "#b68ec0",
       "armored": false,
@@ -107,7 +107,7 @@
       "radius": 21.0,
       "hp": 58.0,
       "speed": 36.0,
-      "damage": 1.0,
+      "damage": 17.0,
       "xp": 7,
       "color": "#ccac82",
       "armored": true,
@@ -122,7 +122,7 @@
       "radius": 8.0,
       "hp": 8.0,
       "speed": 92.0,
-      "damage": 0.4,
+      "damage": 7.0,
       "xp": 1,
       "color": "#dbb6e4",
       "armored": false,
@@ -137,7 +137,7 @@
       "radius": 13.0,
       "hp": 34.0,
       "speed": 46.0,
-      "damage": 0.75,
+      "damage": 13.0,
       "xp": 5,
       "color": "#d8cba4",
       "armored": true,
@@ -175,7 +175,7 @@
       "radius": 10.0,
       "hp": 12,
       "speed": 92,
-      "damage": 0.5,
+      "damage": 8.0,
       "xp": 2,
       "color": "#a9c4d6",
       "armored": false,
@@ -195,7 +195,10 @@
         "attacks": [
           {
             "act": "pounce",
-            "range": [0, 128],
+            "range": [
+              0,
+              128
+            ],
             "dash": 120,
             "cooldown": 1.5
           }
@@ -208,7 +211,7 @@
       "radius": 12.0,
       "hp": 18,
       "speed": 58,
-      "damage": 0.5,
+      "damage": 8.0,
       "xp": 4,
       "color": "#e3e6ea",
       "armored": false,
@@ -227,10 +230,51 @@
         "turn": 540,
         "rush": 3.6,
         "attacks": [
-          {"act": "bite", "range": [0, 46], "reach": 52, "arc_degrees": 130, "when": "rooted", "cooldown": 0.9},
-          {"act": "spit", "range": [70, 300], "shot": "silk_net", "lob": true, "damage": 0, "ailment": "slowed",
-            "pool": {"fx": "silk_web", "radius": 92, "seconds": 6.0, "hold": 0.45, "most": 4}, "cooldown": 1.4, "recover": 0.25},
-          {"act": "spit", "range": [70, 240], "shot": "silk", "flight": 1.2, "damage": 0, "ailment": "rooted", "unless": "rooted", "cooldown": 2.2, "recover": 0.25}
+          {
+            "act": "bite",
+            "range": [
+              0,
+              46
+            ],
+            "reach": 52,
+            "arc_degrees": 130,
+            "when": "rooted",
+            "cooldown": 0.9
+          },
+          {
+            "act": "spit",
+            "range": [
+              70,
+              300
+            ],
+            "shot": "silk_net",
+            "lob": true,
+            "damage": 0,
+            "ailment": "slowed",
+            "pool": {
+              "fx": "silk_web",
+              "radius": 92,
+              "seconds": 6.0,
+              "hold": 0.45,
+              "most": 4
+            },
+            "cooldown": 1.4,
+            "recover": 0.25
+          },
+          {
+            "act": "spit",
+            "range": [
+              70,
+              240
+            ],
+            "shot": "silk",
+            "flight": 1.2,
+            "damage": 0,
+            "ailment": "rooted",
+            "unless": "rooted",
+            "cooldown": 2.2,
+            "recover": 0.25
+          }
         ]
       }
     },
@@ -240,7 +284,7 @@
       "radius": 16.0,
       "hp": 46,
       "speed": 44,
-      "damage": 1.0,
+      "damage": 17.0,
       "xp": 7,
       "color": "#7f8a84",
       "armored": false,
@@ -265,7 +309,10 @@
         "attacks": [
           {
             "act": "slam",
-            "range": [0, 74],
+            "range": [
+              0,
+              74
+            ],
             "aim_degrees": 40,
             "ahead": 38,
             "radius": 74,
@@ -281,7 +328,7 @@
       "radius": 11.5,
       "hp": 22,
       "speed": 70,
-      "damage": 0.5,
+      "damage": 8.0,
       "xp": 5,
       "color": "#ff8a3a",
       "armored": false,
@@ -301,7 +348,10 @@
         "attacks": [
           {
             "act": "breath",
-            "range": [0, 120],
+            "range": [
+              0,
+              120
+            ],
             "hold": 1.7,
             "tick": 0.25,
             "damage": 0.16,
@@ -321,7 +371,7 @@
       "radius": 10.0,
       "hp": 16,
       "speed": 76,
-      "damage": 0.5,
+      "damage": 8.0,
       "xp": 5,
       "color": "#9be04a",
       "armored": false,
@@ -347,7 +397,10 @@
         "attacks": [
           {
             "act": "bite",
-            "range": [0, 48],
+            "range": [
+              0,
+              48
+            ],
             "reach": 54,
             "arc_degrees": 130,
             "ailment": "poisoned",
@@ -355,7 +408,10 @@
           },
           {
             "act": "spit",
-            "range": [110, 300],
+            "range": [
+              110,
+              300
+            ],
             "shot": "venom",
             "lob": true,
             "damage": 0.8,
@@ -377,7 +433,7 @@
       "radius": 26.0,
       "hp": 1350,
       "speed": 100,
-      "damage": 1.0,
+      "damage": 17.0,
       "xp": 40,
       "color": "#8fb6d6",
       "armored": false,
@@ -419,7 +475,10 @@
             "id": "arm",
             "name": "镰刀臂",
             "shape": "capsules",
-            "groups": [6, 7],
+            "groups": [
+              6,
+              7
+            ],
             "radius": 3.2,
             "material": "metal",
             "multiplier": 0.05
@@ -428,7 +487,14 @@
             "id": "leg",
             "name": "蜘蛛腿",
             "shape": "capsules",
-            "groups": [0, 1, 2, 3, 4, 5],
+            "groups": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
             "radius": 2.6,
             "material": "metal",
             "multiplier": 0.15
@@ -623,7 +689,7 @@
       "radius": 26.0,
       "hp": 800,
       "speed": 36,
-      "damage": 1.0,
+      "damage": 17.0,
       "xp": 50,
       "color": "#a8a59a",
       "armored": false,
@@ -1088,15 +1154,31 @@
     }
   ],
   "ailments": [
-    {"id": "slowed", "name": "减速", "color": "#dfe6f2", "seconds": 0.2, "move": 0.55},
-    {"id": "rooted", "name": "定身", "color": "#ffffff", "seconds": 1.5, "move": 0.0, "resist": 6.0, "fx": "silk_snare", "dash_frees": true, "hit_frees": true},
+    {
+      "id": "slowed",
+      "name": "减速",
+      "color": "#dfe6f2",
+      "seconds": 0.2,
+      "move": 0.55
+    },
+    {
+      "id": "rooted",
+      "name": "定身",
+      "color": "#ffffff",
+      "seconds": 1.5,
+      "move": 0.0,
+      "resist": 6.0,
+      "fx": "silk_snare",
+      "dash_frees": true,
+      "hit_frees": true
+    },
     {
       "id": "burning",
       "name": "灼烧",
       "color": "#ff9a4a",
       "seconds": 3.0,
       "interval": 0.5,
-      "damage": 0.05,
+      "damage": 0.83,
       "fx": "burning"
     },
     {
@@ -1105,7 +1187,7 @@
       "color": "#a8e04a",
       "seconds": 4.0,
       "interval": 0.8,
-      "damage": 0.06,
+      "damage": 1.0,
       "fx": "poisoned"
     }
   ]

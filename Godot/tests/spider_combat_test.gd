@@ -25,7 +25,7 @@ func _duel(id: String, distance: float) -> Run.Enemy:
 	run.bullets.clear()
 	run.hazards.clear()
 	var p := run.player
-	p.hp = 3.0
+	p.hp = 100.0
 	p.invulnerable = 0.0
 	p.stealth_time = 0.0
 	p.dash_time = 0.0
@@ -70,7 +70,7 @@ func _test() -> void:
 
 	# 基础：扑上来咬一口，一次扑击只伤一次
 	var basic := _duel("spider_basic", 110.0)
-	_check(_until(2.0, func() -> bool: return p.hp < 3.0) > 0.6, "基础蛛要先蓄势再扑中")
+	_check(_until(2.0, func() -> bool: return p.hp < 100.0) > 0.6, "基础蛛要先蓄势再扑中")
 	var after := p.hp
 	_until(0.5, func() -> bool: return false)
 	_check(is_equal_approx(p.hp, after), "一次扑击不能伤两次")
@@ -88,7 +88,7 @@ func _test() -> void:
 	p.resists.rooted = 99.0                            # 缠不了的时候只会铺网
 	_check(_until(3.0, func() -> bool: return not run.hazards.is_empty()) > 0.0 and run.hazards[0].fx == "silk_web", "要在地上铺网")
 	_until(0.05, func() -> bool: return false)
-	_check(p.ailments.has("slowed") and not p.ailments.has("rooted") and run._ailment_drag() < 0.6 and is_equal_approx(p.hp, 3.0), "踩在网上只减速，不掉血")
+	_check(p.ailments.has("slowed") and not p.ailments.has("rooted") and run._ailment_drag() < 0.6 and is_equal_approx(p.hp, 100.0), "踩在网上只减速，不掉血")
 	silk.shoot = 99.0
 	p.pos += Vector2(60, 0)
 	_until(0.05, func() -> bool: return false)
@@ -99,7 +99,7 @@ func _test() -> void:
 	_check(_until(8.0, func() -> bool: return run.hazards.is_empty()) > 5.0, "网留 6 秒左右")
 	silk = _duel("spider_silk", 200.0)
 	_check(_until(6.0, func() -> bool: return p.ailments.has("rooted")) > 0.0 and is_zero_approx(run._ailment_drag()), "站着不动会被缠住")
-	_check(_until(1.5, func() -> bool: return p.hp < 3.0) > 0.0, "定身期间要来得及冲上来咬")
+	_check(_until(1.5, func() -> bool: return p.hp < 100.0) > 0.0, "定身期间要来得及冲上来咬")
 	_check(not p.ailments.has("rooted"), "挨了咬就松绑")
 	p.resists.clear()
 	run.afflict("rooted")
@@ -117,7 +117,7 @@ func _test() -> void:
 		tally.webs = maxi(tally.webs, run.hazards.filter(func(h) -> bool: return h.fx == "silk_web" and h.age < h.active).size())
 		if p.hp < tally.hp:
 			tally.bites += 1
-		p.hp = 3.0
+		p.hp = 100.0
 		tally.hp = p.hp
 		tally.run = tally.run + Run.DT if p.ailments.has("rooted") else 0.0
 		tally.stuck += Run.DT if p.ailments.has("rooted") else 0.0
@@ -130,7 +130,7 @@ func _test() -> void:
 	silk.shoot = 99.0
 	_until(2.5, func() -> bool: return false)
 	_check(silk.pos.distance_to(p.pos) > 120.0, "吐丝蛛要慢慢退开，现在离 %.0f" % silk.pos.distance_to(p.pos))
-	_check(silk.hp > 0.0 and is_equal_approx(p.hp, 3.0), "没定住时不近身咬")
+	_check(silk.hp > 0.0 and is_equal_approx(p.hp, 100.0), "没定住时不近身咬")
 
 	# 岩石：正面无效、背后有效、转身慢
 	var rock := _duel("spider_rock", 60.0)
@@ -139,7 +139,7 @@ func _test() -> void:
 	run.damage_enemy(rock, 5.0, Vector2.ONE * 50.0, false)
 	_check(rock.hp < rock.max_hp, "岩石蛛背后有效")
 	rock.knockback = Vector2.ZERO
-	_check(_until(2.0, func() -> bool: return p.hp < 3.0) > 0.7, "岩石蛛要砸得到人")
+	_check(_until(2.0, func() -> bool: return p.hp < 100.0) > 0.7, "岩石蛛要砸得到人")
 	rock = _duel("spider_rock", 60.0)
 	p.pos = rock.pos - Vector2.ONE.normalized() * 60.0
 	var turned := _until(6.0, func() -> bool: return rock.facing.dot(Vector2.ONE) < -1.0)
@@ -149,7 +149,7 @@ func _test() -> void:
 	_duel("spider_fire", 90.0)
 	_check(_until(2.0, func() -> bool: return p.ailments.has("burning")) > 0.4, "火焰蛛要点着人")
 	_until(1.0, func() -> bool: return false)
-	_check(p.hp < 2.8 and p.hp > 1.8, "喷火要持续掉血，剩 %.2f" % p.hp)
+	_check(p.hp < 97.0 and p.hp > 70.0, "喷火要持续掉血，剩 %.2f" % p.hp)
 	run.enemies.clear()
 	var lit := p.hp
 	_until(4.0, func() -> bool: return p.ailments.is_empty())
@@ -158,7 +158,7 @@ func _test() -> void:
 	_until(4.0, func() -> bool:
 		p.invulnerable = 1.0
 		return false)
-	_check(is_equal_approx(p.hp, 3.0) and p.ailments.is_empty(), "无敌时喷火无效")
+	_check(is_equal_approx(p.hp, 100.0) and p.ailments.is_empty(), "无敌时喷火无效")
 
 	# 毒液：远吐近咬，都中毒；落空的留一滩；死后毒雾
 	_duel("spider_venom", 200.0)
@@ -169,7 +169,7 @@ func _test() -> void:
 	_duel("spider_venom", 200.0)
 	_until(1.5, func() -> bool: return not run.bullets.is_empty())
 	p.pos += Vector2(0, 150)
-	_check(_until(3.0, func() -> bool: return not run.hazards.is_empty()) > 0.0 and is_equal_approx(p.hp, 3.0) and p.ailments.is_empty(), "躲开的毒液落地成一滩")
+	_check(_until(3.0, func() -> bool: return not run.hazards.is_empty()) > 0.0 and is_equal_approx(p.hp, 100.0) and p.ailments.is_empty(), "躲开的毒液落地成一滩")
 	run.enemies.clear()
 	p.pos = run.hazards[0].pos
 	_until(0.1, func() -> bool: return false)
