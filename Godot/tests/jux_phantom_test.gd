@@ -171,38 +171,39 @@ func _test() -> void:
 		"replacing active 并列 must end its effect and clear its 30s cooldown")
 	slot.tick(Run.DT, Vector2.ZERO, slot.player.pos + Vector2(160, 0), false, false, false, false, false, 0)
 	_check(not slot.phantom_active, "replaced 并列 phantom must vanish")
-	# --- D. 幻影蓄力使用最新 30 帧蓄力图集（与主角同一套 _show_charge_breath 序列），并降低 50% 不透明度 ---
-	var crun := _make_run(4646)
-	crun.player.level = 20
-	crun.player.aim = 0.0
-	crun.apply_treasure(gi)
-	crun._try_use_treasure(crun.player.pos + Vector2(160, 0))
+	# --- D. 蓄力已取消：按住旧蓄力键，主角和幻影都不蓄力；化魔后幻影按 0.5 秒前的样子变身 ---
+	var srun := _make_run(4646)
+	srun.apply_treasure(gi)
+	srun._try_use_treasure(srun.player.pos + Vector2(160, 0))
 	var field := Battlefield.new()
-	field.run = crun
+	field.run = srun
 	field.armed_motion_enabled = true
 	field.combat_feedback = CombatFeedback.new()
 	get_root().add_child(field)
-	var crun_aim := crun.player.pos + Vector2(160, 0)
-	for i in 10:
-		crun.tick(Run.DT, Vector2.ZERO, crun_aim, false, false, false, false, false, 0, false, false, true, false)
-		field.update_walk_animation(crun.room_revision)
+	var srun_aim := srun.player.pos + Vector2(160, 0)
+	var charged := false
+	for i in 65:
+		srun.tick(Run.DT, Vector2.ZERO, srun_aim, false, false, false, false, false, 0, false, false, true, false)
+		field.update_walk_animation(srun.room_revision)
 		field.refresh(Run.DT)
-	_check(crun.player.charging, "charge test: hero should be charging while holding charge")
-	var saw_charge := false
-	var last_frame := -1
-	for i in 55:
-		crun.tick(Run.DT, Vector2.ZERO, crun_aim, false, false, false, false, false, 0, false, false, true, false)
-		field.update_walk_animation(crun.room_revision)
+		charged = charged or srun.player.charging or srun.player.charge_time > 0.0 or field.phantom_charge_breath
+	_check(not charged, "holding the retired charge key must not charge the hero or the phantom")
+	srun.player.sp_kills = Run.SP_KILLS_REQUIRED
+	var turned := -1
+	for i in 60:
+		srun.tick(Run.DT, Vector2.ZERO, srun_aim, false, false, false, false, false, 0, false, false, false, false, i == 0)
+		field.update_walk_animation(srun.room_revision)
 		field.refresh(Run.DT)
-		if i >= 20 and field.phantom_charge_breath:
-			saw_charge = true
-			_check(field.phantom_charge_frame >= last_frame, "phantom charge frame must not run backwards (%d -> %d)" % [last_frame, field.phantom_charge_frame])
-			last_frame = field.phantom_charge_frame
-	_check(saw_charge and last_frame >= 8, "phantom must replay the new charge-breath sheet after 0.5s delay, frame=%d" % last_frame)
+		if i == 0:
+			_check(srun.player.sp_active and srun.player.branch == Run.BRANCH_DEMON, "SP test: hero should turn demon on the key press")
+		if turned < 0 and field.phantom_replay_run.player.branch == Run.BRANCH_DEMON:
+			turned = i
+	_check(srun.phantom_active, "turning demon must not end 并列")
+	_check(absf(turned * Run.DT - 0.5) < 0.04, "phantom must turn demon 0.5s after the hero, got tick %d" % turned)
 	_check(is_equal_approx(field.PHANTOM_OPACITY_SCALE, 0.5), "phantom opacity scale must be 0.5 (50%% lower than before)")
 	field.queue_free()
 	if failures == 0:
-		print("PASS jux_phantom_test: active 10s 并列 (30s cd), same-position spawn, 0.5s delayed movement/attack replay, 20% damage, single treasure slot, latest charge-breath sheet at 50% opacity")
+		print("PASS jux_phantom_test: active 10s 并列 (30s cd), same-position spawn, 0.5s delayed movement/attack replay, 20% damage, single treasure slot, no charging, demon turn replayed after 0.5s, 50% opacity")
 	else:
 		print("FAIL jux_phantom_test: %d failures" % failures)
 	quit(1 if failures > 0 else 0)
