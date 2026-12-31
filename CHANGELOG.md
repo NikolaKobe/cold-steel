@@ -1,5 +1,36 @@
 # 开发记录
 
+## 2026-12-31 构建 v2.19（versionCode 120）
+
+- **版本**：`Godot/export_presets.cfg` 升至 `version/code=120`、`version/name="2.19"`、Windows `2.19.0.0`。本版包含：修复怪物（重点葬刀蛛）攻击前摇也能被反击弹反。
+- **构建产物**：
+  - `apk/冷刃回廊.apk`：138,607,844 B，md5 `3af05dd99e7047187e744eea9c132902`，`--export-debug "Android"`，aapt2 确认 versionCode 120 / versionName 2.19，仅 arm64-v8a，已删除 `.idsig`，签名校验通过。
+  - `exe/冷刃回廊.exe`：252,069,272 B，md5 `bbc10a4fe2a45daca6ad37fba67fa064`，`--export-release "Windows Desktop"`，版本资源 2.19.0.0，需与同目录 `libspine_godot.windows.template_release.x86_64.dll`（1,728,000 B，md5 `65b966f1ba52782609fadaff546013f4`）一起使用。
+- **验证**：`counter_test`、`migration_smoke`、`data_system_test`、`hit_feel_test`、`spider_reaper_test` 通过；构建日志无 SCRIPT ERROR。
+
+## 2026-12-31 修复怪物攻击前摇也能被反击弹反
+
+- **原因**：`_counter_enemy_attack_active()` 之前把敌人的整个出招阶段都当成"攻击判定开着"——葬刀蛛只要进入 `phase == 1` 就算可弹反，而它剪刀前摇 0.75 秒、直刺/横扫前摇 0.4 秒起，判定体一靠近就提前触发反击；负岳蛛看整个 `phase == 1`（含震地起跳/落石/钻地前摇）、小蜘蛛看整个 `phase == 2`（含吐丝施法）、守卫/冲锋兽则干脆默认 true，同样会在前摇被弹反。
+- **修法**（`Godot/run.gd`）：
+  - 葬刀蛛：严格按 `spider_boss.json` 的 `hit_on → hit_off` 事件窗口判定，前摇、走位、收势与已经打出去（`fired`）的招都不算；窗口前留 `COUNTER_HIT_LEAD = 0.06s` 提前量，覆盖守卫接触检查先于敌人更新的一帧。
+  - 负岳蛛：只有冲锋途中（`charge_run`）和砸地/落地/咬的伤害事件附近（`slam` / `land` / `bite` 前 0.06s 到后 0.12s）算；前摇、蓄力、落石、钻地不算，`shed` 仍排除。
+  - 小蜘蛛：吐丝/吐毒不按本体攻击算（飞行弹体照旧由子弹判定拦截）；近战单次挥击只在 `release` 命中帧附近算；扑击在冲到 25% 之后才算；喷火在真正开始跳伤害（0.15s）之后才算。
+  - 士兵只在 `phase == 2` 且 `contact <= 0`（这一刀还没打出去）时算；守卫/女皇只在扑击 `phase == 2` 或落地砸击余波时算；冲锋兽蓄力 `phase == 1` 不算，冲锋途中或贴身接触未进冷却才算；普通接触怪在接触冷却中不算。
+- **测试**：`counter_test.gd` 新增葬刀蛛（前摇 0.2s 不触发/判定体不接触、命中窗口 0.70s 触发并接触、0.90s 收势不触发）、小蜘蛛前摇/扑击、负岳蛛震地前摇/落石/冲锋/落地窗口、士兵/守卫/冲锋兽前摇用例；`counter_test`、`migration_smoke`、`data_system_test`、`hit_feel_test`、`spider_reaper_test` 全部通过，0 个 SCRIPT ERROR。已在 v2.19 构建。
+
+## 2026-12-31 构建 v2.18（versionCode 119）
+
+- **版本**：`Godot/export_presets.cfg` 升至 `version/code=119`、`version/name="2.18"`、Windows `2.18.0.0`。本版包含：普通攻击挥砍中可随时按反击打断。
+- **构建产物**：
+  - `apk/冷刃回廊.apk`：138,599,652 B，md5 `5e495007a31b19350c1905732e08d87c`，`--export-debug "Android"`，aapt2 确认 versionCode 119 / versionName 2.18，仅 arm64-v8a，已删除 `.idsig`，签名校验通过。
+  - `exe/冷刃回廊.exe`：252,067,144 B，md5 `e20f54265dbc464bc86087019a776862`，`--export-release "Windows Desktop"`，版本资源 2.18.0.0，需与同目录 `libspine_godot.windows.template_release.x86_64.dll`（1,728,000 B，md5 `65b966f1ba52782609fadaff546013f4`）一起使用。
+- **验证**：`counter_test`、`migration_smoke`、`data_system_test`、`hit_feel_test` 通过；构建日志无 SCRIPT ERROR。
+
+## 2026-12-31 普通攻击挥砍中可随时按反击打断
+
+- **改动**（`Godot/run.gd`）：`_can_start_counter()` 不再要求 `not swing.active`；新增 `_cancel_swing_for_counter()`，在 `_start_counter()` 起手瞬间中断当前普攻挥砍，清空本刀待结算命中列表、取消追击与蓄力标记并停止刀光，随后同一帧直接进入反击蓄力，不用等攻击动作播完。被中断的那一刀不会在之后补结算伤害；蓄力、判定体、突进、收招硬直、闪避、受击、隐身等原有拦截条件不变。
+- **测试**：`counter_test.gd` 新增「普攻中途按反击」用例（当帧进入 `COUNTER_CHARGE`、`swing.active` 关闭、待命中列表清空、被取消的一刀不补伤害、反击蓄力继续）；`counter_test`、`migration_smoke`、`data_system_test`、`hit_feel_test` 全部 PASS，0 个 SCRIPT ERROR。已在 v2.18 构建。
+
 ## 2026-12-31 构建 v2.17（versionCode 118）
 
 - **版本**：`Godot/export_presets.cfg` 升至 `version/code=118`、`version/name="2.17"`、Windows `2.17.0.0`。本版包含：暂停界面 PC/手机按键布局设置、反击·突进斩滑行结束后不再锁操作。

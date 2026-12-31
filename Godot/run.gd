@@ -165,6 +165,8 @@ const COUNTER_GUARD_TIME := 20.0 / COUNTER_FPS
 const COUNTER_DASH_TIME := 40.0 / COUNTER_FPS
 const COUNTER_RECOVERY_TIME := 15.0 / COUNTER_FPS
 const COUNTER_HURT_LOCK := 0.36    # 蓄力被打断后的受击动画约 1/3 秒，这期间不可操作
+const COUNTER_HIT_LEAD := 0.06     # 判定体提前量：守卫接触检查在敌人更新之前，需覆盖命中帧前几帧，避免永远慢一帧
+const COUNTER_HIT_GRACE := 0.12    # 单次挥击命中帧后的容差，之后动作收势不再算可弹反
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META, CARD }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM, SPIDER_REAPER, SPIDER_COLOSSUS }
@@ -2860,12 +2862,25 @@ func _counter_num(key: String, fallback: float) -> float:
 
 func _can_start_counter() -> bool:
 	return player.hp > 0.0 and not player.held and player.hurt <= 0.0 and player.knockdown <= 0.0 \
-		and player.input_lock <= 0.0 and player.dash_time <= 0.0 and not swing.active \
+		and player.input_lock <= 0.0 and player.dash_time <= 0.0 \
 		and player.smoke_time < 0.0 and player.blink <= 0.0 and player.counter_state == COUNTER_NONE
+
+
+## 普通攻击挥砍中按下反击：立即中断当前这一刀（未结算的命中/刀光/追击一并取消）
+func _cancel_swing_for_counter() -> void:
+	if not swing.active:
+		return
+	swing.active = false
+	swing.charged = false
+	swing.hits.clear()
+	swing.egg_hits.clear()
+	swing.fixture_hits.clear()
+	pursuit_target = null
 
 
 ## 按下反击：锁定按下那一刻的 8 向朝向；按住蓄力最多 1 秒，期间站定
 func _start_counter(aim: float) -> void:
+	_cancel_swing_for_counter()
 	player.counter_state = COUNTER_CHARGE
 	player.counter_time = 0.0
 	player.counter_angle = qi_octant_angle(aim)
@@ -3022,25 +3037,96 @@ func _counter_guard_contacts() -> Dictionary:
 
 func _counter_enemy_attack_active(enemy: Enemy) -> bool:
 	if enemy.ai == "spider":
-		if enemy.phase == 2:
-			return true
-		if enemy.act.is_empty() or enemy.act == "grab_miss":
-			return false
-		return not (enemy.act.begins_with("stun") or enemy.act.begins_with("hurt"))
+		return _counter_spider_hit_active(enemy)
 	if enemy.ai == "soldier":
-		return enemy.phase == 2
+		# 士兵：phase 1 前摇不算，只有 phase 2 出手挥砍且这一刀还没打出去才算攻击判定
+		return enemy.phase == 2 and enemy.contact <= 0.0
 	if enemy.ai == "caster":
 		return false        # 术士本体不近战；它的法术弹体在上面按子弹判定
 	if enemy.ai == "reaper":
-		# 葬刀蛛只有 phase 1 才在出招；走位阶段贴身不算攻击判定，不能被提前弹反
-		return enemy.phase == 1 and not str(enemy.act).begins_with("stun")
+		# 葬刀蛛：走位、前摇、收势都不算；只有动作表里 hit_on→hit_off 的命中窗口才算
+		if enemy.phase != 1 or enemy.fired or str(enemy.act).begins_with("stun"):
+			return false
+		return _counter_reaper_hit_active(enemy)
 	if enemy.ai == "colossus":
-		# 负岳蛛同理；缩在土里/僵直/蜕壳炸石时不算可弹反的出手
+		# 负岳蛛：前摇/蓄力/落石/钻地过程都不算；只在冲锋途中和真正砸地/踢咬的命中帧附近算
 		if enemy.phase != 1 or ColossusAi.buried(enemy):
 			return false
-		return enemy.act != "stun" and enemy.act != "shed"
-	# 接触伤害型（鬼火/冲锋兽/守卫/分裂体等）：贴身就是攻击判定
-	return true
+		return _counter_colossus_hit_active(enemy)
+	if enemy.ai == "boss":
+		# 守卫/女皇：前摇、走位、远程弹幕施法都不算；只有扑击突进（phase 2）与落地砸击余波才算
+		return enemy.phase == 2 or (enemy.phase == 3 and enemy.slam_time > 0.0)
+	if enemy.ai == "charger":
+		# 重甲冲锋：蓄力前摇（phase 1）不算；冲锋途中（phase 2）或平时贴身接触且未进冷却才算
+		if enemy.phase == 1:
+			return false
+		return enemy.phase == 2 or enemy.contact <= 0.0
+	# 接触伤害型（鬼火/铁卫/行尸/分裂体/幼体等）：贴身就是攻击判定；刚撞完进入接触冷却时不算
+	return enemy.contact <= 0.0
+
+
+## 葬刀蛛：按 spider_boss.json 的 hit_on / hit_off 事件判断命中窗口，提前量覆盖守卫先于敌人更新的那一帧
+func _counter_reaper_hit_active(enemy: Enemy) -> bool:
+	var move: Dictionary = ReaperAi.move_of(enemy.act, ReaperAi.spec_of(enemy))
+	var events: Array = move.get("events", [])
+	var on_time := -1.0
+	for e: Dictionary in events:
+		var ename := str(e.get("name", ""))
+		var t := float(e.get("t", 0.0))
+		if ename == "hit_on":
+			on_time = t
+		elif ename == "hit_off" and on_time >= 0.0:
+			if enemy.act_age >= on_time - COUNTER_HIT_LEAD and enemy.act_age <= t + 0.02:
+				return true
+			on_time = -1.0
+	return false
+
+
+## 负岳蛛：冲锋整个冲撞段都算；其它招只在对应伤害事件（砸地/落地/咬）附近很短的一段时间算
+func _counter_colossus_hit_active(enemy: Enemy) -> bool:
+	var act: String = enemy.act
+	if act == "charge_run":
+		return true
+	var ev := ""
+	match act:
+		"charge_slam":
+			ev = "slam"
+		"quake_leap", "burrow_leap":
+			ev = "land"
+		"burrow_bite", "burrow_bite_end":
+			ev = "bite"
+		_:
+			return false
+	var t := ReaperAi.time_of(act, ev, ReaperAi.spec_of(enemy))
+	if t < 0.0:
+		return false
+	return enemy.act_age >= t - COUNTER_HIT_LEAD and enemy.act_age <= t + COUNTER_HIT_GRACE
+
+
+## 小蜘蛛：按 enemies.json 的攻击类型限制在真正出手阶段，前摇/收势/吐丝施法都不算
+func _counter_spider_hit_active(enemy: Enemy) -> bool:
+	if enemy.phase != 2:
+		return false
+	var spec: Dictionary = Data.enemy(enemy.type).spider
+	var attack_idx := int(enemy.attack)
+	if attack_idx < 0 or attack_idx >= spec.attacks.size():
+		return false
+	var attack: Dictionary = spec.attacks[attack_idx]
+	if str(attack.get("act", "")) != enemy.act:
+		return false
+	if not str(attack.get("shot", "")).is_empty():
+		return false        # 吐丝/吐毒等远程招式：本体不近战，飞行弹体在上面按子弹判定
+	if enemy.fired:
+		return false
+	var length := SpiderRig.seconds_of(str(spec.skin), enemy.act)
+	if float(attack.get("hold", 0.0)) > 0.0:
+		# 喷火：进入出手段后 0.15 秒开始持续跳伤害，整段保持可弹反
+		return enemy.act_age >= 0.15 - COUNTER_HIT_LEAD
+	if float(attack.get("dash", 0.0)) > 0.0:
+		# 扑击：冲出去 25% 之后才可能撞到人
+		return enemy.act_age >= length * 0.25 - COUNTER_HIT_LEAD
+	var release := float(SpiderRig.spec_of(str(spec.skin), enemy.act).get("release", 0.0)) * length
+	return enemy.act_age >= release - COUNTER_HIT_LEAD and enemy.act_age <= release + COUNTER_HIT_GRACE
 
 
 ## 结算伤害前先问判定体：只有从正面/侧前方来的攻击会被弹反，背后来刀照常挨打

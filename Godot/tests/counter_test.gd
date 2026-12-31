@@ -186,6 +186,26 @@ func _go() -> void:
 	_check(dodged, "dodge input works once dash slide ends")
 	_check(run.player.dash_time > 0.0, "dodge starts instead of being swallowed by follow-through")
 
+	# 3c) 普通攻击挥砍中随时可以按反击：当帧立即进入蓄力并中断当前这一刀，不再等到攻击动作结束，也不会迟一帧补伤害
+	run = _fresh_run()
+	angle = _open_angle(run)
+	aim = _aim_point(run, angle)
+	var attack_dir := Vector2.from_angle(angle)
+	_tick(run, Run.DT, aim, false, false, true)
+	_check(run.swing.active, "normal attack starts for counter-cancel test")
+	for i in 2:
+		_tick(run, Run.DT, aim, false, false)
+	_check(run.swing.active, "normal attack is mid-swing before pressing counter")
+	var dummy_atk := _spawn_dummy(run, run.player.pos + attack_dir * 40.0)
+	_tick(run, Run.DT, aim, true, true, true)
+	_check(run.player.counter_state == Run.COUNTER_CHARGE, "counter starts immediately during normal attack")
+	_check(not run.swing.active, "pressing counter cancels the current swing")
+	_check(run.swing.hits.is_empty() and run.swing.egg_hits.is_empty(), "cancelled swing drops pending hit lists")
+	for i in 30:
+		_tick(run, Run.DT, aim, false, true)
+	_check(is_equal_approx(dummy_atk.hp, dummy_atk.max_hp), "cancelled normal attack deals no delayed damage")
+	_check(run.player.counter_state == Run.COUNTER_CHARGE, "counter charge continues after cancelling swing")
+
 	# 判定体直接拦下正面打来的伤害（例如法术弹体/落石同帧命中）
 	run = _fresh_run()
 	angle = _open_angle(run)
@@ -208,7 +228,7 @@ func _go() -> void:
 	_check(run.player.hp == 75.0, "back hit during guard still damages")
 	_check(run.player.counter_state == Run.COUNTER_NONE, "back hit aborts guard")
 
-	# 只有敌人真正处于攻击判定时才算"撞到攻击"；走位/idle 不触发弹反
+	# 只有敌人真正处于攻击判定时才算"撞到攻击"；走位/idle/前摇/收势/施法都不触发弹反
 	run = _fresh_run()
 	angle = _open_angle(run)
 	aim = _aim_point(run, angle)
@@ -217,15 +237,101 @@ func _go() -> void:
 	dir = run.player.counter_dir
 	var idle_enemy := _spawn_dummy(run, run.player.pos + dir * 40.0, "reaper")
 	idle_enemy.ai = "reaper"
+	idle_enemy.type = Run.EnemyType.SPIDER_REAPER
 	idle_enemy.phase = 0
 	idle_enemy.hp = 500.0
-	idle_enemy.asleep = true   # 不让 AI 步进；只验证判定条件与接触检测
 	_check(not run._counter_enemy_attack_active(idle_enemy), "reaper roaming is not an attack hitbox")
-	idle_enemy.asleep = false
 	_check(run._counter_guard_contacts().is_empty(), "guard does not parry a roaming reaper")
+	# 葬刀蛛：前摇 0.75s（剪刀）期间不能弹反；hit_on 前 0.06s 到 hit_off 才是命中窗口；收势也不行
 	idle_enemy.phase = 1
-	idle_enemy.act = "thrust_sweep_R"
-	_check(run._counter_enemy_attack_active(idle_enemy), "reaper attack phase is an active hitbox")
+	idle_enemy.act = "scissor"
+	idle_enemy.act_age = 0.2
+	_check(not run._counter_enemy_attack_active(idle_enemy), "reaper windup is not an attack hitbox")
+	_check(run._counter_guard_contacts().is_empty(), "guard does not parry reaper windup")
+	idle_enemy.act_age = 0.70
+	_check(run._counter_enemy_attack_active(idle_enemy), "reaper active hit window is parryable")
+	_check(not run._counter_guard_contacts().is_empty(), "guard contacts reaper in active hit window")
+	idle_enemy.act_age = 0.90
+	_check(not run._counter_enemy_attack_active(idle_enemy), "reaper recovery after hit_off is not parryable")
+
+	# 小蜘蛛：前摇阶段不算；扑击冲到 25% 之后才算
+	run = _fresh_run()
+	angle = _open_angle(run)
+	aim = _aim_point(run, angle)
+	_tick(run, Run.DT, aim, true, true)
+	_tick(run, Run.DT, aim, false, false)
+	dir = run.player.counter_dir
+	var spider_e := _spawn_dummy(run, run.player.pos + dir * 40.0, "spider")
+	spider_e.attack = 0
+	spider_e.phase = 1
+	spider_e.act = "pounce_windup"
+	spider_e.act_age = 0.2
+	_check(not run._counter_enemy_attack_active(spider_e), "spider windup is not an attack hitbox")
+	_check(run._counter_guard_contacts().is_empty(), "guard does not parry spider windup")
+	var spider_attack: Dictionary = Data.enemy(spider_e.type).spider.attacks[0]
+	var pounce_len := SpiderRig.seconds_of(str(Data.enemy(spider_e.type).spider.skin), str(spider_attack.act))
+	spider_e.phase = 2
+	spider_e.act = str(spider_attack.act)
+	spider_e.act_age = 0.0
+	_check(not run._counter_enemy_attack_active(spider_e), "spider pounce startup is not yet an attack hitbox")
+	spider_e.act_age = pounce_len * 0.5
+	_check(run._counter_enemy_attack_active(spider_e), "spider pounce mid-dash is parryable")
+	_check(not run._counter_guard_contacts().is_empty(), "guard contacts spider mid-pounce")
+
+	# 负岳蛛：震地前摇/落石/钻地不算，落地命中帧附近与冲锋途中才算
+	run = _fresh_run()
+	angle = _open_angle(run)
+	aim = _aim_point(run, angle)
+	_tick(run, Run.DT, aim, true, true)
+	_tick(run, Run.DT, aim, false, false)
+	dir = run.player.counter_dir
+	var col_e := _spawn_dummy(run, run.player.pos + dir * 40.0, "contact")
+	col_e.ai = "colossus"
+	col_e.type = Run.EnemyType.SPIDER_COLOSSUS
+	col_e.phase = 1
+	col_e.act = "quake_leap"
+	col_e.act_age = 0.3
+	_check(not run._counter_enemy_attack_active(col_e), "colossus quake windup is not an attack hitbox")
+	col_e.act = "rock_throw"
+	col_e.act_age = 1.30
+	_check(not run._counter_enemy_attack_active(col_e), "colossus rock throw windup is not a body attack hitbox")
+	col_e.act = "charge_windup"
+	col_e.act_age = 0.2
+	_check(not run._counter_enemy_attack_active(col_e), "colossus charge windup is not an attack hitbox")
+	col_e.act = "charge_run"
+	col_e.act_age = 0.05
+	_check(run._counter_enemy_attack_active(col_e), "colossus charge rush is parryable")
+	col_e.act = "quake_leap"
+	col_e.act_age = 1.34
+	_check(run._counter_enemy_attack_active(col_e), "colossus landing hit window is parryable")
+	col_e.act_age = 0.5
+	_check(not run._counter_enemy_attack_active(col_e), "colossus mid-leap is not parryable")
+
+	# 士兵/守卫/冲锋兽同样只看真正出手阶段，前摇不触发
+	col_e.ai = "soldier"
+	col_e.type = Run.EnemyType.SKELETON
+	col_e.phase = 1
+	col_e.contact = 0.0
+	_check(not run._counter_enemy_attack_active(col_e), "soldier windup is not parryable")
+	col_e.phase = 2
+	_check(run._counter_enemy_attack_active(col_e), "soldier strike phase is parryable")
+	col_e.contact = 1.0
+	_check(not run._counter_enemy_attack_active(col_e), "spent soldier swing is not parryable")
+	col_e.ai = "boss"
+	col_e.type = Run.EnemyType.BOSS
+	col_e.phase = 1
+	col_e.slam_time = 0.0
+	_check(not run._counter_enemy_attack_active(col_e), "boss windup is not parryable")
+	col_e.phase = 2
+	_check(run._counter_enemy_attack_active(col_e), "boss pounce phase is parryable")
+	col_e.phase = 0
+	col_e.slam_time = 0.0
+	_check(not run._counter_enemy_attack_active(col_e), "boss idle/ranged phase is not a melee hitbox")
+	col_e.ai = "charger"
+	col_e.phase = 1
+	_check(not run._counter_enemy_attack_active(col_e), "charger windup is not parryable")
+	col_e.phase = 2
+	_check(run._counter_enemy_attack_active(col_e), "charger dash phase is parryable")
 
 	# 4) 按住蓄力期间被攻击：打断反击、播受击动画、受击期间不可操作
 	run = _fresh_run()
