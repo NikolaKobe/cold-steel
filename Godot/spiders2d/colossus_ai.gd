@@ -236,7 +236,7 @@ static func _perform(run, enemy, spec: Dictionary, dt: float) -> void:
 					return
 			["burrow_bite", "bite"], ["burrow_bite_end", "bite"]:
 				if ReaperAi._wave_reaches(run, spec, enemy.mark, c.burrow.radius):
-					run.hurt_player(enemy.damage * c.burrow.damage)
+					run.hurt_player(enemy.damage * c.burrow.damage, "", enemy.mark)
 			["regrow", "harden"]:
 				for zone: Dictionary in spec.hitzones:
 					if exposed(enemy, zone.id):
@@ -334,7 +334,7 @@ static func _rush(run, enemy, spec: Dictionary) -> void:
 		var side: Vector2 = ReaperAi.to_ground(way, spec).normalized().orthogonal()
 		if side.dot(ReaperAi.to_ground(run.player.pos - enemy.pos, spec)) < 0.0:
 			side = -side
-		run.hurt_player(enemy.damage * charge.damage)
+		run.hurt_player(enemy.damage * charge.damage, "", enemy.pos)
 		run.knock_player(ReaperAi.to_map(side * spec.slam_wave.knock_speed * 0.6, spec), spec.slam_wave.knock_drag, 0.15)
 	if k >= 1.0:                                       # 到点就震，不等下一帧
 		_enter(enemy, "charge_slam")

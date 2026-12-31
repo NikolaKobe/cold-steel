@@ -203,6 +203,51 @@
       "pitch_min": 0.97,
       "pitch_max": 1.04,
       "cooldown": 0.20
+    },
+    {
+      "id": "counter_charge",
+      "path": "res://assets/audio/hero-charge-start-%d.ogg",
+      "takes": 3,
+      "volume_db": -8.0,
+      "pitch_min": 0.95,
+      "pitch_max": 1.02,
+      "cooldown": 0.18
+    },
+    {
+      "id": "counter_guard",
+      "path": "res://assets/audio/hero-swing-slash-%d.ogg",
+      "takes": 6,
+      "volume_db": -8.5,
+      "pitch_min": 1.08,
+      "pitch_max": 1.18,
+      "cooldown": 0.05
+    },
+    {
+      "id": "counter_parry",
+      "path": "res://assets/audio/hero-blink-strike-%d.ogg",
+      "takes": 3,
+      "volume_db": -3.5,
+      "pitch_min": 1.04,
+      "pitch_max": 1.13,
+      "cooldown": 0.08
+    },
+    {
+      "id": "counter_dash",
+      "path": "res://assets/audio/hero-heavy-sweep-%d.ogg",
+      "takes": 3,
+      "volume_db": -4.0,
+      "pitch_min": 0.96,
+      "pitch_max": 1.04,
+      "cooldown": 0.10
+    },
+    {
+      "id": "counter_timeout",
+      "path": "res://assets/audio/hero-jux-end-%d.ogg",
+      "takes": 3,
+      "volume_db": -6.0,
+      "pitch_min": 0.82,
+      "pitch_max": 0.90,
+      "cooldown": 0.20
     }
   ]
 }

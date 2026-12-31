@@ -152,6 +152,19 @@ const CHARGED_SWING_DURATION := 0.52
 const HIT_FLASH_DURATION := 0.36
 const BLINK_WEIGHT := 1.35        # 影袭这一刀有多重，见 materials.json 的 impact
 const PHANTOM_WEIGHT := 0.7       # 幻影补的刀只有两成伤害，手感也轻一档
+## 反击：按住蓄力最多 1 秒 → 松手后 20 帧前向判定体 → 命中敌方攻击判定触发 40 帧带位移突进斩（全程无敌）
+## 数值（伤害/重量/位移/判定体尺寸/打击反馈）在 data/moves.json 的 counter 段，这里只保留状态与帧数口径
+const COUNTER_NONE := 0
+const COUNTER_CHARGE := 1
+const COUNTER_GUARD := 2
+const COUNTER_DASH := 3
+const COUNTER_RECOVERY := 4
+const COUNTER_FPS := 30.0
+const COUNTER_CHARGE_TIME := 30.0 / COUNTER_FPS
+const COUNTER_GUARD_TIME := 20.0 / COUNTER_FPS
+const COUNTER_DASH_TIME := 40.0 / COUNTER_FPS
+const COUNTER_RECOVERY_TIME := 15.0 / COUNTER_FPS
+const COUNTER_HURT_LOCK := 0.36    # 蓄力被打断后的受击动画约 1/3 秒，这期间不可操作
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META, CARD }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM, SPIDER_REAPER, SPIDER_COLOSSUS }
@@ -215,6 +228,13 @@ class Player:
 	var charge_time := 0.0
 	# 这次蓄力前踏已经推进了多少判定位移（世界像素）；每次起手清零，蓄力期间单调追到 CHARGE_LUNGE_OFFSETS[朝向]
 	var charge_lunge := Vector2.ZERO
+	# 反击状态机：0 无 / 1 按住蓄力 / 2 松手后的前向判定体 / 3 突进斩 / 4 按满 1 秒未松的收招硬直
+	var counter_state := 0
+	var counter_time := 0.0
+	var counter_angle := -PI / 2.0   # 屏幕系 8 向朝向，与贴图行一一对应
+	var counter_dir := Vector2.DOWN  # 世界方向：前向判定体与突进位移共用
+	var counter_travel := 0.0        # 本次突进已按曲线推进的意图距离（撞墙也继续计时，不会二次猛冲）
+	var counter_trail: Array[Vector2] = []
 	var inventory: Array[int] = []
 	# 宝物栏：已拥有的永久宝物 id -> true（不再消耗次数，主动使用后进入冷却）
 	var treasures: Dictionary = {}
@@ -498,6 +518,12 @@ class Player:
 		charging = false
 		charge_time = 0.0
 		charge_lunge = Vector2.ZERO
+		counter_state = 0
+		counter_time = 0.0
+		counter_angle = -PI / 2.0
+		counter_dir = Vector2.DOWN
+		counter_travel = 0.0
+		counter_trail.clear()
 		dash_time = 0.0
 		dash_cooldown = 0.0
 		dash_dir = Vector2.DOWN
@@ -1005,6 +1031,15 @@ var hurt_slowdown := 0.0
 var smoke_fx_time := -1.0
 var smoke_fx_pos := Vector2.ZERO
 var smoke_fx_dir := Vector2.RIGHT
+# 反击（data/moves.json counter 段）：弹反闪光的存活计时/位置，与本次突进已命中的敌人（每敌只吃一次）
+var _counter_cfg_cache: Dictionary = {}
+var _counter_hits: Array = []
+var _counter_parry_token := RefCounted.new()
+var counter_parry_time := -1.0
+var counter_parry_pos := Vector2.ZERO
+var counter_parry_dir := Vector2.RIGHT
+var counter_dash_hits := 0
+var _counter_prev_pos := Vector2.ZERO
 var knockback_scale := 1.0
 var banner := ""
 var banner_time := 0.0
@@ -1237,6 +1272,10 @@ func start(seed_value: int, start_theme := -1) -> void:
 	card_view = {}
 	cards.begin(self, seed_value)
 	_crash_save_timer = 0.0
+	_counter_cfg_cache = Data.counter_config()
+	_counter_hits.clear()
+	counter_parry_time = -1.0
+	counter_dash_hits = 0
 	mode = Mode.PLAY
 	_reset_attack_token_rules()
 	_start_floor(0)
@@ -1316,7 +1355,8 @@ func next_floor() -> void:
 func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		confirm: bool, buy: bool, pause: bool, restart: bool, choice: int,
 		dash_pressed := false, dash_held := false, charge_held := false,
-		treasure_pressed := false, sp_pressed := false, skill_pressed := -1) -> void:
+		treasure_pressed := false, sp_pressed := false, skill_pressed := -1,
+		counter_pressed := false, counter_held := false) -> void:
 	movement_delta = Vector2.ZERO
 	movement_input = Vector2.ZERO
 	match mode:
@@ -1384,6 +1424,10 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		dash_held = false
 		charge_held = false
 		treasure_pressed = false
+		sp_pressed = false
+		skill_pressed = -1
+		counter_pressed = false
+		counter_held = false
 	if player.knockdown > 0.0:
 		player.knockdown = maxf(0.0, player.knockdown - dt)
 		movement = Vector2.ZERO
@@ -1393,6 +1437,10 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		charge_held = false
 		treasure_pressed = false
 		skill_pressed = -1
+		counter_pressed = false
+		counter_held = false
+		if player.counter_state != COUNTER_NONE:
+			_abort_counter()
 	if hurt_slowdown > 0.0:
 		hurt_slowdown -= dt
 		dt *= 0.28
@@ -1451,6 +1499,31 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		player.charging = false
 		player.charge_time = 0.0
 		player.charge_was_held = false
+		if counter_parry_time >= 0.0:
+			counter_parry_time += dt
+			if counter_parry_time >= 0.24:
+				counter_parry_time = -1.0
+		# 反击按钮：按下起手（按住蓄力最多 1 秒）；蓄力/判定体/突进/收招硬直期间不接受其它操作
+		if counter_pressed and player.counter_state == COUNTER_NONE and _can_start_counter():
+			var counter_aim: float = (aim_point - player.pos).angle() if aim_point.distance_squared_to(player.pos) > 1.0 else player.aim
+			_start_counter(counter_aim)
+		# 突进位移在 0.42 秒已经走完，后面的 40 帧随挥不再锁操作：一有移动/闪避/攻击等输入就立刻收掉随挥照常行动；
+		# 没有输入时继续把随挥动作播完，不会硬生生截断动画。
+		if player.counter_state == COUNTER_DASH and player.counter_time >= _counter_num("dash_move_time", 0.42) - 0.0001:
+			var wants_action := movement.length() > 0.2 or dash_pressed or attack or counter_pressed \
+				or sp_pressed or treasure_pressed or skill_pressed >= 0
+			if wants_action:
+				_abort_counter()
+				player.invulnerable = minf(player.invulnerable, 0.08)
+				player.dodge_check = 0.0
+		if player.counter_state != COUNTER_NONE:
+			attack = false
+			dash_pressed = false
+			dash_held = false
+			sp_pressed = false
+			treasure_pressed = false
+			charge_held = false
+			skill_pressed = -1
 		# SP 键：集满 20 杀后按下化魔（血怒随变身自动开启 30 秒）
 		if sp_pressed and player.sp_kills >= SP_KILLS_REQUIRED and not player.sp_active \
 				and player.smoke_time < 0.0 and player.dash_time <= 0.0:
@@ -1461,6 +1534,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			_start_dash(movement)
 		player.sprinting = dash_held and player.dash_time <= 0.0 and not player.charging and player.smoke_time < 0.0
 		var before_movement := player.pos
+		_update_counter_state(dt, counter_held)
 		if was_dashing and player.dash_time <= 0.0:
 			_on_dash_end()
 		player.afterimage_time = maxf(0.0, player.afterimage_time - dt)
@@ -1474,9 +1548,17 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		player.buff_cd = maxf(0.0, player.buff_cd - dt)
 		player.slash_time = maxf(0.0, player.slash_time - dt)
 		if not cards.rush.is_empty():                # 大卡「冲锋」：跑步动画跟着冲的方向
+			if player.counter_state != COUNTER_NONE:
+				player.dash_trail.clear()
+				movement_input = Vector2.ZERO
+			else:
+				player.dash_trail.clear()
+				movement_input = Vector2.from_angle(cards.rush.angle)
+				cards.advance(self, dt)
+		elif player.counter_state != COUNTER_NONE:
+			# 蓄力/判定体/突进/收招硬直期间站定：位移只由反击突进本身驱动
 			player.dash_trail.clear()
-			movement_input = Vector2.from_angle(cards.rush.angle)
-			cards.advance(self, dt)
+			movement_input = Vector2.ZERO
 		elif player.dash_time > 0.0:
 			player.pos = _move_player(player.dash_dir * DASH_SPEED * dt)
 			player.dash_trail.append(player.pos)
@@ -1501,10 +1583,13 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			player.knock = Vector2.ZERO
 		movement_delta = player.pos - before_movement
 		# 蓄力时锁定方向：起手按住蓄力键那一刻的朝向就是这一刀的方向，蓄力期间转鼠标/划屏都不再改朝向
-		if not player.charging:
+		# 反击同理：按下反击键那一刻的 8 向朝向锁死，蓄力/判定体/突进都沿这个方向
+		if player.counter_state != COUNTER_NONE:
+			player.aim = player.counter_angle
+		elif not player.charging:
 			player.aim = (aim_point - player.pos).angle()
 		_update_charge_lunge()
-		if attack and not swing.active and player.cooldown <= 0.0 and player.dash_time <= 0.0 and player.smoke_time < 0.0:
+		if attack and not swing.active and player.cooldown <= 0.0 and player.dash_time <= 0.0 and player.smoke_time < 0.0 and player.counter_state == COUNTER_NONE:
 			if time - player.last_attack > 1.15 or move_data(player.next_move).level > player.level:
 				player.next_move = 0
 			start_swing(player.next_move)
@@ -2347,6 +2432,8 @@ func _qi_launch(origin: Vector2, aim_screen: float) -> Dictionary:
 ## 主角当前面朝的方向（屏幕系 8 向档位角，与画面上的朝向贴图一致）：蓄力看 aim，出招看招式朝向，
 ## 闪避看冲刺方向，其余看最后一次移动方向。手机端普攻/蓄力就按这个方向出招。
 func facing_angle() -> float:
+	if player.counter_state != COUNTER_NONE:
+		return player.counter_angle
 	if player.charging:
 		return qi_octant_angle(player.aim)
 	if swing.active:
@@ -2761,6 +2848,243 @@ func _move_player(motion: Vector2) -> Vector2:
 		return slide
 	return player.pos
 
+func _counter_cfg() -> Dictionary:
+	if _counter_cfg_cache.is_empty():
+		_counter_cfg_cache = Data.counter_config()
+	return _counter_cfg_cache
+
+
+func _counter_num(key: String, fallback: float) -> float:
+	return float(_counter_cfg().get(key, fallback))
+
+
+func _can_start_counter() -> bool:
+	return player.hp > 0.0 and not player.held and player.hurt <= 0.0 and player.knockdown <= 0.0 \
+		and player.input_lock <= 0.0 and player.dash_time <= 0.0 and not swing.active \
+		and player.smoke_time < 0.0 and player.blink <= 0.0 and player.counter_state == COUNTER_NONE
+
+
+## 按下反击：锁定按下那一刻的 8 向朝向；按住蓄力最多 1 秒，期间站定
+func _start_counter(aim: float) -> void:
+	player.counter_state = COUNTER_CHARGE
+	player.counter_time = 0.0
+	player.counter_angle = qi_octant_angle(aim)
+	player.counter_dir = Vector2.from_angle(_fan_angle(player.pos, player.counter_angle))
+	player.counter_travel = 0.0
+	player.counter_trail.clear()
+	player.aim = player.counter_angle
+	player.move_dir = Vector2.from_angle(player.counter_angle)
+	player.dodge_check = 0.0
+	hero_action.emit("counter_charge", false)
+
+
+func _enter_counter_guard() -> void:
+	player.counter_state = COUNTER_GUARD
+	player.counter_time = 0.0
+	hero_action.emit("counter_guard", false)
+
+
+func _enter_counter_recovery() -> void:
+	player.counter_state = COUNTER_RECOVERY
+	player.counter_time = 0.0
+	hero_action.emit("counter_timeout", false)
+	notice.emit(player.pos + Vector2(0.0, -18.0), "收招", Color("#c9cdd4"))
+
+
+func _end_counter() -> void:
+	player.counter_state = COUNTER_NONE
+	player.counter_time = 0.0
+	player.counter_travel = 0.0
+	player.counter_trail.clear()
+
+
+func _abort_counter() -> void:
+	_end_counter()
+	_counter_hits.clear()
+	player.dodge_check = 0.0
+
+
+## 蓄力期间挨打：按需求打断反击、播正常受击动画，并在受击动画期间锁住操作
+func _break_counter_for_hurt() -> void:
+	_abort_counter()
+	player.input_lock = maxf(player.input_lock, COUNTER_HURT_LOCK)
+
+
+func _update_counter_state(dt: float, held: bool) -> void:
+	if player.counter_state == COUNTER_NONE:
+		return
+	player.counter_time += dt
+	match player.counter_state:
+		COUNTER_CHARGE:
+			if not held:
+				_enter_counter_guard()
+			elif player.counter_time >= COUNTER_CHARGE_TIME - 0.0001:
+				player.counter_time = COUNTER_CHARGE_TIME
+				_enter_counter_recovery()
+		COUNTER_GUARD:
+			var contact := _counter_guard_contacts()
+			if not contact.is_empty():
+				_counter_success(contact.get("pos", player.pos + player.counter_dir * _counter_num("guard_start", 16.0)), contact.get("ref", null))
+				return
+			if player.counter_time >= COUNTER_GUARD_TIME - 0.0001:
+				_end_counter()
+		COUNTER_DASH:
+			_advance_counter_dash(dt)
+			player.invulnerable = maxf(player.invulnerable, 0.05)
+			if player.counter_time >= COUNTER_DASH_TIME - 0.0001:
+				_end_counter()
+		COUNTER_RECOVERY:
+			if player.counter_time >= COUNTER_RECOVERY_TIME - 0.0001:
+				_end_counter()
+
+
+## 突进位移：0.42 秒内按快起缓停曲线走完 150px，实际位置受墙面/虫卵碰撞约束
+func _advance_counter_dash(dt: float) -> void:
+	var previous := _counter_prev_pos
+	var move_time := maxf(0.05, _counter_num("dash_move_time", 0.42))
+	var distance := _counter_num("dash_distance", 150.0)
+	var u := clampf(player.counter_time / move_time, 0.0, 1.0)
+	var target := distance * (1.0 - pow(1.0 - u, 2.6))
+	var step := target - player.counter_travel
+	if step > 0.0001:
+		player.pos = _move_player(player.counter_dir * step)
+		player.counter_travel = target
+		# 撞墙后不再累积位移，人物停在墙边，之后也不会二次猛冲
+		if target > distance - 0.001 and player.counter_travel > target:
+			player.counter_travel = target
+	if player.counter_trail.is_empty() or player.counter_trail[-1].distance_squared_to(player.pos) > 9.0:
+		player.counter_trail.append(player.pos)
+		if player.counter_trail.size() > 10:
+			player.counter_trail.pop_front()
+	var hit_from := _counter_num("dash_hit_from", 0.03)
+	var hit_to := _counter_num("dash_hit_to", 0.55)
+	if player.counter_time >= hit_from and player.counter_time <= hit_to:
+		_counter_damage_path(previous, player.pos)
+	_counter_prev_pos = player.pos
+
+
+## 突进路径每一段都结算一次：每个敌人只吃一下，重量/暴击/吸血/击退沿用普通伤害管线
+func _counter_damage_path(from: Vector2, to: Vector2) -> void:
+	var radius := _counter_num("dash_hit_radius", 30.0)
+	var direction := player.counter_dir
+	if to.distance_squared_to(from) > 0.01:
+		direction = (to - from).normalized()
+	var weight := _counter_num("weight", 2.2)
+	var push := _counter_num("push", 250.0)
+	var base_damage := _counter_num("damage", 40.0)
+	for enemy in enemies:
+		if enemy.hp <= 0.0 or _counter_hits.has(enemy):
+			continue
+		var hitzone: Dictionary = {}
+		var touched := false
+		if ReaperAi.has_hitzones(enemy):
+			hitzone = ReaperAi.hit_on_segment(enemy, from, to, radius)
+			touched = not hitzone.is_empty()
+		else:
+			touched = _segment_distance(enemy.pos, from, to) <= _hurt_radius(enemy) + radius
+		if not touched:
+			continue
+		_counter_hits.append(enemy)
+		var crit := rng.randf() < clampf(player.crit, 0.0, 1.0)
+		var amount := base_damage * _damage_multiplier()
+		if crit:
+			amount *= player.crit_damage
+		damage_enemy(enemy, amount, direction * push, crit, false, true, hitzone, weight)
+		counter_dash_hits += 1
+
+
+## 前方判定体当前撞到的敌方攻击判定：飞行弹体、处于出手动作的敌人、贴身就是攻击判定的接触怪
+func _counter_guard_contacts() -> Dictionary:
+	var start := _counter_num("guard_start", 16.0)
+	var length := _counter_num("guard_length", 38.0)
+	var radius := _counter_num("guard_radius", 24.0)
+	var a := player.pos + player.counter_dir * start
+	var b := player.pos + player.counter_dir * (start + length)
+	for bullet in bullets:
+		if bullet.life <= 0.0 or bullet.dissipate > 0.0:
+			continue
+		if _segment_distance(bullet.pos, a, b) <= radius + 7.0:
+			return {"pos": bullet.pos, "ref": bullet}
+	for enemy in enemies:
+		if enemy.hp <= 0.0 or enemy.asleep:
+			continue
+		if not _counter_enemy_attack_active(enemy):
+			continue
+		var reach := _hurt_radius(enemy)
+		var attack_pos := enemy.pos
+		var toward := (player.pos + player.counter_dir * (start + length * 0.5)) - enemy.pos
+		if toward.length() > 1.0:
+			attack_pos = enemy.pos + toward.normalized() * minf(reach, toward.length())
+		if _segment_distance(attack_pos, a, b) <= radius + reach:
+			return {"pos": attack_pos, "ref": enemy}
+	return {}
+
+
+func _counter_enemy_attack_active(enemy: Enemy) -> bool:
+	if enemy.ai == "spider":
+		if enemy.phase == 2:
+			return true
+		if enemy.act.is_empty() or enemy.act == "grab_miss":
+			return false
+		return not (enemy.act.begins_with("stun") or enemy.act.begins_with("hurt"))
+	if enemy.ai == "soldier":
+		return enemy.phase == 2
+	if enemy.ai == "caster":
+		return false        # 术士本体不近战；它的法术弹体在上面按子弹判定
+	if enemy.ai == "reaper":
+		# 葬刀蛛只有 phase 1 才在出招；走位阶段贴身不算攻击判定，不能被提前弹反
+		return enemy.phase == 1 and not str(enemy.act).begins_with("stun")
+	if enemy.ai == "colossus":
+		# 负岳蛛同理；缩在土里/僵直/蜕壳炸石时不算可弹反的出手
+		if enemy.phase != 1 or ColossusAi.buried(enemy):
+			return false
+		return enemy.act != "stun" and enemy.act != "shed"
+	# 接触伤害型（鬼火/冲锋兽/守卫/分裂体等）：贴身就是攻击判定
+	return true
+
+
+## 结算伤害前先问判定体：只有从正面/侧前方来的攻击会被弹反，背后来刀照常挨打
+func _counter_blocks_hit(attacker_pos: Vector2) -> bool:
+	if attacker_pos == Vector2.INF:
+		return true
+	var offset := attacker_pos - player.pos
+	if offset.length_squared() < 4.0:
+		return true
+	return offset.normalized().dot(player.counter_dir) >= -0.05
+
+
+## 判定体撞到攻击：立刻切突进斩、全程无敌，并打出一记盾牌材质的重手感火花/顿帧/震屏
+func _counter_success(hit_pos: Vector2 = Vector2.INF, source: Variant = null) -> void:
+	var pos := hit_pos
+	if pos == Vector2.INF:
+		pos = player.pos + player.counter_dir * _counter_num("guard_start", 16.0)
+	if source is Enemy:
+		(source as Enemy).fired = true
+	player.counter_state = COUNTER_DASH
+	player.counter_time = 0.0
+	player.counter_travel = 0.0
+	player.counter_trail.clear()
+	player.counter_trail.append(player.pos)
+	_counter_prev_pos = player.pos
+	_counter_hits.clear()
+	counter_dash_hits = 0
+	player.invulnerable = maxf(player.invulnerable, COUNTER_DASH_TIME + 0.08)
+	player.hurt = 0.0
+	player.hit_flash = 0.0
+	player.dodge_check = COUNTER_DASH_TIME
+	player.knock = Vector2.ZERO
+	counter_parry_time = 0.0
+	counter_parry_pos = pos
+	counter_parry_dir = player.counter_dir
+	hero_action.emit("counter_parry", false)
+	hero_action.emit("counter_dash", false)
+	notice.emit(player.pos + Vector2(0.0, -18.0), "反击", Color("#b8f4ff"))
+	var mat := str(_counter_cfg().get("parry_material", "shield"))
+	material_hit.emit(_counter_parry_token, pos, player.counter_dir, mat, true,
+		_counter_num("parry_weight", 1.35), true, false)
+	camera_shake.emit(player.counter_dir, _counter_num("parry_shake", 3.4), _counter_num("parry_shake_time", 0.16))
+
+
 func _start_demon_rage() -> void:
 	var dur: float = SP_DURATION * (1.0 + player.rage_duration_bonus)
 	player.buff_max = dur
@@ -2936,9 +3260,9 @@ func _update_bullets(dt: float) -> void:
 		var hit: bool = flying and not (attack.get("lob", false) and bullet.damage <= 0.0) and bullet.pos.distance_to(player.pos) < PLAYER_RADIUS + 6.0
 		if hit:
 			if attack.is_empty():
-				hurt_player(bullet.damage)
+				hurt_player(bullet.damage, "", bullet.pos)
 			elif bullet.damage > 0.0:
-				hurt_player(bullet.damage, attack.ailment)
+				hurt_player(bullet.damage, attack.ailment, bullet.pos)
 			elif player.invulnerable <= 0.0:           # 蛛丝不伤人，只缠人
 				afflict(attack.ailment)
 		if hit or not flying:
@@ -3028,7 +3352,7 @@ func _update_rocks(dt: float) -> void:
 			camera_shake.emit(Vector2.DOWN, 3.0 if rock.thrown else 0.8, 0.24 if rock.thrown else 0.10)
 			var off := (player.pos - rock.at) / Vector2(1.0, rock.depth)
 			if not dead and player.invulnerable <= 0.0 and not player.held and off.length() <= rock.radius + PLAYER_RADIUS:
-				hurt_player(rock.damage)
+				hurt_player(rock.damage, "", rock.at)
 				if rock.thrown:                        # 大石头炸开，把人往外掀
 					knock_player((off.normalized() if not off.is_zero_approx() else Vector2.DOWN) * Vector2(1.0, rock.depth) * 460.0, 7.0, 0.16)
 
@@ -3378,9 +3702,20 @@ func update_waves(dt: float) -> void:
 			wave.dissipate = QI_DISSIPATE_TIME
 
 
-func hurt_player(damage: float, ailment := "") -> void:
-	if player.invulnerable > 0.0 or player.stealth_time > 0.0 or player.hp <= 0.0:
+func hurt_player(damage: float, ailment := "", attacker_pos := Vector2.INF) -> void:
+	if player.hp <= 0.0 or player.counter_state == COUNTER_DASH:
 		return
+	# 判定体在角色前方：松开后的 20 帧内，正面/侧前方打到身上的攻击先被拦下并触发反击
+	if player.counter_state == COUNTER_GUARD and _counter_blocks_hit(attacker_pos):
+		_counter_success(player.pos + player.counter_dir * _counter_num("guard_start", 16.0), null)
+		return
+	if player.invulnerable > 0.0 or player.stealth_time > 0.0:
+		return
+	# 按住蓄力时挨打：按需求打断反击、播正常受击动画，受击动画期间不可操作；判定体/收招中挨打同理直接取消
+	if player.counter_state == COUNTER_CHARGE:
+		_break_counter_for_hurt()
+	elif player.counter_state != COUNTER_NONE:
+		_abort_counter()
 	player.dodge_check = 0.0
 	player.hp = maxf(0.0, player.hp - damage)
 	player.invulnerable = 0.85
@@ -3401,8 +3736,10 @@ func hurt_player(damage: float, ailment := "") -> void:
 
 ## 把主角沿 velocity 震飞一段距离，并可触发后仰倒地；不绕过无敌判断，调用方应先确认命中成立
 func knock_player(velocity: Vector2, drag := 6.5, lock := 0.0, knockdown := 0.0) -> void:
-	if player.hp <= 0.0 or player.held:
+	if player.hp <= 0.0 or player.held or player.counter_state == COUNTER_DASH:
 		return
+	if player.counter_state != COUNTER_NONE:
+		_abort_counter()
 	player.knock = velocity
 	player.knock_drag = maxf(0.1, drag)
 	if not velocity.is_zero_approx():
@@ -3418,8 +3755,10 @@ func knock_player(velocity: Vector2, drag := 6.5, lock := 0.0, knockdown := 0.0)
 
 ## 钉在爪上挨的一下：主角躲不了，所以不看受击保护
 func gore_player(damage: float, ailment: String) -> void:
-	if player.hp <= 0.0:
+	if player.hp <= 0.0 or player.counter_state == COUNTER_DASH:
 		return
+	if player.counter_state != COUNTER_NONE:
+		_abort_counter()
 	player.hp = maxf(0.0, player.hp - damage)
 	player.hit_flash = 1.0
 	hurt_slowdown = maxf(hurt_slowdown, 0.06)
@@ -4050,7 +4389,7 @@ func update_enemies(dt: float) -> void:
 		enemy.knockback *= exp(-KNOCKBACK_DECAY * dt)
 		if not soldier and not spider and enemy.contact <= 0.0 and enemy.pos.distance_to(player.pos) < enemy.radius + PLAYER_RADIUS + 1.0:
 			if try_acquire_attack_token(enemy, ATTACK_TOKEN_MELEE):
-				hurt_player(enemy.damage)
+				hurt_player(enemy.damage, "", enemy.pos)
 				enemy.contact = 0.85
 				enemy.token_hold = 0.35
 	for spawn in pending:
@@ -4084,7 +4423,7 @@ func _soldier(enemy: Enemy, delta: Vector2, dt: float) -> Vector2:
 		2:
 			if enemy.contact <= 0.0 and delta.length() <= melee.reach \
 				and absf(angle_difference(enemy.charge_angle, delta.angle())) <= melee.arc * 0.5:
-				hurt_player(enemy.damage)
+				hurt_player(enemy.damage, "", enemy.pos)
 				enemy.contact = melee.strike + 1.0
 			if enemy.phase_time <= 0.0:
 				enemy.phase = 3
@@ -4147,7 +4486,7 @@ func _boss_slam(enemy: Enemy, rage: bool) -> void:
 	enemy.slam_time = 0.30
 	var reach := enemy.radius * 3.3
 	if player.pos.distance_to(enemy.pos) < reach:
-		hurt_player(enemy.damage * (1.35 if rage else 1.15))
+		hurt_player(enemy.damage * (1.35 if rage else 1.15), "", enemy.pos)
 	enemy_action.emit("boss_slam", enemy.pos)
 	notice.emit(enemy.pos, "砸击", Color("#f2b06a"))
 

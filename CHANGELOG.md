@@ -1,5 +1,52 @@
 # 开发记录
 
+## 2026-12-31 构建 v2.17（versionCode 118）
+
+- **版本**：`Godot/export_presets.cfg` 升至 `version/code=118`、`version/name="2.17"`、Windows `2.17.0.0`。本版包含：暂停界面 PC/手机按键布局设置、反击·突进斩滑行结束后不再锁操作。
+- **构建产物**：
+  - `apk/冷刃回廊.apk`：138,599,652 B，md5 `f13542c4347a558c592127500f59709f`，`--export-debug "Android"`，aapt2 确认 versionCode 118 / versionName 2.17，仅 arm64-v8a，已删除 `.idsig`，v2/v3 签名校验通过。
+  - `exe/冷刃回廊.exe`：252,066,504 B，md5 `dc7ab321099c2490ac9e603818af18d8`，`--export-release "Windows Desktop"`，版本资源 2.17.0.0，需与同目录 `libspine_godot.windows.template_release.x86_64.dll`（1,728,000 B，md5 `65b966f1ba52782609fadaff546013f4`）一起使用。
+- **验证**：构建前 `counter_test`、`migration_smoke`、`data_system_test`、`hit_feel_test`、`key_layout_test`（PC/手机）全部 PASS；构建日志无 SCRIPT ERROR。
+
+## 2026-12-31 修复反击·突进斩滑行结束后仍锁操作
+
+- **原因**：`COUNTER_DASH` 状态按 40 帧（1.333 秒）整段锁定输入，但位移在 `dash_move_time = 0.42` 秒就已完成；剩余约 0.91 秒（约 27 帧）只是随挥表演，期间 `tick()` 清空移动/闪避/攻击等输入，所以滑行停止后既走不动也闪不了。
+- **修法**（`Godot/run.gd`）：突进位移结束（`counter_time >= 0.42s`）后不再死锁——有移动 / 闪避 / 攻击 / 反击 / 技能 / 宝物 / SP 输入时立即 `_abort_counter()` 收掉剩余随挥并照常执行该输入，同时把剩余无敌收束到 0.08 秒；没有输入时仍继续把 40 帧随挥播完，不硬截断动画。起手蓄力、前向判定体、收招硬直期间仍保持完全锁定。
+- **测试**：`counter_test.gd` 新增位移结束前仍锁定（60Hz 下锁定到 0.42 秒）、0.42 秒后方向输入可立即移动、闪避输入可立即闪出且无敌随滑行结束；`counter_test`、`migration_smoke`、`data_system_test`、`hit_feel_test`、`key_layout_test`（PC/手机）全部 PASS，0 个 SCRIPT ERROR。尚未构建。
+
+## 2026-12-31 暂停界面新增「按键布局」设置（PC / 手机）
+
+- **入口**：暂停面板（`Main.gd` 的 `_draw_pause()`）新增「按键布局」按钮，面板加高并重排三个按钮；点击进入全屏布局编辑页，顶部有「重置默认」「完成」，`Esc` / 手机返回键只退出编辑不清除暂停。
+- **电脑端**：可拖动 HUD 上的「宝物（N）」「反击 · 突进斩（F）」与 3 个技能槽；位置以左上角存 `user://settings.cfg` 的 `[layout_pc]`（`treasure`、`counter`、`skill_0..2`）。PC 输入判定、HUD 绘制与 `_skill_slot_at()` 都改读 `_pc_treasure_rect()` / `_pc_counter_rect()` / `_skill_rect()`，拖动后点击热区同步移动。
+- **手机端**：可拖动摇杆、斩、闪、SP、宝、反、暂停 7 个触屏按钮；位置以中心点存 `[layout_mobile]`（`pad`、`atk`、`dash`、`charge`、`treasure`、`counter`、`pause`）。`touch_controls.gd` 把原按键坐标常量改成运行时布局变量（常量保留为默认值），命中检测与绘制都走新坐标；主城交互键跟随攻击键，快速移动左右箭头按原偏移跟随。布局编辑开启 `layout_edit_mode` 时只上报指针拖拽，不会误触反击/攻击等按钮。
+- **编辑体验**：细线框/细圈标出默认位置；按住按钮拖动实时跟手，边界夹取在屏幕内（顶部避开工具条）；松手自动保存，重启后 `_load_layout_settings()` 读回；「重置默认」立即恢复当前端默认并保存。编辑期间屏蔽移动/攻击/暂停解除，避免拖按钮时误操作。
+- **测试与验证**：
+  - 新增 `Godot/tests/key_layout_test.gd`：PC 与手机两条路径分别验证暂停面板包含入口、拖动跟手、热区/旧位置失效、边界夹取、保存后重读、重置默认、完成/退出键关闭；手机额外验证编辑时不触发反击、主城交互与快速移动箭头跟随攻击键。两次运行均 PASS（`--headless` 与 `--touch`）。
+  - 新增 `Godot/tests/key_layout_capture.gd` 实机抓帧（PC/手机各 4 张：暂停菜单、默认布局页、拖动后布局页、应用中 HUD/触屏界面），日志 0 个 SCRIPT ERROR，截图确认无文字/按钮重叠。
+  - 回归通过：`data_system_test`、`migration_smoke`、`hit_feel_test`、`attack_token_test`、`treasure_smoke_test`、`counter_test`、`jux_phantom_test`、`jux_blink_test`、`qi_collision_test`、`hp_scale_test`、`floor1_rules_test`、`soul_cards_test`、`town_ui_test`。
+  - 本次尚未升版本号或重新构建 APK/EXE（已在 v2.17 构建）。
+
+## 2026-12-31 反击·突进斩接入游戏 + 打击感配平 + 构建 v2.16（versionCode 117）
+
+- **反击按钮与状态机**（动作走 `game-action-workflow` 的 `counter-dash` 任务，`Counter_Charge` 30 帧 / `Counter_Guard` 20 帧 / `Counter_Dash` 40 帧，已由用户确认采用）：
+  - PC 新增 `F` 键（`&"counter"`）与 HUD「反击 · 突进斩」按钮（`COUNTER_BUTTON=Rect2(82,160,216,36)`，位于宝物按钮下方），鼠标按住 HUD 按钮与按住 `F` 等价且不会同时触发出刀；按钮上实时显示蓄力倒计时 / 判定窗 / 突进斩 / 收招硬直与进度条。
+  - 手机端新增「反」圆钮（`COUNTER_CENTER=(732,278)`，`COUNTER_RADIUS=40`），支持按住、松手与状态小字/进度环，位置避开宝物、闪避与蓄力键。
+  - `Godot/run.gd`：新增 `COUNTER_NONE/CHARGE/GUARD/DASH/RECOVERY` 五态。按下起手锁定 8 向朝向（`qi_octant_angle` + `_fan_angle`），按住蓄力最多 1 秒（30 帧）；松手进入 20 帧前向判定体（前伸 16–54px，半径 24px），撞到弹体/处于出手判定的敌人/贴身接触型敌人攻击判定即弹反成功并切入 40 帧带位移突进斩（0.42 秒走完 150px，路径判定窗口 0.03–0.55 秒、半径 30px）；突进全程无敌并清空击退，路径上每个敌人只吃一次伤害。判定体到期未命中直接结束；按住满 1 秒未松开则进入 15 帧（0.5 秒）收招硬直，期间不生成判定体。
+  - 蓄力期间被正面/任何方向攻击命中：打断反击、正常播受击动画并锁操作 0.36 秒；判定体只拦正面/侧前方来刀（`_counter_blocks_hit()` 点积 ≥ -0.05），背后命中照常受伤并中断；突进状态所有伤害直接免疫。葬刀蛛/负岳蛛只在 `phase == 1` 出招时才算可弹反攻击判定，走位阶段不会被误弹；负岳蛛遁地/僵直/蜕壳炸石时不可弹反。
+  - `hurt_player()` 新增来源坐标参数并补齐 `run.gd` 子弹/落石/通用近战/士兵/首领与 `spider_ai.gd`、`reaper_ai.gd`、`colossus_ai.gd` 的调用点；`knock_player()` / `gore_player()` 对突进直接放行，对其他反击态中止反击。
+- **反击数值与打击感**（配置在 `Godot/data/moves.json` 顶层 `counter`，经 `DataRegistry.counter_config()` 校验读取）：
+  - 伤害 40、重量 2.2（落在 `materials.json` `impact.tiers` 的 heavy 档：顿帧 ×1.55、震屏 ×3.2、碎屑 ×2.0、重量声压低）、击退 250、位移 150px / 0.42s、判定体 16–54px / 半径 24、路径判定半径 30 / 0.03–0.55s。
+  - 弹反成功走 `material_hit("shield", weight 1.35, crit=true)`：盾牌材质基础顿帧 0.06s ×1.55 = 约 93ms，20 颗火星 ×2.0 碎屑与盾牌重响，另叠 3.4 强度 / 0.16 秒重震；同时播放 `counter_parry` / `counter_dash` 动作音效与「反击」飘字。
+  - `Godot/data/hero_sounds.json` 追加 5 条音效（复用已有 ogg）：`counter_charge`（蓄力起手）、`counter_guard`（判定体展开）、`counter_parry`（弹反）、`counter_dash`（突进旋斩）、`counter_timeout`（收招硬直）；`Godot/data/README.md` 补 `counter` 段字段说明。
+- **表现**（`Godot/battlefield.gd`）：蓄力/判定/收招复用 `swordsman-charge-breath.png`（30 帧）、突进复用 `swordsman-charge-slash.png`（40 帧），按 `counter_angle` 取 8 向行；突进铺 4 层衰减残影 + 流线速度线；判定体画前向双层光弧与两端卡口刻度；弹反瞬间画星芒与扩散环；突进斩画随动作展开的旋斩弧光；主角阴影、朝向与隐身轮廓同步反击分支，特效绘制在角色与敌人上层。
+- **测试与验证**（Godot 4.8）：
+  - 新增 `Godot/tests/counter_test.gd`：配置加载、蓄力锁朝向/站定、松手 20 帧判定体自然结束、正面弹反触发突进（40 伤害且只吃一次、位移 150px、全程无敌）、判定体直接拦截正面伤害、背后命中照常受伤、首领走位不算攻击判定、蓄力被打断入受击锁 0.36s、按满 1 秒不进判定体并走 15 帧收招硬直；PASS。
+  - 回归通过：`data_system_test`、`hit_feel_test`、`migration_smoke`（含 27760 次门检查）、`attack_token_test`、`treasure_smoke_test`、`jux_phantom_test`、`jux_blink_test`、`qi_collision_test`、`hp_scale_test`、`floor1_rules_test`、`spider_combat_test`、`spider_reaper_test`（166 项 0 失败）、`spider_colossus_test`（1418 项 0 失败）、`demon_rage_pursuit_test`、`demon_heavy_shop_test`、`cavern_layout_test`、`soul_cards_test`（911 项 0 失败）、`town_ui_test`。
+  - 新增 `Godot/tests/counter_capture.gd` 实机抓帧（`--fixed-fps 60`，8 张 960×600 截图）：蓄力 0.68s、判定 0.08s、弹反 0.00s、突进 0.14s/0.34s、结束与收招硬直全部按状态机切换，敌人受到 40 伤害且 `counter_dash_hits == 1`，日志无 SCRIPT ERROR。
+- **版本与构建**：`Godot/export_presets.cfg` 升至 `version/code=117`、`version/name="2.16"`、Windows `2.16.0.0`。
+  - `apk/冷刃回廊.apk`：138,574,748 B，md5 `bdd2cff9a57b682f1e54fa1300de987a`，`--export-debug "Android"`，aapt2 确认 versionCode 117 / versionName 2.16，仅 arm64-v8a，已删除 `.idsig`。
+  - `exe/冷刃回廊.exe`：252,055,144 B，md5 `5584ddd8303364006caf4c19350ed657`，`--export-release "Windows Desktop"`，版本资源 2.16.0.0，需与同目录 `libspine_godot.windows.template_release.x86_64.dll`（1,728,000 B，md5 `65b966f1ba52782609fadaff546013f4`）一起使用。
+
 ## 2026-12-31 取消连击机制 + 猎杀幼蛛血量上调 + 暴击/冷却小卡接入 + 构建 v2.15（versionCode 116）
 
 - **取消连击机制**：`Godot/run.gd` 移除 `combo` / `combo_time` 状态、击杀叠层、3.5 秒倒计时与 +4% 伤害加成；`_damage_multiplier()` 改为只返回 `player.damage`，不再有击杀后的连击增伤。存档快照不再写入这两个字段，旧存档中的残留字段读取时忽略。`tests/data_system_test.gd` 的存档往返断言同步去掉连击计数。

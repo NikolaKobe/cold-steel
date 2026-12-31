@@ -143,7 +143,7 @@ static func _strike(run, enemy, spec: Dictionary, attack: Dictionary, delta: Vec
 	if attack.dash > 0.0:                              # 扑击：整段都在往前冲，碰到就算
 		if not enemy.fired and enemy.act_age > length * 0.25 and delta.length() < enemy.radius + run.PLAYER_RADIUS + 14.0:
 			enemy.fired = true
-			run.hurt_player(enemy.damage * attack.damage, attack.ailment)
+			run.hurt_player(enemy.damage * attack.damage, attack.ailment, enemy.pos)
 		return forward * attack.dash / length
 	if enemy.fired or enemy.act_age < release:
 		return Vector2.ZERO
@@ -152,9 +152,9 @@ static func _strike(run, enemy, spec: Dictionary, attack: Dictionary, delta: Vec
 		run.spit(enemy, enemy.attack, delta)
 	elif attack.radius > 0.0:
 		if in_zone(run.player.pos, slam_center(enemy, attack), attack.radius):
-			run.hurt_player(enemy.damage * attack.damage, attack.ailment)
+			run.hurt_player(enemy.damage * attack.damage, attack.ailment, enemy.pos)
 	elif _reaches(enemy, attack, delta):
-		run.hurt_player(enemy.damage * attack.damage, attack.ailment)
+		run.hurt_player(enemy.damage * attack.damage, attack.ailment, enemy.pos)
 	return Vector2.ZERO
 
 

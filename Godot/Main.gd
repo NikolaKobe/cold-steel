@@ -19,8 +19,12 @@ const MUTED := Color("#b4a9c1")
 const EDGE := Color("#42374e")
 const CYAN := Color("#9ee7ed")
 const GOLD := Color("#edc581")
-# PC 端 HUD 上的宝物按钮（绑定 N，也可鼠标点按）；手机端改用右下触屏「宝」键
-const TREASURE_BUTTON := Rect2(82, 118, 216, 36)
+# PC 端 HUD 按钮默认位置（绑定 N / F，也可鼠标点按并可在暂停菜单里拖动）；手机端用触屏按钮
+const PC_BUTTON_SIZE := Vector2(216, 36)
+const PC_TREASURE_HOME := Vector2(82, 118)
+const PC_COUNTER_HOME := Vector2(82, 160)
+const PC_SKILL_SIZE := Vector2(116, 40)
+const PC_SKILL_HOMES := [Vector2(298, 552), Vector2(422, 552), Vector2(546, 552)]
 const ROOM_COLORS := [Color("#82b4e4"), Color("#9b88bb"), GOLD,
 	Color("#9fd2a9"), Color("#e4828b"), CYAN, Color("#d9a6f0")]
 const CARD_RECTS := [Rect2(173, 221, 286, 204), Rect2(501, 221, 286, 204)]
@@ -75,11 +79,19 @@ const PC_SLOT_RECTS := [
 	Rect2(44, 372, 308, 62),
 	Rect2(98, 454, 200, 36),
 ]
-const PAUSE_PANEL := Rect2(292, 168, 376, 286)
-const PAUSE_CITY_BUTTON := Rect2(360, 294, 240, 42)
-const PAUSE_END_BUTTON := Rect2(360, 348, 240, 42)
+const PAUSE_PANEL := Rect2(282, 132, 396, 360)
+const PAUSE_CITY_BUTTON := Rect2(360, 260, 240, 42)
+const PAUSE_END_BUTTON := Rect2(360, 312, 240, 42)
+const PAUSE_LAYOUT_BUTTON := Rect2(360, 364, 240, 42)
 const PAUSE_CONFIRM_OK := Rect2(320, 366, 150, 42)
 const PAUSE_CONFIRM_CANCEL := Rect2(490, 366, 150, 42)
+## 暂停里的「按键布局」编辑页：顶部为说明与重置/完成按钮，按钮可拖动
+const LAYOUT_RESET_BUTTON := Rect2(610, 18, 150, 36)
+const LAYOUT_DONE_BUTTON := Rect2(772, 18, 160, 36)
+const MOBILE_LAYOUT_DEFS := [
+	["pad", "摇杆", 76.0], ["atk", "斩", 64.0], ["dash", "闪", 44.0],
+	["charge", "SP", 38.0], ["treasure", "宝", 34.0], ["counter", "反", 40.0], ["pause", "暂停", 24.0],
+]
 const META_BACK := Rect2(360, 548, 240, 36)
 const META_CARDS := [
 	Rect2(52, 118, 404, 56), Rect2(52, 186, 404, 56), Rect2(52, 254, 404, 56), Rect2(52, 322, 404, 56),
@@ -103,7 +115,16 @@ var _hub_return_valid := false
 var _hub_return_pos := Vector3.ZERO
 var _hub_return_facing := "front"
 var pause_confirm_action := "" # ""=常规暂停, "city"=确认返回小镇, "title"=确认结束游戏
+var settings_path := SETTINGS_PATH   ## 设置文件路径（测试可改到隔离目录）
 var touch: Control = null
+## 按键布局：PC 的 HUD 按钮位置与手机触屏按钮中心（存 settings.cfg 的 layout_pc / layout_mobile）
+var pc_treasure_pos := PC_TREASURE_HOME
+var pc_counter_pos := PC_COUNTER_HOME
+var pc_skill_positions: Array[Vector2] = [Vector2(298, 552), Vector2(422, 552), Vector2(546, 552)]
+var layout_editing := false
+var layout_drag_id := ""
+var layout_drag_offset := Vector2.ZERO
+var _layout_mouse_was_down := false
 var _touch_buy_hold := false   ## 手机买完东西后仍按住攻击键时，等松手再允许出刀
 var _mouse_aims := true        ## 最近一次出刀用的是鼠标：技能跟着鼠标放；用键盘出刀的人朝面前放
 ## 血脉觉醒横幅（龙族 / 魔族）：band 只含不透明横幅主体（按时间轴用 shader 裁成动态矩形），
@@ -188,6 +209,7 @@ const CRASH_BTN_ABANDON := Rect2(492, 338, 152, 42)
 var _delete_key_held := false
 # Shift / L 都是 dash 键：按住其中一个时再按另一个，dash 动作已处于按下状态，just_pressed 不会触发；记录两个实体键的上一帧状态来取按下沿
 var _dash_shift_down := false
+var _mouse_counter_down := false   ## PC 鼠标按住 HUD「反击」按钮：只算一次按下沿，松手清掉
 var _dash_l_down := false
 var pc_sub_t := 0.0
 var pc_volume_pct := 100
@@ -236,6 +258,7 @@ func _ready() -> void:
 	_register_keys(&"dash", [KEY_SHIFT, KEY_L])
 	_register_keys(&"charge", [KEY_K])
 	_register_keys(&"treasure", [KEY_N])
+	_register_keys(&"counter", [KEY_F])
 	for i in SKILL_ACTIONS.size():
 		_register_keys(SKILL_ACTIONS[i], [KEY_1 + i])
 	var mouse := InputEventMouseButton.new()
@@ -287,6 +310,7 @@ func _ready() -> void:
 		add_child(layer)
 		touch = TouchControls.new()
 		layer.add_child(touch)
+	_load_layout_settings()
 	_setup_branch_banners()
 
 func _notification(what: int) -> void:
@@ -347,6 +371,8 @@ func _physics_process(dt: float) -> void:
 	var dash_pressed := Input.is_action_just_pressed(&"dash")
 	var dash_held := Input.is_action_pressed(&"dash")
 	var treasure_pressed := Input.is_action_just_pressed(&"treasure")
+	var counter_pressed := Input.is_action_just_pressed(&"counter")
+	var counter_held := Input.is_action_pressed(&"counter")
 	var skill_pressed := -1
 	for i in SKILL_ACTIONS.size():
 		if Input.is_action_just_pressed(SKILL_ACTIONS[i]):
@@ -403,6 +429,22 @@ func _physics_process(dt: float) -> void:
 			dash_held = true
 		if touch.treasure_pressed:
 			treasure_pressed = true
+		if touch.counter_pressed:
+			counter_pressed = true
+		if touch.counter_held:
+			counter_held = true
+		touch.counter_state = int(run.player.counter_state)
+		match run.player.counter_state:
+			Run.COUNTER_CHARGE:
+				touch.counter_ratio = clampf(run.player.counter_time / Run.COUNTER_CHARGE_TIME, 0.0, 1.0)
+			Run.COUNTER_GUARD:
+				touch.counter_ratio = clampf(1.0 - run.player.counter_time / Run.COUNTER_GUARD_TIME, 0.0, 1.0)
+			Run.COUNTER_DASH:
+				touch.counter_ratio = clampf(run.player.counter_time / Run.COUNTER_DASH_TIME, 0.0, 1.0)
+			Run.COUNTER_RECOVERY:
+				touch.counter_ratio = clampf(run.player.counter_time / Run.COUNTER_RECOVERY_TIME, 0.0, 1.0)
+			_:
+				touch.counter_ratio = 0.0
 		var owns_smoke: bool = run.has_treasure(Run.TREASURE_SMOKE)
 		var owns_jux: bool = run.has_treasure(Run.TREASURE_JUXTAPOSITION)
 		var jux_active: bool = run.player.jux_time > 0.0
@@ -516,13 +558,26 @@ func _physics_process(dt: float) -> void:
 		sp_pressed = false
 		treasure_pressed = false
 		skill_pressed = -1
+		counter_pressed = false
+		counter_held = false
 		tap = Vector2(-1.0, -1.0)
 	# PC：鼠标点 HUD 上的宝物按钮等同按 N（不让这次左键同时触发出刀）
 	if touch == null and run.mode == Run.Mode.PLAY and confirm and treasure_pressed == false \
-			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and TREASURE_BUTTON.has_point(mouse_pos):
+			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _pc_treasure_rect().has_point(mouse_pos):
 		treasure_pressed = true
 		confirm = false
 		attack = false
+	# PC：鼠标按住 HUD 上的「反击」按钮等同按住 F（按下沿只算一次，松手触发判定体；不让左键同时出刀）
+	if touch == null and run.mode == Run.Mode.PLAY and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _pc_counter_rect().has_point(mouse_pos):
+		counter_held = true
+		if not _mouse_counter_down:
+			counter_pressed = true
+			_mouse_counter_down = true
+		confirm = false
+		attack = false
+		buy = false
+	elif touch == null and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_mouse_counter_down = false
 	# 鼠标点技能槽等同按数字键，朝面前放（鼠标此刻指着屏幕底部）；按住期间不出刀
 	if touch == null and run.mode == Run.Mode.PLAY and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _skill_slot_at(mouse_pos) >= 0:
 		if confirm:
@@ -616,9 +671,37 @@ func _physics_process(dt: float) -> void:
 				_meta_click(hit_meta)
 		pause = false
 		confirm = false
+	# 暂停里的按键布局编辑：只处理拖拽/重置/完成，不把输入传给战斗或暂停菜单
+	var layout_frame := layout_editing
+	if layout_frame:
+		if run.mode != Run.Mode.PAUSE:
+			_close_layout_editor(false)
+			layout_frame = false
+		else:
+			var pointer := _layout_pointer_sample(mouse_pos)
+			var exit_key := pause or restart or meta_pressed
+			_layout_editor_pointer(pointer, exit_key)
+			if touch != null:
+				touch.layout_just_pressed = false
+				touch.layout_just_released = false
+			pause = false
+			restart = false
+			meta_pressed = false
+			confirm = false
+			attack = false
+			buy = false
+			movement = Vector2.ZERO
+			choice = 0
+			dash_pressed = false
+			dash_held = false
+			treasure_pressed = false
+			sp_pressed = false
+			skill_pressed = -1
+			counter_pressed = false
+			counter_held = false
 	if run.mode != Run.Mode.PAUSE:
 		pause_confirm_action = ""
-	else:
+	elif not layout_frame:
 		var hit_pause := Vector2(-1.0, -1.0)
 		if tap.x >= 0.0:
 			hit_pause = tap
@@ -650,6 +733,10 @@ func _physics_process(dt: float) -> void:
 				pause_confirm_action = "title"
 				pause = false
 				confirm = false
+			elif hit_pause.x >= 0.0 and PAUSE_LAYOUT_BUTTON.has_point(hit_pause):
+				_open_layout_editor()
+				pause = false
+				confirm = false
 			if pause:
 				pause_confirm_action = ""
 	if (run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN) and (restart or confirm):
@@ -663,7 +750,7 @@ func _physics_process(dt: float) -> void:
 	hero_audio.advance(dt)
 	enemy_audio.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
-		dash_pressed, dash_held, false, treasure_pressed, sp_pressed, skill_pressed)
+		dash_pressed, dash_held, false, treasure_pressed, sp_pressed, skill_pressed, counter_pressed, counter_held)
 	_update_hero_footsteps(simulation_dt)
 	_sync_pc_title_scale_mode()
 	if touch != null:
@@ -1015,6 +1102,7 @@ func _draw_hud() -> void:
 	_draw_sp_bar(Rect2(102, 66, 222, 22), run.sp_ratio(), p.sp_active, run.sp_ready(), p.sp_time)
 	_draw_items()
 	_draw_treasure_button()
+	_draw_counter_button()
 	_draw_skill_slots()
 	_draw_minimap()
 	_draw_enemy_arrows()
@@ -1090,7 +1178,7 @@ func _draw_items() -> void:
 func _draw_treasure_button() -> void:
 	if touch != null:
 		return
-	var rect := TREASURE_BUTTON
+	var rect := _pc_treasure_rect()
 	var owns_smoke := run.has_treasure(Run.TREASURE_SMOKE)
 	var owns_jux := run.has_treasure(Run.TREASURE_JUXTAPOSITION)
 	var owned := owns_smoke or owns_jux
@@ -1170,11 +1258,59 @@ func _draw_treasure_button() -> void:
 		_center(status_text, Vector2(rect.end.x - 88.0, rect.position.y + 19.0), 12 if status_text.length() <= 10 else 11, status_col)
 
 
-## 技能槽：电脑在屏幕底部正中，手机让开左边摇杆区和右边闪避键
+## PC 端反击按钮：按住 F / 鼠标按住按钮蓄力，松手后进入 20 帧前向判定体；弹反成功立刻突进斩
+func _draw_counter_button() -> void:
+	if touch != null:
+		return
+	var rect := _pc_counter_rect()
+	var p := run.player
+	var state := int(p.counter_state)
+	var busy := state != Run.COUNTER_NONE
+	var accent := Color(0.58, 0.88, 1.0)
+	_panel(rect, Color(accent.r, accent.g, accent.b, 0.94 if busy else 0.56))
+	var icon_center := rect.position + Vector2(19.0, 18.0)
+	hud.draw_circle(icon_center, 12.0, Color(0.10, 0.17, 0.22, 0.94))
+	var icon_alpha := 0.98 if busy else 0.72
+	hud.draw_arc(icon_center, 12.0, 0.0, TAU, 24, Color(accent.r, accent.g, accent.b, icon_alpha), 1.6, true)
+	_center("反", icon_center + Vector2(0.0, 5.0), 13, Color(0.92, 0.99, 1.0, 0.98) if busy else Color(0.78, 0.92, 0.98, 0.9))
+	_label("反击 · 突进斩", rect.position + Vector2(37.0, 24.0), 13, TEXT)
+	var key_rect := Rect2(rect.end.x - 38.0, rect.position.y + 7.0, 30.0, 22.0)
+	hud.draw_rect(key_rect, Color(0.08, 0.07, 0.11, 0.95))
+	hud.draw_rect(key_rect, Color(accent.r, accent.g, accent.b, 0.92 if busy else 0.42), false, 1.0)
+	_center("F", key_rect.get_center() + Vector2(0.0, 5.0), 14, Color(0.92, 1.0, 1.0, 0.96) if busy else Color(0.74, 0.88, 0.96, 0.9))
+	var status_text := "就绪"
+	var frac := 1.0
+	match state:
+		Run.COUNTER_CHARGE:
+			status_text = "蓄力 %.1fs" % maxf(0.0, Run.COUNTER_CHARGE_TIME - p.counter_time)
+			frac = clampf(p.counter_time / Run.COUNTER_CHARGE_TIME, 0.0, 1.0)
+		Run.COUNTER_GUARD:
+			status_text = "判定 %.2fs" % maxf(0.0, Run.COUNTER_GUARD_TIME - p.counter_time)
+			frac = clampf(1.0 - p.counter_time / Run.COUNTER_GUARD_TIME, 0.0, 1.0)
+		Run.COUNTER_DASH:
+			status_text = "突进斩"
+			frac = clampf(p.counter_time / Run.COUNTER_DASH_TIME, 0.0, 1.0)
+		Run.COUNTER_RECOVERY:
+			status_text = "收招硬直"
+			frac = clampf(1.0 - p.counter_time / Run.COUNTER_RECOVERY_TIME, 0.0, 1.0)
+	var bar_col := Color(accent.r, accent.g, accent.b, 0.95 if busy else 0.62)
+	hud.draw_rect(Rect2(rect.position + Vector2(4.0, rect.size.y - 3.0), Vector2((rect.size.x - 8.0) * frac, 2.5)), bar_col)
+	_center(status_text, Vector2(rect.end.x - 88.0, rect.position.y + 19.0), 12, accent if busy else Color(0.72, 0.86, 0.94, 0.9))
+
+
+## 技能槽：电脑在屏幕底部正中（可在暂停里拖动），手机让开左边摇杆区和右边闪避键
 func _skill_rect(slot: int) -> Rect2:
 	if touch != null:
 		return Rect2(438 + slot * 72, 552, 68, 40)
-	return Rect2(298 + slot * 124, 552, 116, 40)
+	return Rect2(pc_skill_positions[clampi(slot, 0, pc_skill_positions.size() - 1)], PC_SKILL_SIZE)
+
+
+func _pc_treasure_rect() -> Rect2:
+	return Rect2(pc_treasure_pos, PC_BUTTON_SIZE)
+
+
+func _pc_counter_rect() -> Rect2:
+	return Rect2(pc_counter_pos, PC_BUTTON_SIZE)
 
 func _skill_slot_at(at: Vector2) -> int:
 	for i in run.cards.deck.size():
@@ -1818,7 +1954,7 @@ func _detect_default_language() -> String:
 
 func _load_display_settings() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS_PATH) != OK:
+	if cfg.load(settings_path) != OK:
 		return
 	var saved_aspect := str(cfg.get_value("display", "aspect", "auto"))
 	if saved_aspect in PC_ASPECT_MODES:
@@ -1828,9 +1964,306 @@ func _save_display_settings() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var cfg := ConfigFile.new()
-	cfg.load(SETTINGS_PATH)
+	cfg.load(settings_path)
 	cfg.set_value("display", "aspect", pc_aspect_mode)
-	cfg.save(SETTINGS_PATH)
+	cfg.save(settings_path)
+
+## ===== 按键布局（暂停菜单 → 按键布局）=====
+## PC 存 HUD 按钮（宝物/反击/三个技能槽）的左上角；手机存触屏按钮中心；都写在 settings.cfg。
+func _load_layout_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(settings_path) != OK:
+		cfg = ConfigFile.new()
+	var pv: Variant = cfg.get_value("layout_pc", "treasure", PC_TREASURE_HOME)
+	if pv is Vector2:
+		pc_treasure_pos = _clamp_pc_pos(pv, PC_BUTTON_SIZE)
+	pv = cfg.get_value("layout_pc", "counter", PC_COUNTER_HOME)
+	if pv is Vector2:
+		pc_counter_pos = _clamp_pc_pos(pv, PC_BUTTON_SIZE)
+	for i in 3:
+		pv = cfg.get_value("layout_pc", "skill_%d" % i, PC_SKILL_HOMES[i])
+		if pv is Vector2:
+			pc_skill_positions[i] = _clamp_pc_pos(pv, PC_SKILL_SIZE)
+	if touch != null:
+		var data := {}
+		for def: Array in MOBILE_LAYOUT_DEFS:
+			var key: String = def[0]
+			var mv: Variant = cfg.get_value("layout_mobile", key, _mobile_layout_home(key))
+			if mv is Vector2:
+				data[key] = _clamp_mobile_pos(key, mv)
+		touch.apply_layout(data)
+
+
+func _save_layout_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(settings_path)
+	if touch != null:
+		var lp: Dictionary = touch.layout_positions()
+		for def: Array in MOBILE_LAYOUT_DEFS:
+			var key: String = def[0]
+			cfg.set_value("layout_mobile", key, lp.get(key, _mobile_layout_home(key)))
+	else:
+		cfg.set_value("layout_pc", "treasure", pc_treasure_pos)
+		cfg.set_value("layout_pc", "counter", pc_counter_pos)
+		for i in 3:
+			cfg.set_value("layout_pc", "skill_%d" % i, pc_skill_positions[i])
+	cfg.save(settings_path)
+
+
+func _mobile_layout_home(key: String) -> Vector2:
+	match key:
+		"pad":
+			return TouchControls.PAD_CENTER
+		"atk":
+			return TouchControls.ATK_CENTER
+		"dash":
+			return TouchControls.DASH_CENTER
+		"charge":
+			return TouchControls.CHARGE_CENTER
+		"treasure":
+			return TouchControls.TREASURE_CENTER
+		"counter":
+			return TouchControls.COUNTER_CENTER
+		"pause":
+			return TouchControls.PAUSE_CENTER
+	return Vector2.ZERO
+
+
+func _mobile_layout_radius(key: String) -> float:
+	for def: Array in MOBILE_LAYOUT_DEFS:
+		if def[0] == key:
+			return float(def[2])
+	return 30.0
+
+
+func _mobile_layout_label(key: String) -> String:
+	for def: Array in MOBILE_LAYOUT_DEFS:
+		if def[0] == key:
+			return str(def[1])
+	return key
+
+
+func _clamp_pc_pos(pos: Vector2, size: Vector2) -> Vector2:
+	return Vector2(clampf(pos.x, 4.0, SIZE.x - size.x - 4.0), clampf(pos.y, 74.0, SIZE.y - size.y - 4.0))
+
+
+func _clamp_mobile_pos(key: String, pos: Vector2) -> Vector2:
+	var r := _mobile_layout_radius(key)
+	var mx := maxf(8.0, r * 0.45)
+	var my_min := 64.0 + r          # 顶部工具条下沿 62，按钮整颗留在下面
+	var my_max := SIZE.y - r * 0.45
+	return Vector2(clampf(pos.x, mx, SIZE.x - mx), clampf(pos.y, my_min, maxf(my_min, my_max)))
+
+
+func _open_layout_editor() -> void:
+	layout_editing = true
+	layout_drag_id = ""
+	pause_confirm_action = ""
+	_layout_mouse_was_down = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	if touch != null:
+		touch.reset_all()
+		touch.layout_edit_mode = true
+		touch.reset_layout_pointer()
+
+
+func _close_layout_editor(save := true) -> void:
+	layout_editing = false
+	layout_drag_id = ""
+	if save:
+		_save_layout_settings()
+	if touch != null:
+		touch.layout_edit_mode = false
+		touch.reset_layout_pointer()
+
+
+func _layout_pointer_sample(mouse_pos: Vector2) -> Dictionary:
+	if touch != null:
+		var raw: Vector2 = touch.layout_pos
+		return {
+			"pos": Vector2(raw.x - position.x, raw.y - position.y),
+			"held": bool(touch.layout_held),
+			"pressed": bool(touch.layout_just_pressed),
+		}
+	var held := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var pressed := held and not _layout_mouse_was_down
+	_layout_mouse_was_down = held
+	return {"pos": mouse_pos, "held": held, "pressed": pressed}
+
+
+func _layout_editor_pointer(pointer: Dictionary, exit_key: bool) -> void:
+	if exit_key:
+		_close_layout_editor(true)
+		return
+	var pos: Vector2 = pointer["pos"]
+	var held: bool = pointer["held"]
+	var pressed: bool = pointer["pressed"]
+	if pressed:
+		if LAYOUT_RESET_BUTTON.has_point(pos):
+			_reset_active_layout()
+			return
+		if LAYOUT_DONE_BUTTON.has_point(pos):
+			_close_layout_editor(true)
+			return
+		var hit := _layout_hit_test(pos)
+		if hit != "":
+			layout_drag_id = hit
+			layout_drag_offset = _layout_item_pos(hit) - pos
+	if layout_drag_id != "" and held:
+		_layout_set_item_pos(layout_drag_id, pos + layout_drag_offset)
+	if not held and layout_drag_id != "":
+		layout_drag_id = ""
+		_save_layout_settings()
+
+
+func _layout_hit_test(pos: Vector2) -> String:
+	if touch != null:
+		var lp: Dictionary = touch.layout_positions()
+		# 后画的（列表后面的）优先命中
+		for i in range(MOBILE_LAYOUT_DEFS.size() - 1, -1, -1):
+			var def: Array = MOBILE_LAYOUT_DEFS[i]
+			var key: String = def[0]
+			var r := float(def[2])
+			if pos.distance_to(lp.get(key, _mobile_layout_home(key))) <= r * 1.35 + 4.0:
+				return key
+		return ""
+	for id: String in ["skill_2", "skill_1", "skill_0", "counter", "treasure"]:
+		if _pc_layout_item_rect(id).grow(6.0).has_point(pos):
+			return id
+	return ""
+
+
+func _pc_layout_home_rect(id: String) -> Rect2:
+	match id:
+		"treasure":
+			return Rect2(PC_TREASURE_HOME, PC_BUTTON_SIZE)
+		"counter":
+			return Rect2(PC_COUNTER_HOME, PC_BUTTON_SIZE)
+	var idx := clampi(int(id.trim_prefix("skill_")), 0, 2)
+	return Rect2(PC_SKILL_HOMES[idx], PC_SKILL_SIZE)
+
+
+func _pc_layout_item_rect(id: String) -> Rect2:
+	match id:
+		"treasure":
+			return _pc_treasure_rect()
+		"counter":
+			return _pc_counter_rect()
+	var idx := clampi(int(id.trim_prefix("skill_")), 0, 2)
+	return Rect2(pc_skill_positions[idx], PC_SKILL_SIZE)
+
+
+func _layout_item_pos(id: String) -> Vector2:
+	if touch != null:
+		var lp: Dictionary = touch.layout_positions()
+		return lp.get(id, _mobile_layout_home(id))
+	return _pc_layout_item_rect(id).position
+
+
+func _layout_set_item_pos(id: String, target: Vector2) -> void:
+	if touch != null:
+		var lp: Dictionary = touch.layout_positions()
+		lp[id] = _clamp_mobile_pos(id, target)
+		touch.apply_layout(lp)
+		return
+	match id:
+		"treasure":
+			pc_treasure_pos = _clamp_pc_pos(target, PC_BUTTON_SIZE)
+		"counter":
+			pc_counter_pos = _clamp_pc_pos(target, PC_BUTTON_SIZE)
+		_:
+			var idx := clampi(int(id.trim_prefix("skill_")), 0, 2)
+			pc_skill_positions[idx] = _clamp_pc_pos(target, PC_SKILL_SIZE)
+
+
+func _reset_active_layout() -> void:
+	layout_drag_id = ""
+	if touch != null:
+		touch.apply_layout({})
+	else:
+		pc_treasure_pos = PC_TREASURE_HOME
+		pc_counter_pos = PC_COUNTER_HOME
+		for i in 3:
+			pc_skill_positions[i] = PC_SKILL_HOMES[i]
+	_save_layout_settings()
+
+
+func _draw_layout_editor() -> void:
+	var mobile := touch != null
+	hud.draw_rect(Rect2(Vector2.ZERO, SIZE), Color(0.03, 0.02, 0.05, 0.86))
+	_panel(Rect2(14, 10, 932, 52), CYAN)
+	_label("按键布局 · %s" % ("手机端" if mobile else "电脑端"), Vector2(30, 43), 22, TEXT)
+	_label("拖动调整 · 细圈为默认 · 松手保存 · Esc/返回退出", Vector2(245, 42), 14, MUTED)
+	_panel(LAYOUT_RESET_BUTTON, EDGE)
+	_center("重置默认", LAYOUT_RESET_BUTTON.get_center() + Vector2(0.0, 5.0), 16, TEXT)
+	_panel(LAYOUT_DONE_BUTTON, CYAN)
+	_center("完成", LAYOUT_DONE_BUTTON.get_center() + Vector2(0.0, 5.0), 17, CYAN)
+	if mobile:
+		for def: Array in MOBILE_LAYOUT_DEFS:
+			var key: String = def[0]
+			var home := _mobile_layout_home(key)
+			var r := float(def[2])
+			hud.draw_arc(home, r, 0.0, TAU, 40, Color(MUTED.r, MUTED.g, MUTED.b, 0.32), 1.5, true)
+		var order: Array[String] = []
+		for def: Array in MOBILE_LAYOUT_DEFS:
+			order.append(str(def[0]))
+		if layout_drag_id != "" and order.has(layout_drag_id):
+			order.erase(layout_drag_id)
+			order.append(layout_drag_id)
+		for key in order:
+			_draw_mobile_layout_item(key)
+	else:
+		for id: String in ["treasure", "counter", "skill_0", "skill_1", "skill_2"]:
+			hud.draw_rect(_pc_layout_home_rect(id), Color(MUTED.r, MUTED.g, MUTED.b, 0.32), false, 1.5)
+		var order: Array[String] = ["treasure", "counter", "skill_0", "skill_1", "skill_2"]
+		if layout_drag_id != "" and order.has(layout_drag_id):
+			order.erase(layout_drag_id)
+			order.append(layout_drag_id)
+		for id in order:
+			_draw_pc_layout_item(id)
+
+
+
+func _draw_pc_layout_item(id: String) -> void:
+	var rect := _pc_layout_item_rect(id)
+	var dragging := layout_drag_id == id
+	var accent: Color = GOLD if id == "treasure" else (CYAN if id == "counter" else Color("#c7a6f0"))
+	_panel(rect, Color(1.0, 1.0, 1.0, 0.95) if dragging else accent)
+	if dragging:
+		hud.draw_rect(rect.grow(3), Color(accent.r, accent.g, accent.b, 0.35), false, 2.0)
+	var text := "宝物（N）"
+	if id == "counter":
+		text = "反击 · 突进斩（F）"
+	elif id.begins_with("skill_"):
+		text = "技能 %s" % str(int(id.trim_prefix("skill_")) + 1)
+	_center(text, Vector2(rect.get_center().x, rect.position.y + 24.0), 15, TEXT)
+
+
+func _draw_mobile_layout_item(key: String) -> void:
+	var center := _layout_item_pos(key)
+	var r := _mobile_layout_radius(key)
+	var dragging := layout_drag_id == key
+	var accent: Color = GOLD if key == "atk" else (
+		Color("#e4828b") if key == "charge" else (
+		Color("#9fd2a9") if key == "treasure" else (
+		Color("#9ec8f0") if key == "counter" else (
+		Color("#9ee7ed") if key == "dash" else Color("#c9b6e6")))))
+	hud.draw_circle(center, r, Color(0.10, 0.09, 0.14, 0.88))
+	hud.draw_circle(center, r, Color(accent.r, accent.g, accent.b, 0.22))
+	hud.draw_arc(center, r, 0.0, TAU, 44, Color(1.0, 1.0, 1.0, 0.95) if dragging else Color(accent.r, accent.g, accent.b, 0.92), 2.6, true)
+	if dragging:
+		hud.draw_arc(center, r + 4.0, 0.0, TAU, 44, Color(accent.r, accent.g, accent.b, 0.45), 1.5, true)
+	var label := _mobile_layout_label(key)
+	var fsize := 26
+	if key == "atk":
+		fsize = 32
+	elif key == "dash":
+		fsize = 24
+	elif key == "pad":
+		fsize = 20
+	elif key == "pause":
+		fsize = 14
+	_center(label, Vector2(center.x, center.y + float(fsize) * 0.36), fsize, TEXT)
+
 
 func _resolve_aspect_mode() -> String:
 	if pc_aspect_mode == "16:9" or pc_aspect_mode == "16:10":
@@ -2731,16 +3164,19 @@ func _draw_results() -> void:
 
 func _draw_pause() -> void:
 	_overlay()
+	if layout_editing:
+		_draw_layout_editor()
+		return
 	_panel(PAUSE_PANEL)
 	if pause_confirm_action != "":
 		var to_city := pause_confirm_action == "city"
 		var accent := GOLD if to_city else Color("#f0a0a6")
-		_center("确认返回蔓芭小镇" if to_city else "确认结束游戏", Vector2(480, 234), 30, accent)
-		_center("中途结束无法保留本局获取的奖励", Vector2(480, 286), 17, Color("#f0a0a6"))
+		_center("确认返回蔓芭小镇" if to_city else "确认结束游戏", Vector2(480, 198), 30, accent)
+		_center("中途结束无法保留本局获取的奖励", Vector2(480, 250), 17, Color("#f0a0a6"))
 		var has_progress: bool = run.ember_gained > 0 or run.player.level > 1 or not run.player.inventory.is_empty()
 		var sub := "当前余烬 %d · Lv.%d · 道具 %d 件 将全部放弃" % [run.ember_gained, run.player.level, run.player.inventory.size()] \
 			if has_progress else "离开后本次冒险进度将直接放弃"
-		_center(sub, Vector2(480, 322), 14, MUTED)
+		_center(sub, Vector2(480, 298), 14, MUTED)
 		_panel(PAUSE_CONFIRM_OK, accent)
 		var ok_label := ("确认返回" if to_city else "确认结束") if touch != null \
 			else ("确认返回 (J)" if to_city else "确认结束 (J)")
@@ -2749,15 +3185,18 @@ func _draw_pause() -> void:
 		_center("取消" if touch != null else "取消 (Esc)",
 			Vector2(PAUSE_CONFIRM_CANCEL.get_center().x, PAUSE_CONFIRM_CANCEL.position.y + 27), 18, TEXT)
 		return
-	_center("暂停", Vector2(480, 234), 40, TEXT)
-	_center("轻触面板外继续" if touch != null else "按 P / Esc 继续  ·  Tab 角色主界面", Vector2(480, 270), 16, CYAN)
+	_center("暂停", Vector2(480, 194), 36, TEXT)
+	_center("轻触面板外继续" if touch != null else "按 P / Esc 继续  ·  Tab 角色主界面", Vector2(480, 230), 15, CYAN)
 	_panel(PAUSE_CITY_BUTTON, GOLD)
 	_center("返回小镇" if touch != null else "返回小镇（按 T）",
 		Vector2(480, PAUSE_CITY_BUTTON.position.y + 27), 19, GOLD)
 	_panel(PAUSE_END_BUTTON, Color("#e4828b"))
 	_center("结束游戏" if touch != null else "结束游戏（按 R）",
 		Vector2(480, PAUSE_END_BUTTON.position.y + 27), 19, Color("#f0a0a6"))
-	_center("提示：中途结束无法保留本局获取的奖励", Vector2(480, 424), 14, Color("#f0a0a6"))
+	_panel(PAUSE_LAYOUT_BUTTON, CYAN)
+	_center("按键布局", Vector2(480, PAUSE_LAYOUT_BUTTON.position.y + 27), 19, CYAN)
+	_center("提示：中途结束无法保留本局获取的奖励", Vector2(480, 436), 14, Color("#f0a0a6"))
+	_center("可拖动%s按钮，调整到顺手的位置" % ("手机端" if touch != null else "电脑端"), Vector2(480, 460), 13, MUTED)
 
 func _overlay() -> void:
 	hud.draw_rect(Rect2(Vector2.ZERO, SIZE), Color(0.03, 0.02, 0.05, 0.82))

@@ -195,7 +195,7 @@ static func _perform(run, enemy, spec: Dictionary, dt: float) -> Vector2:
 					return Vector2.ZERO
 				enemy.fired = false
 			else:
-				run.hurt_player(enemy.damage * attack.damage, spec.ailment if enemy.raged else "")
+				run.hurt_player(enemy.damage * attack.damage, spec.ailment if enemy.raged else "", enemy.pos)
 	if now >= move.seconds:
 		if act == "grab_thrust":
 			_enter(enemy, "grab_miss")
@@ -249,7 +249,7 @@ static func _wave_reaches(run, spec: Dictionary, center: Vector2, radius: float)
 static func _wave_strike(run, enemy, spec: Dictionary, wave: Dictionary, center: Vector2, mult: float, ailment := "") -> void:
 	var ground := to_ground(run.player.pos - center, spec)
 	var dir := ground.normalized() if not ground.is_zero_approx() else Vector2.from_angle(enemy.charge_angle)
-	run.hurt_player(enemy.damage * mult, ailment)
+	run.hurt_player(enemy.damage * mult, ailment, center)
 	run.knock_player(to_map(dir * float(wave.knock_speed), spec), float(wave.knock_drag), float(wave.lock), float(wave.get("knockdown", 0.0)))
 
 

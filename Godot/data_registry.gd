@@ -28,6 +28,7 @@ static var _moves_by_id: Dictionary = {}
 
 static var _demon_moves: Array[Dictionary] = []
 static var _demon_moves_by_id: Dictionary = {}
+static var _counter_cfg: Dictionary = {}
 
 static var _enemies: Array[Dictionary] = []
 static var _enemies_by_id: Dictionary = {}
@@ -161,6 +162,11 @@ static func move_by_id(id: String) -> Dictionary:
 static func move_index(id: String) -> int:
 	_ensure_loaded()
 	return int(_moves_by_id.get(id, -1))
+
+
+static func counter_config() -> Dictionary:
+	_ensure_loaded()
+	return _counter_cfg
 
 
 ## 魔族重击四连独立于基础三连：索引 0..3 对应 Heavy_A/B/C/D（突刺仍是第三段但不再放剑气）。
@@ -602,7 +608,8 @@ static func _read_json(filename: String) -> Dictionary:
 static func _load_moves() -> void:
 	_moves.clear()
 	_moves_by_id.clear()
-	var raw_list: Array = _read_json("moves.json").get("moves", [])
+	var root := _read_json("moves.json")
+	var raw_list: Array = root.get("moves", [])
 	for i in raw_list.size():
 		var raw: Dictionary = raw_list[i]
 		var id := str(raw.get("id", ""))
@@ -612,6 +619,28 @@ static func _load_moves() -> void:
 		var entry := _make_move_entry(raw, _moves.size(), id)
 		_moves_by_id[id] = _moves.size()
 		_moves.append(entry)
+	_counter_cfg = {}
+	var raw_counter: Variant = root.get("counter", {})
+	if typeof(raw_counter) == TYPE_DICTIONARY and not (raw_counter as Dictionary).is_empty():
+		for key: String in ["name", "damage", "weight", "push", "fps", "charge_frames", "guard_frames",
+				"dash_frames", "timeout_frames", "guard_start", "guard_length", "guard_radius",
+				"dash_distance", "dash_move_time", "dash_hit_from", "dash_hit_to", "dash_hit_radius",
+				"parry_material", "parry_weight", "parry_shake", "parry_shake_time"]:
+			if not (raw_counter as Dictionary).has(key):
+				_errors.append("moves.json counter config is missing '%s'" % key)
+		if raw_counter.has("parry_material") and not _materials_by_id.has(str(raw_counter.parry_material)):
+			_errors.append("moves.json counter parry_material '%s' is unknown" % str(raw_counter.parry_material))
+		for key: String in ["damage", "weight", "push", "fps", "charge_frames", "guard_frames",
+				"dash_frames", "timeout_frames", "guard_start", "guard_length", "guard_radius",
+				"dash_distance", "dash_move_time", "dash_hit_radius", "parry_weight", "parry_shake", "parry_shake_time"]:
+			if raw_counter.has(key) and float(raw_counter[key]) <= 0.0:
+				_errors.append("moves.json counter '%s' must be positive" % key)
+		if raw_counter.has("dash_hit_from") and raw_counter.has("dash_hit_to") \
+				and float(raw_counter.dash_hit_to) <= float(raw_counter.dash_hit_from):
+			_errors.append("moves.json counter dash_hit_to must exceed dash_hit_from")
+		_counter_cfg = (raw_counter as Dictionary).duplicate(true)
+	else:
+		_errors.append("moves.json needs a counter config object")
 
 
 static func _load_demon_moves() -> void:

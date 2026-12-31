@@ -52,5 +52,28 @@
       "level": 1,
       "wave_release": 0.5806
     }
-  ]
+  ],
+  "counter": {
+    "name": "反击·突进斩",
+    "damage": 40.0,
+    "weight": 2.2,
+    "push": 250.0,
+    "fps": 30.0,
+    "charge_frames": 30,
+    "guard_frames": 20,
+    "dash_frames": 40,
+    "timeout_frames": 15,
+    "guard_start": 16.0,
+    "guard_length": 38.0,
+    "guard_radius": 24.0,
+    "dash_distance": 150.0,
+    "dash_move_time": 0.42,
+    "dash_hit_from": 0.03,
+    "dash_hit_to": 0.55,
+    "dash_hit_radius": 30.0,
+    "parry_material": "shield",
+    "parry_weight": 1.35,
+    "parry_shake": 3.4,
+    "parry_shake_time": 0.16
+  }
 }

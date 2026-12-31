@@ -1042,6 +1042,7 @@ func _draw() -> void:
 	_draw_smoke_fx()
 	plant(run.player.pos)
 	_draw_branch_fx()
+	_draw_counter_fx()
 	if run.player.charging:
 		_draw_charge_bar()
 	combat_feedback.draw_impacts(self)
@@ -1466,6 +1467,131 @@ func _draw_charge_slash(pos: Vector2) -> void:
 		Rect2(column * CHARGE_SLASH_CELL, row * CHARGE_SLASH_CELL, CHARGE_SLASH_CELL, CHARGE_SLASH_CELL),
 		_player_tint())
 
+## 反击动作的图集帧：蓄力/判定体/收招用「起势→居合架势」30 帧（判定体与收招停在最后一帧），突进斩用 40 帧旋斩
+func _counter_sheet_frame() -> Dictionary:
+	var p := run.player
+	var row := _facing_row(p.counter_angle)
+	var tex: Texture2D = CHARGE_BREATH_SHEET
+	var frame := 0
+	var cell := CHARGE_BREATH_CELL
+	var columns := CHARGE_BREATH_COLUMNS
+	var rows_per_dir := CHARGE_BREATH_ROWS_PER_DIR
+	if p.counter_state == Run.COUNTER_DASH:
+		tex = CHARGE_SLASH_SHEET
+		frame = clampi(int(p.counter_time * CHARGE_SLASH_FPS), 0, CHARGE_SLASH_FRAMES - 1)
+		cell = CHARGE_SLASH_CELL
+		columns = CHARGE_SLASH_COLUMNS
+		rows_per_dir = CHARGE_SLASH_ROWS_PER_DIR
+	elif p.counter_state == Run.COUNTER_CHARGE:
+		frame = clampi(int(p.counter_time * CHARGE_SLASH_FPS), 0, CHARGE_BREATH_CHARGE_FRAMES - 1)
+	else:
+		frame = CHARGE_BREATH_FRAMES - 1
+	var column := frame % columns
+	var sprite_row := row * rows_per_dir + floori(frame / float(columns))
+	return {
+		"tex": tex,
+		"src": Rect2(column * cell, sprite_row * cell, cell, cell),
+		"frame": frame,
+		"row": row,
+	}
+
+
+func _counter_ghost() -> float:
+	return run.smoke_opacity() if run.player.stealth_time > 0.0 else 1.0
+
+
+func _draw_counter_pose(pos: Vector2) -> void:
+	var p := run.player
+	var cf := _counter_sheet_frame()
+	var tex: Texture2D = cf["tex"]
+	var src: Rect2 = cf["src"]
+	var frame: int = cf["frame"]
+	var row: int = cf["row"]
+	if p.counter_state == Run.COUNTER_DASH:
+		var ghost := _counter_ghost()
+		# 残影：沿突进路径铺 4 个更早的旋斩帧，越靠后越淡
+		var trail: Array[Vector2] = p.counter_trail
+		var count := mini(trail.size() - 1, 4)
+		for i in range(1, count + 1):
+			var pt: Vector2 = trail[trail.size() - 1 - i]
+			var old_frame := clampi(frame - i * 2, 0, CHARGE_SLASH_FRAMES - 1)
+			var old_src := Rect2((old_frame % CHARGE_SLASH_COLUMNS) * CHARGE_SLASH_CELL,
+				(row * CHARGE_SLASH_ROWS_PER_DIR + floori(old_frame / float(CHARGE_SLASH_COLUMNS))) * CHARGE_SLASH_CELL,
+				CHARGE_SLASH_CELL, CHARGE_SLASH_CELL)
+			draw_texture_rect_region(CHARGE_SLASH_SHEET,
+				Rect2(pt.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), old_src,
+				Color(0.72, 0.93, 1.0, 0.30 * ghost / float(i)))
+		# 速度线：顺着突进方向往后拉出的流线，前 0.55 秒最亮
+		var fade := clampf(1.0 - p.counter_time / 0.55, 0.0, 1.0) * ghost
+		if fade > 0.01:
+			var dir := p.counter_dir
+			var side := dir.orthogonal()
+			for i in 4:
+				var off := (float(i) - 1.5) * 9.0
+				var length := 44.0 + 12.0 * float(i % 2)
+				var start := pos + side * off - dir * (10.0 + float(i % 2) * 14.0)
+				draw_line(start, start - dir * length, Color(0.72, 0.94, 1.0, 0.30 * fade), 2.4, true)
+			draw_circle(pos - dir * 8.0, 22.0, Color(0.55, 0.86, 1.0, 0.10 * fade), true, -1.0, true)
+	draw_texture_rect_region(tex, Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE), src, _player_tint())
+
+
+## 反击特效：判定体光弧、弹反瞬间的星芒/扩散环、突进斩旋斩弧光；都画在角色与敌人之上
+func _draw_counter_fx() -> void:
+	var p := run.player
+	if p.hp <= 0.0:
+		return
+	var pos := p.pos
+	var ghost := _counter_ghost()
+	if p.counter_state == Run.COUNTER_GUARD:
+		var dir_angle := p.counter_dir.angle()
+		var start := run._counter_num("guard_start", 16.0)
+		var length := run._counter_num("guard_length", 38.0)
+		var radius := start + length * 0.5
+		var tleft := clampf(1.0 - p.counter_time / Run.COUNTER_GUARD_TIME, 0.0, 1.0)
+		var pulse := 0.68 + 0.32 * sin(run.time * 46.0)
+		for i in 3:
+			draw_arc(pos, radius + float(i) * 4.0, dir_angle - 0.92 + float(i) * 0.08, dir_angle + 0.92 - float(i) * 0.08, 20,
+				Color(0.60, 0.92, 1.0, (0.12 + 0.14 * tleft) * pulse * ghost * (1.0 - 0.22 * float(i))),
+				6.0 - 1.4 * float(i), true)
+		draw_arc(pos, radius - 5.0, dir_angle - 0.62, dir_angle + 0.62, 16,
+			Color(0.95, 0.99, 1.0, (0.36 + 0.42 * pulse) * (0.35 + 0.65 * tleft) * ghost), 2.4, true)
+		# 判定体两端的卡口刻度，明确这段弧就是前向拦截范围
+		var tangent := p.counter_dir.orthogonal()
+		for sgn: float in [-1.0, 1.0]:
+			var edge_dir := Vector2.from_angle(dir_angle + sgn * 0.92)
+			var edge := pos + edge_dir * radius
+			draw_line(edge - tangent * 4.0, edge + tangent * 4.0, Color(0.88, 0.98, 1.0, 0.70 * ghost), 2.0, true)
+	if run.counter_parry_time >= 0.0:
+		var a := clampf(run.counter_parry_time / 0.24, 0.0, 1.0)
+		var c := run.counter_parry_pos
+		var fade := 1.0 - a
+		var ring := 10.0 + 34.0 * a
+		draw_circle(c, ring * 0.65, Color(0.80, 0.96, 1.0, 0.10 * fade * ghost), true, -1.0, true)
+		draw_arc(c, ring, 0.0, TAU, 32, Color(0.82, 0.97, 1.0, 0.85 * fade * ghost), 2.0 + 1.6 * fade, true)
+		draw_arc(c, ring * 1.25, 0.0, TAU, 28, Color(1.0, 0.86, 0.45, 0.55 * fade * ghost), 1.8, true)
+		var ang := run.counter_parry_dir.angle()
+		for k in 2:
+			var a0 := ang + (0.0 if k == 0 else PI * 0.5)
+			var stretch := 1.0 if k == 0 else 0.58
+			var reach := (13.0 + 26.0 * a) * stretch
+			draw_line(c - Vector2.from_angle(a0) * reach, c + Vector2.from_angle(a0) * reach,
+				Color(1.0, 1.0, 1.0, 0.82 * fade * ghost), 2.6, true)
+		draw_circle(c, 5.5 * fade + 2.0, Color(1.0, 1.0, 1.0, 0.95 * fade * ghost), true, -1.0, true)
+	if p.counter_state == Run.COUNTER_DASH and p.counter_time <= 0.62:
+		var u := clampf(p.counter_time / 0.62, 0.0, 1.0)
+		var fade := (1.0 - smoothstep(0.55, 1.0, u)) * ghost
+		if fade > 0.01:
+			var spin := p.counter_dir.angle() + u * 15.5
+			var base_r := 32.0 + 6.0 * sin(minf(1.0, u * 2.5) * PI)
+			for i in 4:
+				var a := spin - 0.55 * float(i)
+				var span := 0.95 - 0.12 * float(i)
+				var col := Color(0.86, 0.98, 1.0, (0.55 - 0.11 * float(i)) * fade) if i < 2 \
+					else Color(0.62, 0.88, 1.0, (0.34 - 0.07 * float(i)) * fade)
+				draw_arc(pos, base_r + 3.5 * float(i), a - span, a, 20, col, 5.0 - 1.0 * float(i), true)
+			draw_arc(pos, base_r - 7.0, spin - 0.45, spin + 0.25, 16, Color(1.0, 1.0, 1.0, 0.72 * fade), 2.0, true)
+
+
 func _draw_branch_fx() -> void:
 	var player := run.player
 	if player.hp <= 0.0 or player.branch == 0:
@@ -1761,6 +1887,9 @@ func _draw_player() -> void:
 		return
 	if player.invulnerable > 0.0 and not invisible and int(player.invulnerable * 20) % 2 == 0:
 		draw_arc(pos, 17, 0, TAU, 24, Color("#da7377"), 2, true)
+	if player.counter_state != Run.COUNTER_NONE:
+		_draw_counter_pose(pos)
+		return
 	if armed_motion != null and armed_motion.ready_to_draw:
 		if _show_charge_breath():
 			# 新蓄力序列（下蹲压低成低弓步）根骨原地不动，直接画在判定圆心 pos
@@ -1909,6 +2038,8 @@ func _facing_row(angle: float) -> int:
 	return posmod(roundi(angle / (TAU / 8.0)), 8)
 
 func _player_direction() -> int:
+	if run.player.counter_state != Run.COUNTER_NONE:
+		return _facing_row(run.player.counter_angle)
 	# 蓄力时举刀不动，但身子跟着瞄准走，方便边走边调剑气方向
 	if run.player.charging:
 		return _facing_row(run.player.aim)
@@ -1938,11 +2069,24 @@ func _walk_frame() -> int:
 ## 蛛巢里主角的影子：把当前这一帧的身形从脚底顺着主光放倒在地上，方向和场景里其他影子一致
 func _draw_player_shade() -> void:
 	var player := run.player
-	if cavern == null or (player.held and reapers.showing()) or player.hp <= 0.0 or player.blink > 0.0 or armed_motion == null or not armed_motion.ready_to_draw:
+	if cavern == null or (player.held and reapers.showing()) or player.hp <= 0.0 or player.blink > 0.0:
 		return
-	var tex: Texture2D = armed_motion.pixel_view.get_texture()
-	var part := Rect2(Vector2.ZERO, tex.get_size())
-	if _show_charge_breath():
+	if player.counter_state == Run.COUNTER_NONE and (armed_motion == null or not armed_motion.ready_to_draw):
+		return
+	var tex: Texture2D = null
+	var part := Rect2()
+	if player.counter_state != Run.COUNTER_NONE:
+		var cf := _counter_sheet_frame()
+		tex = cf["tex"]
+		part = cf["src"]
+	elif armed_motion == null or not armed_motion.ready_to_draw:
+		return
+	else:
+		tex = armed_motion.pixel_view.get_texture()
+		part = Rect2(Vector2.ZERO, tex.get_size())
+	if player.counter_state != Run.COUNTER_NONE:
+		pass
+	elif _show_charge_breath():
 		var frame := _charge_breath_frame()
 		tex = CHARGE_BREATH_SHEET
 		part = Rect2(Vector2(frame % CHARGE_BREATH_COLUMNS, _facing_row(player.aim) * CHARGE_BREATH_ROWS_PER_DIR + floori(frame / float(CHARGE_BREATH_COLUMNS))) * CHARGE_BREATH_CELL, Vector2.ONE * CHARGE_BREATH_CELL)
@@ -1996,7 +2140,12 @@ func _sync_stealth_rim(pos: Vector2) -> void:
 	var src := Rect2()
 	var dest := Rect2()
 	var xf := _base
-	if armed_motion != null and armed_motion.ready_to_draw:
+	if run.player.counter_state != Run.COUNTER_NONE:
+		var cf := _counter_sheet_frame()
+		tex = cf["tex"]
+		src = cf["src"]
+		dest = Rect2(pos.round() - ArmedMotion.ANCHOR, ArmedMotion.SIZE)
+	elif armed_motion != null and armed_motion.ready_to_draw:
 		if _show_charge_breath():
 			var frame := _charge_breath_frame()
 			var row := _facing_row(run.player.aim) * CHARGE_BREATH_ROWS_PER_DIR + floori(frame / float(CHARGE_BREATH_COLUMNS))
