@@ -1,5 +1,14 @@
 # 开发记录
 
+## 2026-12-31 商店道具更新（裂魂护腕/凝霜沙漏）+ 合并 GitHub 灵魂卡牌与打击感重做 + 构建 v2.13（versionCode 114）
+
+- **商店道具替换**：`Godot/data/items.json` 中 `long_bracer`「长臂护腕 · 攻击距离 +16%」改为 `crit_bracer`「裂魂护腕 · 暴击伤害 +30%」（价格 12）；`snow_boots`「踏雪靴 · 移速 +12%」改为 `frost_hourglass`「凝霜沙漏 · 主动技能冷却 -15%」（价格 10）。
+- **暴击伤害与冷却缩减系统**：`Godot/run.gd` Player 新增 `crit_damage`（初始倍率 2.0）与 `cooldown_reduction`（上限 60%）；新增 `cooldown_multiplier()` / `dash_cooldown_total()`，闪避与宝物冷却均乘冷却倍率（SP 化魔时长不受影响）；普攻、幻影、灵魂卡牌技能（`soul_cards.gd`）暴击均改读 `player.crit_damage`；存档读写同步。`Main.gd` 手机端闪避冷却圈改用 `run.dash_cooldown_total()`；`pc_hub_ui.gd` 角色面板「移速/距离」改为「暴伤/冷却」；`tests/data_system_test.gd` 断言同步。
+- **合并 GitHub origin/master（18ab836）**：带入灵魂卡牌（大小卡）系统、大卡 Boss 虚影「横剪/冲锋」、负岳蛛遁地后出招随机性、打击感重做（真闪白、分轻重顿帧、碎屑粒子、打击声换真实录音并去鼓声）与过时测试修正。本地改动与远端仅在 `Godot/run.gd` 普攻暴击一处冲突，已合并为同时使用 `player.crit_damage` 与 `move.weight`；`soul_cards.gd` 技能暴击倍率同步改读 `player.crit_damage`。
+- **验证**（Godot 4.8 无界面）：`data_system_test`、`migration_smoke`、`soul_cards_test`（907 项）、`hit_feel_test`、`treasure_smoke_test`、`jux_phantom_test`、`hp_scale_test` 全部通过。
+- **版本**：`export_presets.cfg` 升至 `version/code=114`、`version/name="2.13"`、Windows `2.13.0.0`。
+
+
 ## 2026-12-31 打击感重做：真闪白、分轻重的顿帧、碎屑粒子，打击声换成分层混音
 
 - **原因**：玩家反馈每次砍起来声音都差不多，也看不到闪白、顿帧和粒子。逐帧截图查实：
