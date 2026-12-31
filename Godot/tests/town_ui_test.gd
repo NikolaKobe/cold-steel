@@ -56,7 +56,7 @@ func _go() -> void:
 	await _tap(&"hub")
 	_check(ui.panel.visible and t.focused == "ui", "Tab opens panel")
 	_check(not ui.bar.visible, "bar hidden under panel")
-	for i in 6:
+	for i in ui.panel.TABS.size():
 		ui.panel._select_tab(i)
 		await _tick()
 		_check(ui.panel.tab_index == i and not ui.panel._current_items().is_empty(), "tab %d has entries" % i)

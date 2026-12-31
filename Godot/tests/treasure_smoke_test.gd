@@ -23,8 +23,8 @@ func _check(condition: bool, description: String) -> void:
 
 
 func _step(run: Run, dt: float, buy := false, attack := false, treasure := false,
-		movement := Vector2.ZERO, aim := Vector2(480, 300), dash := false, charge := false) -> void:
-	run.tick(dt, movement, aim, attack, false, buy, false, false, 0, dash, false, charge, treasure)
+		movement := Vector2.ZERO, aim := Vector2(480, 300), dash := false, sp := false) -> void:
+	run.tick(dt, movement, aim, attack, false, buy, false, false, 0, dash, false, false, treasure, sp)
 
 
 func _find_room(run: Run, kind: int) -> int:
@@ -219,12 +219,15 @@ func _test_use_and_timeline() -> void:
 	_check(run.player.stealth_time == 0.0, "Invisibility must not trigger before the slam frame")
 	_check(run.smoke_fx_time < 0.0, "Smoke FX must not start before the slam frame")
 
-	# 下砸前动作锁定：不能移动 / 闪避 / 普攻 / 蓄力
+	# 下砸前动作锁定：不能移动 / 闪避 / 普攻 / 化魔（SP 已满也不行，且不吞掉积满的 SP）
+	run.player.sp_kills = Run.SP_KILLS_REQUIRED
 	var before_pos := run.player.pos
 	_step(run, Run.DT, false, true, false, Vector2(1, 0), Vector2(900, 300), true, true)
 	_check(run.player.pos.distance_to(before_pos) < 0.001, "Player must stay rooted before the slam frame")
-	_check(not run.swing.active and not run.player.charging and run.player.dash_time <= 0.0,
-		"Smoke_Slam wind-up must lock out attack / charge / dash")
+	_check(not run.swing.active and not run.player.sp_active and run.player.dash_time <= 0.0,
+		"Smoke_Slam wind-up must lock out attack / SP / dash")
+	_check(run.sp_ready(), "SP pressed during the wind-up must not be spent")
+	run.player.sp_kills = 0
 
 	_check(is_equal_approx(run.smoke_opacity(), 0.2), "Configured invisibility opacity should be 0.2")
 
@@ -262,7 +265,7 @@ func _test_use_and_timeline() -> void:
 	_check(is_equal_approx(run_dmg.player.hp, run_dmg.player.max_hp - 1.0), "Damage before slam should still apply")
 	_check(run_dmg.player.hurt == 0.0 and run_dmg.player.hit_flash > 0.0 and run_dmg.player.smoke_time >= 0.0,
 		"Hit before slam should only flash white and keep the Smoke_Slam action running")
-	_check(not run_dmg.player.charging and not run_dmg.swing.active, "Hit before slam must not unlock other actions")
+	_check(not run_dmg.swing.active, "Hit before slam must not unlock other actions")
 
 	# 隐身 / 无敌持续 5.0 秒：全程受击无效
 	var stealth_elapsed := 0.0
@@ -329,7 +332,7 @@ func _test_use_and_timeline() -> void:
 	_check(run_cd.has_treasure(TID), "Ownership stays after re-use")
 	_check(absf(run_cd.treasure_cooldown(TID) - 10.0) < 0.001, "Second use should restart the 10s cooldown")
 
-	# 下砸后立刻可出刀 / 闪避 / 蓄力（各用独立一局，在 f13 触发后的下一 tick 直接输入）
+	# 下砸后立刻可出刀 / 闪避 / 化魔（各用独立一局，在 f13 触发后的下一 tick 直接输入）
 	var run_atk := _fresh_run(1001)
 	run_atk.apply_treasure(0)
 	_press_and_advance_to_impact(run_atk)
@@ -344,11 +347,14 @@ func _test_use_and_timeline() -> void:
 	_check(run_dash.player.dash_time > 0.0, "Player should be able to dash immediately after the slam (no recovery)")
 	_step(run_dash, Run.DT, false, false, false)
 	_check(run_dash.player.pos.distance_to(pos_before_dash) > 0.5, "Dash after slam should actually move the player")
-	var run_chg := _fresh_run(1003)
-	run_chg.apply_treasure(0)
-	_press_and_advance_to_impact(run_chg)
-	_step(run_chg, Run.DT, false, false, false, Vector2.ZERO, Vector2(480, 300), false, true)
-	_check(run_chg.player.charging, "Player should be able to start charging immediately after the slam (no recovery)")
+	var run_sp := _fresh_run(1003)
+	run_sp.apply_treasure(0)
+	run_sp.player.sp_kills = Run.SP_KILLS_REQUIRED
+	_press_and_advance_to_impact(run_sp)
+	_step(run_sp, Run.DT, false, false, false, Vector2.ZERO, Vector2(480, 300), false, true)
+	_check(run_sp.player.sp_active and run_sp.player.branch == Run.BRANCH_DEMON,
+		"Player should be able to use SP immediately after the slam (no recovery)")
+	_check(run_sp.player.stealth_time > 0.0, "SP after slam must not cancel stealth")
 
 	# 未拥有时按宝物键：不起手、提示尚未拥有
 	var run_empty := _fresh_run(777)

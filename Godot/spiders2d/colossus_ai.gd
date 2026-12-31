@@ -253,12 +253,14 @@ static func _next(run, enemy, spec: Dictionary, over: float) -> void:
 		"stun":
 			_enter(enemy, "shed" if not enemy.raged and enemy.hp <= enemy.max_hp * spec.rage_at else "regrow")
 		"burrow_in":
-			var far: bool = ReaperAi.to_ground(run.player.pos - enemy.pos, spec).length() > spec.colossus.burrow.leap_from
-			enemy.chain = int(spec.colossus.burrow.bites)
+			var b: Dictionary = spec.colossus.burrow
+			var far: bool = ReaperAi.to_ground(run.player.pos - enemy.pos, spec).length() > b.leap_from
+			var leap_chance: float = b.leap_chance_far if far else b.leap_chance_near
+			enemy.chain = int(b.bites)
 			if enemy.doomed:
 				_enter(enemy, "burrow_out")
 				return
-			_bite(enemy, over) if not far else _enter(enemy, "burrow_leap")
+			_enter(enemy, "burrow_leap") if run.rng.randf() < leap_chance else _bite(enemy, over)
 		"burrow_bite":
 			_bite(enemy, over) if not enemy.doomed else _enter(enemy, "burrow_out")     # 快死了就不再咬，直接爬出来
 		"burrow_bite_end":

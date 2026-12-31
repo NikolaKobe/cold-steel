@@ -8,11 +8,14 @@ uniform int light_count = 0;
 varying vec2 spot;
 varying flat float soft;
 varying vec4 tint;
+varying flat float flash;
 #include "res://shaders/sprite_soften.gdshaderinc"
+#include "res://shaders/hit_flash.gdshaderinc"
 
 void vertex() {
 	spot = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
 	tint = COLOR;
+	flash = flash_of(tint.r);
 	soft = soften_of(tint.a);                 // 蜘蛛按远近变虚，别的角色是 -1，照常画
 	COLOR = tint;
 }
@@ -34,4 +37,5 @@ void fragment() {
 		lit += light_colors[i].rgb * lights[i].w * k * k;
 	}
 	COLOR.rgb *= min(lit, vec3(1.35));
+	COLOR.rgb = mix(COLOR.rgb, vec3(1.0), flash);   // 闪白不受灯光影响，暗处一样亮
 }

@@ -12,7 +12,7 @@ const COLOSSUS_DEFAULTS := {
 	"blast": {"radius": 250.0, "damage": 1.2},
 	"throw": {"flight": 0.8, "radius": 110.0, "follow": 0.7},
 	"rocks": {"count": 18.0, "count_rage": 24.0, "first": 1.3, "spread": 2.2, "warn": 1.0, "radius": 55.0, "damage": 0.5, "near": 150.0, "near_share": 0.7},
-	"burrow": {"bites": 3.0, "radius": 75.0, "damage": 0.5, "speed": 480.0, "stand": 62.0, "leap_from": 240.0, "leap_most": 480.0, "leap_radius": 150.0, "leap_damage": 1.0},
+	"burrow": {"bites": 3.0, "radius": 75.0, "damage": 0.5, "speed": 480.0, "stand": 62.0, "leap_from": 240.0, "leap_chance_near": 0.35, "leap_chance_far": 0.65, "leap_most": 480.0, "leap_radius": 150.0, "leap_damage": 1.0},
 }
 static var _loaded := false
 static var _errors := PackedStringArray()
@@ -46,12 +46,20 @@ static var _cavern_look := {}
 
 static var _materials: Array[Dictionary] = []
 static var _materials_by_id: Dictionary = {}
+static var _impact_tiers: Array[Dictionary] = []      # 一刀的轻重分档，从轻到重
+static var _impact_extras: Dictionary = {}            # crit / kill 再往上加的
+const DEBRIS_KINDS := ["drop", "spark", "chip", "wisp", "shred"]
 static var _default_material := "flesh"
 
 static var _events: Array[Dictionary] = []
 static var _meta_nodes: Array[Dictionary] = []
 static var _meta_nodes_by_id: Dictionary = {}
 static var _meta_settle: Dictionary = {}
+
+static var _card_rules: Dictionary = {}
+static var _affixes: Array[Dictionary] = []
+static var _big_cards: Array[Dictionary] = []
+static var _small_cards: Array[Dictionary] = []
 
 static var _hub_city: Dictionary = {}
 static var _town_sky: Dictionary = {}
@@ -335,6 +343,27 @@ static func material_sounds(mat: Dictionary) -> PackedStringArray:
 	return out
 
 
+## 这么重的一下落在哪一档
+static func impact_tier(weight: float) -> Dictionary:
+	_ensure_loaded()
+	var best := _impact_tiers[0]
+	for tier in _impact_tiers:
+		if weight >= tier.from:
+			best = tier
+	return best
+
+
+static func impact_tiers() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _impact_tiers
+
+
+## crit 或 kill 额外加的顿帧、震屏、碎屑和声音
+static func impact_extra(id: String) -> Dictionary:
+	_ensure_loaded()
+	return _impact_extras[id]
+
+
 static func default_material_id() -> String:
 	_ensure_loaded()
 	return _default_material
@@ -385,6 +414,50 @@ static func meta_settle() -> Dictionary:
 
 
 ## 主城灰盒布局（hub_city.json）。pos 转为 Vector2(x, z)，size 转为 Vector3(宽, 高, 深)，颜色转为 Color。
+static func card_rules() -> Dictionary:
+	_ensure_loaded()
+	return _card_rules
+
+
+static func affixes() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _affixes
+
+
+static func big_cards() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _big_cards
+
+
+static func small_cards() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _small_cards
+
+
+## 下面四个找不到都返回空字典：存档里可能留着已经删掉的卡和词条
+static func affix(id: String) -> Dictionary:
+	return _row_where(affixes(), "id", id)
+
+
+static func big_card(id: String) -> Dictionary:
+	return _row_where(big_cards(), "id", id)
+
+
+static func big_card_of(boss: String) -> Dictionary:
+	return _row_where(big_cards(), "boss", boss)
+
+
+static func small_card(id: String) -> Dictionary:
+	return _row_where(small_cards(), "id", id)
+
+
+static func _row_where(rows: Array[Dictionary], key: String, value: String) -> Dictionary:
+	for row in rows:
+		if row[key] == value:
+			return row
+	return {}
+
+
 static func hub_city() -> Dictionary:
 	_ensure_loaded()
 	return _hub_city
@@ -505,6 +578,7 @@ static func _ensure_loaded() -> void:
 	_load_combat_fx()
 	_load_combat_sounds()
 	_load_hero_sounds()
+	_load_cards()
 	_load_enemy_sounds()
 	_load_spider_rig()
 	_check_spiders()
@@ -568,6 +642,7 @@ static func _make_move_entry(raw: Dictionary, index: int, id: String) -> Diction
 		"arc_offset": float(raw.get("arc_offset", 0.0)),
 		"reach": float(raw.get("reach", 40.0)),
 		"push": float(raw.get("push", 0.0)),
+		"weight": float(raw.get("weight", 1.0)),
 		"duration": float(raw.get("duration", 0.3)),
 		"contact_start": float(raw.get("contact_start", 0.1)),
 		"contact_end": float(raw.get("contact_end", 0.9)),
@@ -595,15 +670,6 @@ static func _load_items() -> void:
 				_errors.append("Item '%s' references unknown move '%s'" % [id, requires_move])
 			else:
 				requires_move_index = int(_moves_by_id[requires_move])
-		var modifiers: Array[Dictionary] = []
-		for mod_raw in raw.get("modifiers", []):
-			var mod: Dictionary = mod_raw
-			modifiers.append({
-				"stat": str(mod.get("stat", "")),
-				"op": str(mod.get("op", "add")),
-				"value": float(mod.get("value", 0.0)),
-				"cap": float(mod.get("cap", 334.0)),      # 100 血制：生命上限硬上限 334（旧制 10 格）
-			})
 		var entry := {
 			"index": _items.size(),
 			"id": id,
@@ -614,7 +680,7 @@ static func _load_items() -> void:
 			"requires_move": requires_move,
 			"requires_move_index": requires_move_index,
 			"consumable": bool(raw.get("consumable", false)),
-			"modifiers": modifiers,
+			"modifiers": _make_modifiers(raw.get("modifiers", [])),
 		}
 		if raw.has("art_cell"):
 			var cell: Array = raw["art_cell"]
@@ -624,6 +690,18 @@ static func _load_items() -> void:
 				_errors.append("Item '%s' has malformed art_cell" % id)
 		_items_by_id[id] = _items.size()
 		_items.append(entry)
+
+
+static func _make_modifiers(raw_list: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for mod: Dictionary in raw_list:
+		out.append({
+			"stat": str(mod.get("stat", "")),
+			"op": str(mod.get("op", "add")),
+			"value": float(mod.get("value", 0.0)),
+			"cap": float(mod.get("cap", 334.0)),      # 100 血制：生命上限硬上限 334（旧制 10 格）
+		})
+	return out
 
 
 static func _load_treasures() -> void:
@@ -1223,8 +1301,11 @@ static func _load_materials() -> void:
 			"fallback_sound_key": str(raw.get("fallback_sound_key", _default_material)),
 			"sound_path": str(raw.get("sound_path", "")),
 			"sound_takes": int(raw.get("sound_takes", 1)),
+			"cuttable": bool(raw.get("cuttable", false)),
 			"pitch_min": float(raw.get("pitch_min", 1.0)),
 			"pitch_max": float(raw.get("pitch_max", 1.0)),
+			"flash": clampf(float(raw.get("flash", 1.0)), 0.0, 1.0),
+			"debris": _check_debris(id, raw.get("debris", [])),
 		}
 		_materials_by_id[id] = _materials.size()
 		_materials.append(entry)
@@ -1233,6 +1314,60 @@ static func _load_materials() -> void:
 				_errors.append("Material '%s' is missing sound %s" % [id, path])
 	if not _materials_by_id.has(_default_material):
 		_errors.append("Default material '%s' is missing from materials.json" % _default_material)
+	_load_impact(root.get("impact", {}))
+
+
+## 命中时飞出来的碎屑：几种、每种几粒、什么颜色
+static func _check_debris(id: String, raw_list: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for raw: Dictionary in raw_list:
+		var colors := PackedColorArray()
+		for hex: String in raw.get("colors", []):
+			colors.append(Color.from_string(hex, Color.MAGENTA))
+		if not str(raw.get("kind", "")) in DEBRIS_KINDS or colors.is_empty() or int(raw.get("count", 0)) <= 0:
+			_errors.append("Material '%s' has invalid debris %s" % [id, raw])
+			continue
+		out.append({"kind": str(raw.kind), "count": int(raw.count), "colors": colors})
+	return out
+
+
+static func _load_impact(root: Dictionary) -> void:
+	_impact_tiers.clear()
+	_impact_extras.clear()
+	for raw: Dictionary in root.get("tiers", []):
+		var tier := _make_impact(str(raw.get("id", "")), raw)
+		tier["from"] = float(raw.get("from", 0.0))
+		if tier.from < 0.0 or (_impact_tiers.is_empty() and tier.from > 0.0) or (not _impact_tiers.is_empty() and tier.from <= _impact_tiers[-1].from):
+			_errors.append("Impact tier '%s' must start at 0 and rise" % tier.id)
+		_impact_tiers.append(tier)
+	if _impact_tiers.is_empty():
+		_errors.append("materials.json is missing impact tiers")
+		var plain := _make_impact("light", {})
+		plain["from"] = 0.0
+		_impact_tiers.append(plain)
+	for id: String in ["crit", "kill"]:
+		if not root.has(id):
+			_errors.append("materials.json impact is missing '%s'" % id)
+		_impact_extras[id] = _make_impact(id, root.get(id, {}))
+
+
+static func _make_impact(id: String, raw: Dictionary) -> Dictionary:
+	var entry := {
+		"id": id,
+		"sound_path": str(raw.get("sound", "")),
+		"sound_takes": int(raw.get("takes", 1)),
+		"cut_only": bool(raw.get("cut_only", false)),
+	}
+	for key: String in ["stop", "shake", "debris", "mark", "flash", "pitch"]:
+		entry[key] = float(raw.get(key, 1.0))
+		if entry[key] <= 0.0:
+			_errors.append("Impact '%s' needs a positive %s" % [id, key])
+	for key: String in ["stop_add", "volume_db", "layer_db"]:
+		entry[key] = float(raw.get(key, 0.0))
+	for path in material_sounds(entry):
+		if not ResourceLoader.exists(path):
+			_errors.append("Impact '%s' is missing sound %s" % [id, path])
+	return entry
 
 
 static func _load_events() -> void:
@@ -1328,10 +1463,129 @@ static func _load_meta() -> void:
 		_errors.append("meta settle references unknown ember_control_node '%s'" % control_node)
 
 
+const AFFIX_STATS := ["damage", "crit", "attack_speed", "speed", "reach", "lifesteal", "rage_duration", "max_hp"]   ## run.gd 的 _apply_modifier 认得的
+const SMALL_CARD_STATS := ["damage", "cooldown", "area", "venom", "guard", "echo"]   ## soul_cards.gd 的 skill_of 认得的
+
+static func _load_cards() -> void:
+	_affixes.clear()
+	_big_cards.clear()
+	_small_cards.clear()
+	var root := _read_json("cards.json")
+	var rules: Dictionary = root.get("rules", {})
+	var costs: Array[int] = []
+	for cost in rules.get("level_costs", []):
+		costs.append(int(cost))
+	_card_rules = {
+		"big_slots": int(rules.get("big_slots", 3)),
+		"small_slots": int(rules.get("small_slots", 2)),
+		"same_big": int(rules.get("same_big", 1)),
+		"affix_count": int(rules.get("affix_count", 3)),
+		"room_small_chance": float(rules.get("room_small_chance", 0.0)),
+		"shop_small": int(rules.get("shop_small", 0)),
+		"min_cooldown": float(rules.get("min_cooldown", 0.4)),
+		"level_costs": costs,
+		"level_damage": float(rules.get("level_damage", 0.0)),
+	}
+	for raw: Dictionary in root.get("affixes", []):
+		var entry := {"id": str(raw.get("id", "")), "name": str(raw.get("name", "")), "effect": str(raw.get("effect", "")),
+			"modifiers": _make_modifiers(raw.get("modifiers", []))}
+		_check_card(entry, _affixes, AFFIX_STATS)
+		_affixes.append(entry)
+	if _affixes.size() < int(_card_rules.affix_count):
+		_errors.append("cards.json needs at least %d affixes" % _card_rules.affix_count)
+	for raw: Dictionary in root.get("big", []):
+		var id := str(raw.get("id", ""))
+		var boss := str(raw.get("boss", ""))
+		if not _enemies_by_id.has(boss):
+			_errors.append("Big card '%s' references unknown boss '%s'" % [id, boss])
+			continue
+		var sk: Dictionary = raw.get("skill", {})
+		var skill := {"card": id, "name": str(sk.get("name", "")), "effect": str(sk.get("effect", "")), "sound": str(sk.get("sound", "")), "kind": str(sk.get("kind", "fan"))}
+		for key: String in ["damage", "cooldown", "windup", "radius", "degrees", "push", "shake", "distance", "speed", "half_width", "path_share"]:
+			skill[key] = float(sk.get(key, 0.0))
+		if skill.name == "" or skill.damage <= 0.0 or skill.cooldown <= 0.0 or skill.windup <= 0.0 or skill.radius <= 0.0 or skill.degrees <= 0.0:
+			_errors.append("Big card '%s' skill needs name, damage, cooldown, windup, radius and degrees" % id)
+		if not skill.kind in ["fan", "charge"]:
+			_errors.append("Big card '%s' has unknown skill kind '%s'" % [id, skill.kind])
+		if skill.kind == "charge" and (skill.distance <= 0.0 or skill.speed <= 0.0 or skill.half_width <= 0.0):
+			_errors.append("Big card '%s' charge needs distance, speed and half_width" % id)
+		skill.phantom = _card_phantom(id, skill.kind, sk.get("phantom", {}), _enemies[_enemies_by_id[boss]])
+		if not _hero_sounds_by_id.has(skill.sound):
+			_errors.append("Big card '%s' skill references unknown sound '%s'" % [id, skill.sound])
+		var murals: Array[Dictionary] = []
+		for mural: Dictionary in raw.get("murals", []):
+			murals.append({"title": str(mural.get("title", "")), "art": _card_art(id, mural)})
+		if murals.is_empty():
+			_errors.append("Big card '%s' has no murals" % id)
+		if not _row_where(_big_cards, "boss", boss).is_empty():
+			_errors.append("Boss '%s' has more than one big card" % boss)
+		var entry := {"id": id, "boss": boss, "name": str(_enemies[_enemies_by_id[boss]].name), "glyph": str(raw.get("glyph", "")),
+			"color_val": Color.from_string(str(raw.get("color", "")), Color.GRAY), "skill": skill, "murals": murals}
+		_check_card(entry, _big_cards, [])
+		_big_cards.append(entry)
+	for raw: Dictionary in root.get("small", []):
+		var id := str(raw.get("id", ""))
+		var enemy := str(raw.get("enemy", ""))
+		if not _enemies_by_id.has(enemy):
+			_errors.append("Small card '%s' references unknown enemy '%s'" % [id, enemy])
+			continue
+		var def: Dictionary = _enemies[_enemies_by_id[enemy]]
+		var entry := {"id": id, "enemy": enemy, "name": str(def.name), "glyph": str(raw.get("glyph", "")), "color_val": def.color_val,
+			"effect": str(raw.get("effect", "")), "price": int(raw.get("price", 0)), "art": _card_art(id, raw),
+			"modifiers": _make_modifiers(raw.get("modifiers", []))}
+		_check_card(entry, _small_cards, SMALL_CARD_STATS)
+		_small_cards.append(entry)
+
+
+static func _check_card(entry: Dictionary, rows: Array[Dictionary], stats: Array) -> void:
+	if entry.id == "" or not _row_where(rows, "id", entry.id).is_empty():
+		_errors.append("Invalid or duplicate card id '%s'" % entry.id)
+	for mod: Dictionary in entry.get("modifiers", []):
+		if not mod.stat in stats:
+			_errors.append("Card '%s' has unknown stat '%s'" % [entry.id, mod.stat])
+
+
+## 放技能时叠在主角身上的 Boss 虚影，不写就没有。动作名是那只 Boss 自己的时间表里的，这里顺便把要用的秒数查好
+static func _card_phantom(id: String, kind: String, raw: Dictionary, boss: Dictionary) -> Dictionary:
+	if raw.is_empty():
+		return {}
+	if not boss.has("reaper"):
+		_errors.append("Big card '%s' has a phantom but its boss has no skeleton" % id)
+		return {}
+	var moves := boss_moves(boss.reaper.moves)
+	var out := {"scale": float(raw.get("scale", 0.0)), "ahead": float(raw.get("ahead", 0.0)), "light": float(raw.get("light", 1.0)), "from": float(raw.get("from", 0.0)), "hit": str(raw.get("hit", "")), "fx": {}}
+	for key: String in ["windup", "run", "strike"] if kind == "charge" else ["windup", "strike"]:
+		out[key] = str(raw.get(key, ""))
+		if not moves.has(out[key]):
+			_errors.append("Big card '%s' phantom references unknown move '%s'" % [id, out[key]])
+			return {}
+	out.hit_at = -1.0
+	for e: Dictionary in moves[out.strike].events:
+		if e.name == out.hit:
+			out.hit_at = float(e.t)
+	out.to = out.hit_at if out.windup == out.strike else float(moves[out.windup].seconds)      # 起手播到这一秒，正好打中
+	if out.scale <= 0.0 or out.hit_at < 0.0 or out.from >= out.to:
+		_errors.append("Big card '%s' phantom needs scale, a hit event of '%s' and from before it" % [id, out.strike])
+	for key: String in raw.get("fx", {}):
+		out.fx[key] = str(raw.fx[key])
+		if not _combat_fx.has(out.fx[key]):
+			_errors.append("Big card '%s' phantom references unknown effect '%s'" % [id, out.fx[key]])
+	return out
+
+
+## 立绘路径，空串用占位画
+static func _card_art(id: String, raw: Dictionary) -> String:
+	var path := str(raw.get("art", ""))
+	if path != "" and not ResourceLoader.exists(path):
+		_errors.append("Card '%s' is missing art %s" % [id, path])
+	return path
+
+
 const HUB_BOX_KINDS := ["solid", "flat", "tree", "lamp", "fore", "deco", "stairs", "bed", "canal", "bush", "hedge", "prop"]
 ## P4：prop 的造型名（art/hub-city/props.py 的 PROPS）；tree 可选 model=broadleaf
 const HUB_PROP_MODELS := ["anvil", "furnace", "dummy", "rack", "board", "barrel", "crate", "sacks", "bench"]
-const HUB_TAB_COUNT := 6  ## 与 pc_hub_ui.gd 的 TABS 数量一致；tab = -1 表示出发
+const HUB_TAB_COUNT := 7  ## 与 pc_hub_ui.gd 的 TABS 数量一致；tab = -1 表示出发
+const HUB_PANEL_TABS := [6]  ## 主城里没有对应地点、只从界面打开的页签：卡牌
 
 
 static func _hub_vec(raw: Variant, n: int, label: String) -> Array:
@@ -1648,7 +1902,7 @@ static func _load_hub_city() -> void:
 		if p.size() == 2:
 			points.append({"id": str(raw.get("id", "")), "tab": tab, "name": str(raw.get("name", "")), "pos": Vector2(p[0], p[1])})
 	for t in range(-1, HUB_TAB_COUNT):
-		if not tabs_seen.has(t):
+		if not tabs_seen.has(t) and not t in HUB_PANEL_TABS:
 			_errors.append("hub_city has no point for tab %d" % t)
 	var ir: Dictionary = root.get("interact", {})
 	var fs := _hub_vec(ir.get("focus_screen"), 2, "interact.focus_screen")

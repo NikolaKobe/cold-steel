@@ -72,6 +72,12 @@ static func pack_alpha(alpha: float, blur: float) -> float:
 	return clampf(alpha, 0.0, 1.0) + 2.0 * (1.0 + roundf(blur * 8.0))
 
 
+## 闪白的强度（0～1）塞进颜色的红，着色器再拆开（shaders/hit_flash.gdshaderinc）。乘法提亮照不白深色的怪，只能这样混成白
+static func pack_flash(tint: Color, amount: float) -> Color:
+	tint.r += 8.0 * roundf(clampf(amount, 0.0, 1.0) * 15.0)
+	return tint
+
+
 func mouth(action: String, facing: Vector2) -> Vector2:
 	return muzzle[[action, view_of(facing)]] * side_of(facing)
 

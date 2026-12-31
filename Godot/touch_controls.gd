@@ -230,8 +230,8 @@ func _draw() -> void:
 	if buy_mode:
 		draw_arc(ATK_CENTER, ATK_RADIUS - 6.0, 0.0, TAU, 48, Color(atk_ring.r, atk_ring.g, atk_ring.b, 0.42), 1.5, true)
 	if buy_mode:
-		_text_center("购买", ATK_CENTER + Vector2(0, -7.0), 28, atk_text)
-		var sub := "%d 金" % buy_price if buy_affordable else "金币不足"
+		_text_center("购买" if buy_price > 0 else "拾取", ATK_CENTER + Vector2(0, -7.0), 28, atk_text)
+		var sub := "卡牌" if buy_price == 0 else ("%d 金" % buy_price if buy_affordable else "金币不足")
 		_text_center(sub, ATK_CENTER + Vector2(0, 20.0), 14,
 			Color(1.0, 0.88, 0.62, 0.92) if buy_affordable else Color(0.92, 0.66, 0.68, 0.92))
 	else:

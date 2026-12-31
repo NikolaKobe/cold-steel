@@ -10,6 +10,8 @@ const HeroAudio = preload("res://hero_audio.gd")
 const EnemyAudio = preload("res://enemy_audio.gd")
 const TouchControls = preload("res://touch_controls.gd")
 const PcHubUi = preload("res://pc_hub_ui.gd")
+const SoulCards = preload("res://soul_cards.gd")
+const CardArt = preload("res://card_art.gd")
 const SIZE := Vector2(960, 600)
 const INK := Color("#11101b")
 const TEXT := Color("#ede7f1")
@@ -23,6 +25,9 @@ const ROOM_COLORS := [Color("#82b4e4"), Color("#9b88bb"), GOLD,
 	Color("#9fd2a9"), Color("#e4828b"), CYAN, Color("#d9a6f0")]
 const CARD_RECTS := [Rect2(173, 221, 286, 204), Rect2(501, 221, 286, 204)]
 const EVENT_RECTS := [Rect2(150, 324, 310, 104), Rect2(500, 324, 310, 104)]
+const SKILL_ACTIONS: Array[StringName] = [&"card_1", &"card_2", &"card_3"]
+const CARD_OK := Rect2(322, 508, 150, 40)
+const CARD_CANCEL := Rect2(488, 508, 150, 40)
 const START_BUTTON := Rect2(370, 442, 220, 43)
 const META_BUTTON := Rect2(340, 494, 280, 38)
 const MOBILE_LOGO_RECT := Rect2(80, 18, 240, 169)
@@ -100,6 +105,7 @@ var _hub_return_facing := "front"
 var pause_confirm_action := "" # ""=常规暂停, "city"=确认返回小镇, "title"=确认结束游戏
 var touch: Control = null
 var _touch_buy_hold := false   ## 手机买完东西后仍按住攻击键时，等松手再允许出刀
+var _mouse_aims := true        ## 最近一次出刀用的是鼠标：技能跟着鼠标放；用键盘出刀的人朝面前放
 ## 血脉觉醒横幅（龙族 / 魔族）：band 只含不透明横幅主体（按时间轴用 shader 裁成动态矩形），
 ## fx 只含叠加光效/火星/斜斩/闪白（加色混合），背景由游戏实时画面 + 本层暗角叠出，
 ## 不再把游戏截图烘焙进视频。
@@ -230,6 +236,8 @@ func _ready() -> void:
 	_register_keys(&"dash", [KEY_SHIFT, KEY_L])
 	_register_keys(&"charge", [KEY_K])
 	_register_keys(&"treasure", [KEY_N])
+	for i in SKILL_ACTIONS.size():
+		_register_keys(SKILL_ACTIONS[i], [KEY_1 + i])
 	var mouse := InputEventMouseButton.new()
 	mouse.button_index = MOUSE_BUTTON_LEFT
 	InputMap.action_add_event(&"confirm", mouse)
@@ -289,14 +297,14 @@ func _notification(what: int) -> void:
 			_back_requested = true
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
 		# PC 主动关窗视为退出游戏：清掉崩溃恢复快照并按阵亡规则结算本局余烬，不允许下次续玩
-		if run != null and (run.mode in [Run.Mode.PLAY, Run.Mode.PAUSE, Run.Mode.BRANCH, Run.Mode.REWARD, Run.Mode.EVENT]
+		if run != null and (run.mode in [Run.Mode.PLAY, Run.Mode.PAUSE, Run.Mode.BRANCH, Run.Mode.REWARD, Run.Mode.EVENT, Run.Mode.CARD]
 				or (run.mode == Run.Mode.META and hub_in_run)):
 			run.quit_active_run()
 	elif what == NOTIFICATION_APPLICATION_PAUSED:
 		# 移动端切后台可能被系统直接回收进程，同步落盘一次崩溃恢复快照防止进度丢失
-		if run != null and (run.mode in [Run.Mode.PLAY, Run.Mode.PAUSE, Run.Mode.BRANCH, Run.Mode.REWARD, Run.Mode.EVENT]
+		if run != null and (run.mode in [Run.Mode.PLAY, Run.Mode.PAUSE, Run.Mode.BRANCH, Run.Mode.REWARD, Run.Mode.EVENT, Run.Mode.CARD]
 				or (run.mode == Run.Mode.META and hub_in_run)):
-			var pause_override := Run.Mode.PAUSE if (run.mode == Run.Mode.META and hub_in_run) else -1
+			var pause_override := Run.Mode.PAUSE if run.mode in [Run.Mode.META, Run.Mode.CARD] else -1     # 看卡时东西还在地上，续玩回到战场再捡
 			run.save_crash_snapshot(pause_override, true)
 
 
@@ -339,6 +347,10 @@ func _physics_process(dt: float) -> void:
 	var dash_pressed := Input.is_action_just_pressed(&"dash")
 	var dash_held := Input.is_action_pressed(&"dash")
 	var treasure_pressed := Input.is_action_just_pressed(&"treasure")
+	var skill_pressed := -1
+	for i in SKILL_ACTIONS.size():
+		if Input.is_action_just_pressed(SKILL_ACTIONS[i]):
+			skill_pressed = i
 	# 按住 Shift 奔跑时再按 L（或按住 L 时再按 Shift）：单独跟踪两个实体键的按下沿，任一键新按下都触发闪避
 	var dash_shift_down := Input.is_physical_key_pressed(KEY_SHIFT)
 	var dash_l_down := Input.is_physical_key_pressed(KEY_L)
@@ -358,7 +370,11 @@ func _physics_process(dt: float) -> void:
 	var aim_point := run.player.pos + Vector2.from_angle(aim_angle) * 240.0
 	# 键盘攻击 / 蓄力（J、空格、K）不再跟鼠标瞄准，而是朝主角面前的方向出刀；
 	# 鼠标左键 / 右键攻击仍保持鼠标瞄准。触屏路径在下面会覆盖 aim_point。
-	if run.mode == Run.Mode.PLAY and _keyboard_attack_pressed():
+	if _keyboard_attack_pressed():
+		_mouse_aims = false
+	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		_mouse_aims = true
+	if run.mode == Run.Mode.PLAY and (_keyboard_attack_pressed() or (skill_pressed >= 0 and not _mouse_aims)):
 		aim_point = run.player.pos + _keyboard_facing_dir(movement) * 240.0
 	var tap := Vector2(-1.0, -1.0)
 	var city_free: bool = run.mode == Run.Mode.META and city != null and city.focused == "" and not city.overlay_open()
@@ -418,7 +434,8 @@ func _physics_process(dt: float) -> void:
 		if touch.charge_pressed:
 			sp_pressed = true
 		aim_point = run.player.pos + Vector2.from_angle(run.facing_angle()) * 240.0
-		tap = touch.tap_pos
+		if touch.tap_pos.x >= 0.0:         # 触点是整块画布的坐标，16:9 时界面居中、左边让出一条，换算到界面坐标再判点中了什么
+			tap = Vector2(maxf(0.0, touch.tap_pos.x - position.x), touch.tap_pos.y - position.y)
 		if tap.x >= 0.0:
 			if run.mode == Run.Mode.PAUSE:
 				if not PAUSE_PANEL.has_point(tap) and pause_confirm_action == "":
@@ -426,7 +443,9 @@ func _physics_process(dt: float) -> void:
 			elif run.mode == Run.Mode.OVER or run.mode == Run.Mode.WIN:
 				restart = true
 			elif run.mode == Run.Mode.PLAY:
-				run.buy_target = battlefield.to_map(tap)
+				skill_pressed = _skill_slot_at(tap)
+				if skill_pressed < 0:
+					run.buy_target = battlefield.to_map(tap)
 	if run.mode == Run.Mode.BRANCH:
 		var hit2 := Vector2(-1.0, -1.0)
 		if tap.x >= 0.0:
@@ -466,6 +485,21 @@ func _physics_process(dt: float) -> void:
 					choice = -1 if card_index == 0 else 1
 					confirm = true
 					break
+	if run.mode == Run.Mode.CARD:
+		var hit_card := Vector2(-1.0, -1.0)
+		if tap.x >= 0.0:
+			hit_card = tap
+		elif confirm and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			hit_card = mouse_pos
+		if hit_card.x >= 0.0:
+			confirm = _card_ok_rect().has_point(hit_card)
+			if run.card_view.has("small"):
+				if CARD_CANCEL.has_point(hit_card):
+					pause = true
+				for i in run.cards.socket_count():
+					if _socket_rect(i).has_point(hit_card):         # 第一下选中，看清变化；再点一下才插
+						confirm = run.card_pick == i
+						run.card_pick = i
 	# 启动最初几帧屏蔽输入，避免点窗口 / 模拟事件直接把开局点掉
 	if boot_guard > 0.0:
 		boot_guard -= dt
@@ -481,11 +515,19 @@ func _physics_process(dt: float) -> void:
 		dash_held = false
 		sp_pressed = false
 		treasure_pressed = false
+		skill_pressed = -1
 		tap = Vector2(-1.0, -1.0)
 	# PC：鼠标点 HUD 上的宝物按钮等同按 N（不让这次左键同时触发出刀）
 	if touch == null and run.mode == Run.Mode.PLAY and confirm and treasure_pressed == false \
 			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and TREASURE_BUTTON.has_point(mouse_pos):
 		treasure_pressed = true
+		confirm = false
+		attack = false
+	# 鼠标点技能槽等同按数字键，朝面前放（鼠标此刻指着屏幕底部）；按住期间不出刀
+	if touch == null and run.mode == Run.Mode.PLAY and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _skill_slot_at(mouse_pos) >= 0:
+		if confirm:
+			skill_pressed = _skill_slot_at(mouse_pos)
+			aim_point = run.player.pos + Vector2.from_angle(run.facing_angle()) * 240.0
 		confirm = false
 		attack = false
 	var entered_meta := false
@@ -621,7 +663,7 @@ func _physics_process(dt: float) -> void:
 	hero_audio.advance(dt)
 	enemy_audio.advance(dt)
 	run.tick(simulation_dt, movement, aim_point, attack, confirm, buy, pause, restart, choice,
-		dash_pressed, dash_held, false, treasure_pressed, sp_pressed)
+		dash_pressed, dash_held, false, treasure_pressed, sp_pressed, skill_pressed)
 	_update_hero_footsteps(simulation_dt)
 	_sync_pc_title_scale_mode()
 	if touch != null:
@@ -973,6 +1015,7 @@ func _draw_hud() -> void:
 	_draw_sp_bar(Rect2(102, 66, 222, 22), run.sp_ratio(), p.sp_active, run.sp_ready(), p.sp_time)
 	_draw_items()
 	_draw_treasure_button()
+	_draw_skill_slots()
 	_draw_minimap()
 	_draw_enemy_arrows()
 	_draw_shop_hint()
@@ -1010,6 +1053,8 @@ func _draw_hud() -> void:
 			_draw_branch()
 		Run.Mode.EVENT:
 			_draw_event()
+		Run.Mode.CARD:
+			_draw_card_view()
 		Run.Mode.OVER, Run.Mode.WIN:
 			_draw_results()
 
@@ -1125,6 +1170,140 @@ func _draw_treasure_button() -> void:
 		_center(status_text, Vector2(rect.end.x - 88.0, rect.position.y + 19.0), 12 if status_text.length() <= 10 else 11, status_col)
 
 
+## 技能槽：电脑在屏幕底部正中，手机让开左边摇杆区和右边闪避键
+func _skill_rect(slot: int) -> Rect2:
+	if touch != null:
+		return Rect2(438 + slot * 72, 552, 68, 40)
+	return Rect2(298 + slot * 124, 552, 116, 40)
+
+func _skill_slot_at(at: Vector2) -> int:
+	for i in run.cards.deck.size():
+		if _skill_rect(i).has_point(at):
+			return i
+	return -1
+
+func _draw_skill_slots() -> void:
+	var deck: Array[Dictionary] = run.cards.deck
+	if deck.is_empty():
+		return
+	for i in Data.card_rules().big_slots:
+		var rect := _skill_rect(i)
+		if i >= deck.size():
+			hud.draw_rect(rect, Color(INK, 0.55))
+			hud.draw_rect(rect, Color(EDGE, 0.6), false, 1)
+			_center("空", rect.get_center() + Vector2(0, 5), 13, Color(MUTED, 0.45))
+			continue
+		var big := deck[i]
+		var def := Data.big_card(big.card)
+		var skill := SoulCards.skill_of(big)
+		var ready: bool = big.cd <= 0.0
+		var accent: Color = def.color_val.lightened(0.35)
+		_panel(rect, accent if ready else EDGE)
+		var x := rect.position.x + 6.0
+		if touch == null:
+			CardArt.big(hud, Rect2(rect.position + Vector2(4, 4), Vector2(23, 32)), big)
+			x += 26.0
+			var key := Rect2(rect.end.x - 20.0, rect.position.y + 4.0, 16, 16)
+			hud.draw_rect(key, Color(0.08, 0.07, 0.11, 0.95))
+			hud.draw_rect(key, accent if ready else EDGE, false, 1)
+			_center(str(i + 1), key.get_center() + Vector2(0, 4.5), 12, TEXT if ready else MUTED)
+		_label(def.skill.name, Vector2(x, rect.position.y + 17), 14, TEXT if ready else MUTED)
+		for k in big.small.size():
+			var cell := Rect2(x + k * 17.0, rect.position.y + 23.0, 14, 14)
+			if big.small[k] == "":
+				hud.draw_rect(cell, EDGE, false, 1)
+			else:
+				CardArt.small(hud, cell, big.small[k])
+		if not ready:
+			hud.draw_rect(Rect2(rect.position, Vector2(rect.size.x * clampf(big.cd / skill.cooldown, 0.0, 1.0), rect.size.y)), Color(0.03, 0.02, 0.05, 0.55))
+			_label("%.1f" % big.cd, Vector2(rect.end.x - 28.0, rect.end.y - 6.0), 13, CYAN)
+
+func _card_ok_rect() -> Rect2:
+	return CARD_OK if run.card_view.has("small") else Rect2(405, 508, 150, 40)
+
+func _socket_column(slot: int) -> Rect2:
+	return Rect2(480.0 + (slot - run.cards.deck.size() * 0.5) * 226.0 + 5.0, 292, 216, 142)
+
+func _socket_rect(index: int) -> Rect2:
+	var per: int = Data.card_rules().small_slots
+	var column := _socket_column(index / per)
+	var wide := (column.size.x - 12.0) / per
+	return Rect2(column.position.x + 6.0 + (index % per) * wide + 2.0, column.position.y + 58.0, wide - 4.0, 76)
+
+func _draw_card_view() -> void:
+	_overlay()
+	if run.card_view.has("small"):
+		_draw_socket_view()
+	else:
+		_draw_big_card_view()
+
+func _draw_card_button(rect: Rect2, text: String, color: Color) -> void:
+	_panel(rect, color)
+	_center(text, rect.get_center() + Vector2(0, 7), 18, color)
+
+func _draw_big_card_view() -> void:
+	var big: Dictionary = run.card_view.big
+	var def := Data.big_card(big.card)
+	_panel(Rect2(170, 84, 620, 482), GOLD)
+	_center("得到大卡牌", Vector2(480, 118), 22, GOLD)
+	CardArt.big(hud, Rect2(200, 140, 200, 300), big)
+	_center(def.murals[big.mural].title, Vector2(300, 464), 15, MUTED)
+	_label(def.name, Vector2(430, 172), 28, TEXT)
+	_label("主动技能 · %s" % def.skill.name, Vector2(430, 212), 19, GOLD)
+	_label(def.skill.effect, Vector2(430, 238), 15, TEXT)
+	_label(SoulCards.skill_text(SoulCards.skill_of(big)), Vector2(430, 262), 14, MUTED)
+	_label("被动词条（带着就生效）", Vector2(430, 306), 16, CYAN)
+	for i in big.affixes.size():
+		var affix := Data.affix(big.affixes[i])
+		_label(affix.name, Vector2(430, 334 + i * 26), 16, TEXT)
+		_label(affix.effect, Vector2(490, 334 + i * 26), 15, MUTED)
+	if run.card_view.worn:
+		var slot := run.cards.deck.size()
+		_label("已装上，%s释放" % ("点下方技能槽" if touch != null else "按 %d " % slot), Vector2(430, 440), 15, CYAN)
+	else:
+		_label("位子已满或带着同名卡，先收着，回小镇再换", Vector2(430, 440), 15, MUTED)
+	_center("本局结束时收进收藏，中途放弃则失去", Vector2(480, 492), 14, MUTED)
+	_draw_card_button(_card_ok_rect(), "收下" if touch != null else "收下 (J)", GOLD)
+
+func _draw_socket_view() -> void:
+	var small := Data.small_card(run.card_view.small)
+	var price: int = run.card_view.pickup.price
+	_panel(Rect2(110, 60, 740, 506), EDGE)
+	_center("插入小卡牌", Vector2(480, 96), 24, TEXT)
+	CardArt.small(hud, Rect2(262, 114, 104, 146), run.card_view.small)
+	_label(small.name, Vector2(392, 146), 24, TEXT)
+	_label(small.effect, Vector2(392, 178), 17, CYAN)
+	_label("只强化插进去的那张大卡，本局有效", Vector2(392, 206), 14, MUTED)
+	_label("%d 金币（现有 %d）" % [price, run.player.coins] if price > 0 else "房间掉落，不花金币", Vector2(392, 232), 15, GOLD)
+	_center("点插槽选中，再点一次插入" if touch != null else "A / D 选插槽  ·  J 插入  ·  Esc 不要", Vector2(480, 282), 14, MUTED)
+	for slot in run.cards.deck.size():
+		var big: Dictionary = run.cards.deck[slot]
+		var def := Data.big_card(big.card)
+		var column := _socket_column(slot)
+		_panel(column)
+		CardArt.big(hud, Rect2(column.position + Vector2(8, 8), Vector2(32, 44)), big)
+		_label(def.name, column.position + Vector2(50, 26), 17, TEXT)
+		_label(def.skill.name, column.position + Vector2(50, 46), 14, MUTED)
+	for i in run.cards.socket_count():
+		var rect := _socket_rect(i)
+		var id: String = run.cards.socket(i)
+		_panel(rect, CYAN if i == run.card_pick else EDGE)
+		if id == "":
+			_center("空", rect.get_center() + Vector2(0, 5), 15, MUTED)
+		else:
+			CardArt.small(hud, Rect2(rect.get_center().x - 16.0, rect.position.y + 6.0, 32, 44), id)
+			_center(Data.small_card(id).name, Vector2(rect.get_center().x, rect.end.y - 8.0), 13, TEXT)
+	# 选中的插槽换上这张之后，技能变成什么样
+	var per: int = Data.card_rules().small_slots
+	var after: Dictionary = run.cards.deck[run.card_pick / per].duplicate(true)
+	var before := SoulCards.skill_text(SoulCards.skill_of(after))
+	after.small[run.card_pick % per] = run.card_view.small
+	_center("现在　%s" % before, Vector2(480, 460), 14, MUTED)
+	_center("插入　%s" % SoulCards.skill_text(SoulCards.skill_of(after)), Vector2(480, 484), 14, CYAN)
+	var verb := "插入" if run.cards.socket(run.card_pick) == "" else "替换"
+	_draw_card_button(CARD_OK, verb if touch != null else verb + " (J)", CYAN)
+	_draw_card_button(CARD_CANCEL, "不要" if touch != null else "不要 (Esc)", MUTED)
+
 ## 主角生命条（Seedream 素材）：雕花空血条框 + 血条填充贴图按 hp / max_hp 裁切，右侧显示「当前/上限」
 const HP_BAR_FRAME := preload("res://assets/ui/hp_bar_frame.png")
 const HP_BAR_FILL := preload("res://assets/ui/hp_bar_fill.png")
@@ -1239,7 +1418,7 @@ func _draw_shop_hint() -> void:
 	var best_distance := 140.0
 	for pickup in run.dungeon.rooms[run.dungeon.index].pickups:
 		var item: int = pickup.item
-		if item < 0 and item != Run.Pickup.TREASURE:
+		if item in [Run.Pickup.GATE, Run.Pickup.CHEST, Run.Pickup.REST]:
 			continue
 		if item == Run.Pickup.TREASURE \
 				and run.has_treasure(str(Data.treasure(int(pickup.get("treasure", 0))).id)):
@@ -1251,18 +1430,34 @@ func _draw_shop_hint() -> void:
 			best = pickup
 	if best.is_empty():
 		return
-	var data: Dictionary = Data.treasure(int(best.get("treasure", 0))) \
-		if int(best.item) == Run.Pickup.TREASURE else Data.item(best.item)
+	var data: Dictionary
+	var prefix := ""
+	match int(best.item):
+		Run.Pickup.TREASURE:
+			data = Data.treasure(int(best.get("treasure", 0)))
+			prefix = "宝物 · "
+		Run.Pickup.BIG_CARD:
+			data = Data.big_card(best.big.card)
+			data = {"name": data.name, "effect": data.skill.name}
+			prefix = "大卡牌 · "
+		Run.Pickup.SMALL_CARD:
+			data = Data.small_card(best.small)
+			prefix = "小卡牌 · "
+		_:
+			data = Data.item(best.item)
 	var affordable: bool = run.player.coins >= best.price
-	var prefix := "宝物 · " if int(best.item) == Run.Pickup.TREASURE else ""
-	var text := "%s%s　%s　%d 金币" % [prefix, data.name, data.effect, best.price]
+	var card := int(best.item) in [Run.Pickup.BIG_CARD, Run.Pickup.SMALL_CARD]
+	var verb := "购买" if best.price > 0 else "拾取"
+	var text := "%s%s　%s" % [prefix, data.name, data.effect]
+	if best.price > 0:
+		text += "　%d 金币" % best.price
 	if touch != null:
 		if best_distance < Run.SHOP_BUY_RADIUS:
-			text += "　按右下「购买」键" if affordable else "　金币不足"
+			text += "　按右下「%s」键" % verb if affordable else "　金币不足"
 		else:
-			text += "　靠近后购买"
+			text += "　靠近后%s" % verb
 	elif affordable:
-		text += "　轻触购买"
+		text += "　靠近按 J %s" % verb if card else "　轻触购买"
 	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 38.0
 	_panel(Rect2(480.0 - width * 0.5, 464, width, 34), GOLD if affordable else EDGE)
 	_center(text, Vector2(480, 487), 16, GOLD if affordable else Color("#d97683"))
@@ -2527,10 +2722,12 @@ func _draw_results() -> void:
 	_center("用时 %02d:%02d" % [floori(seconds / 60.0), seconds % 60], Vector2(480, 334), 18, MUTED)
 	if run.ember_kept > 0:
 		_center("余烬 +%d  ·  现有 %d" % [run.ember_kept, run.meta.ember], Vector2(480, 362), 16, GOLD)
+	if run.cards_kept > 0:
+		_center("带回大卡牌 %d 张" % run.cards_kept, Vector2(480, 386), 16, GOLD)
 	if touch != null:
-		_center("轻触返回小镇", Vector2(480, 395), 21, CYAN)
+		_center("轻触返回小镇", Vector2(480, 420), 21, CYAN)
 	else:
-		_center("按 R / J 返回小镇", Vector2(480, 395), 21, CYAN)
+		_center("按 R / J 返回小镇", Vector2(480, 420), 21, CYAN)
 
 func _draw_pause() -> void:
 	_overlay()
@@ -2685,7 +2882,7 @@ func _on_city_point(id: String, tab: int) -> void:
 	pc_hub.visible = true
 
 
-## 主城里没有对应建筑的功能（传承、招式、副本），主角留在原地打开
+## 主城里没有对应建筑的功能（传承、招式、副本、卡牌），主角留在原地打开
 func _on_city_panel(tab: int) -> void:
 	city.focus_tab(maxi(tab, 0))
 	pc_hub.open(false, tab)

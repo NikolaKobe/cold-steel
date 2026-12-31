@@ -3,7 +3,8 @@ extends RefCounted
 signal notice(position: Vector2, message: String, color: Color)
 signal enemy_hit(enemy: Enemy, position: Vector2, direction: Vector2, armored: bool)
 signal fixture_hit(fixture: RefCounted, direction: Vector2)     ## 场景摆件挨了一下；fixture.broken 说明碎没碎
-signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, material_id: String, apply_hit_stop: bool)
+## weight 这一下有多重（1 是普通一刀，分档见 materials.json 的 impact）
+signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, material_id: String, apply_hit_stop: bool, weight: float, crit: bool, killed: bool)
 signal branch_awakened(branch: int)
 signal hero_action(action_id: String, phantom: bool)
 signal enemy_action(action_id: String, position: Vector2)
@@ -13,6 +14,7 @@ signal ground_rumble(strength: float, duration: float)   ## 地面持续抖动�
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
 const Meta = preload("res://meta.gd")
+const SoulCards = preload("res://soul_cards.gd")
 const PLAYER_RADIUS := 13.0
 const DT := 1.0 / 60.0
 const MAX_KNOCKBACK_SPEED := 125.0
@@ -148,10 +150,12 @@ const SHOP_BUY_RADIUS := 46.0
 const CHARGED_SWING_DURATION := 0.52
 # 攻击动作期间受击：不切受击动画，改用主角白色闪烁提示（时长与普通受击动画相当）
 const HIT_FLASH_DURATION := 0.36
+const BLINK_WEIGHT := 1.35        # 影袭这一刀有多重，见 materials.json 的 impact
+const PHANTOM_WEIGHT := 0.7       # 幻影补的刀只有两成伤害，手感也轻一档
 
-enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
+enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META, CARD }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM, SPIDER_REAPER, SPIDER_COLOSSUS }
-enum Pickup { TREASURE = -4, GATE = -3, CHEST = -2, REST = -1 }
+enum Pickup { SMALL_CARD = -6, BIG_CARD = -5, TREASURE = -4, GATE = -3, CHEST = -2, REST = -1 }
 ## 血瓶：商店专属消耗品（data/items.json 里 consumable=true），买下立刻回复 34 点生命，不占道具栏、不进宝箱/奇遇奖励池
 const BLOOD_VIAL := "blood_vial"
 const PLAYER_HP_BASE := 100.0       # 初始生命 100 点（旧 3 格血换算）
@@ -1014,6 +1018,10 @@ var attack_token_rests: Array = []
 var rooms_passed := 0
 var movement_delta := Vector2.ZERO
 var meta := Meta.new()
+var cards := SoulCards.new()
+var card_view := {}                        ## Mode.CARD 正在看的：{big, worn} 刚得的大卡，或 {small, pickup} 等着插的小卡
+var card_pick := 0                         ## 选中第几个插槽
+var cards_kept := 0                        ## 上一局带回来几张大卡，结算画面用
 var event_index := -1
 var event_pick := 0
 var ember_gained := 0
@@ -1080,6 +1088,7 @@ func to_crash_save_dict(mode_override := -1) -> Dictionary:
 		"event_pick": event_pick,
 		"ember_gained": ember_gained,
 		"ember_kept": ember_kept,
+		"cards": cards.to_save_dict(),
 	}
 
 func save_crash_snapshot(mode_override := -1, sync := false) -> void:
@@ -1190,6 +1199,8 @@ func restore_from_crash_save() -> bool:
 	event_pick = int(data.get("event_pick", 0))
 	ember_gained = maxi(0, int(data.get("ember_gained", 0)))
 	ember_kept = maxi(0, int(data.get("ember_kept", 0)))
+	cards.from_save_dict(data.get("cards", {}))
+	card_view = {}
 	ui_confirm_latch = false
 	movement_delta = Vector2.ZERO
 	movement_input = Vector2.ZERO
@@ -1230,6 +1241,9 @@ func start(seed_value: int, start_theme := -1) -> void:
 	event_pick = 0
 	ember_gained = 0
 	ember_kept = 0
+	cards_kept = 0
+	card_view = {}
+	cards.begin(self, seed_value)
 	_crash_save_timer = 0.0
 	mode = Mode.PLAY
 	_reset_attack_token_rules()
@@ -1238,7 +1252,7 @@ func start(seed_value: int, start_theme := -1) -> void:
 func quit_active_run(keep_rewards := true) -> void:
 	# 主动退出：清掉崩溃续玩快照；PC 主动关窗等默认按阵亡规则结算余烬，中途主动放弃传 keep_rewards=false 不保留本局奖励
 	meta.clear_crash_run()
-	ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills) if keep_rewards else 0
+	ember_kept = _settle(false) if keep_rewards else 0
 	player = _new_fresh_player()
 	enemies.clear()
 	bullets.clear()
@@ -1249,6 +1263,13 @@ func quit_active_run(keep_rewards := true) -> void:
 	offers.clear()
 	_crash_save_timer = 0.0
 	mode = Mode.TITLE
+
+## 结算余烬、战绩，把本局得到的大卡收进收藏；返回留下多少余烬。小卡不进收藏，下一局开局时槽位都是空的
+func _settle(won: bool) -> int:
+	cards_kept = cards.gained.size()
+	meta.keep_cards(cards.gained)
+	cards.gained.clear()
+	return meta.settle(ember_gained, won, dungeon.depth + 1, kills)
 
 func abandon_crash_run() -> void:
 	# 重开游戏后选择放弃崩溃恢复快照：按阵亡规则结算当时已得余烬并清空快照
@@ -1261,7 +1282,10 @@ func abandon_crash_run() -> void:
 	var depth_reached: int = int(d_raw.get("depth", 0)) + 1 if typeof(d_raw) == TYPE_DICTIONARY else 1
 	var saved_ember := maxi(0, int(data.get("ember_gained", 0)))
 	var saved_kills := maxi(0, int(data.get("kills", 0)))
+	var saved_cards = data.get("cards", {})
 	meta.clear_crash_run()
+	if typeof(saved_cards) == TYPE_DICTIONARY:
+		meta.keep_cards(SoulCards.clean_bigs(saved_cards.get("gained", [])))
 	ember_kept = meta.settle(saved_ember, false, depth_reached, saved_kills)
 	player = _new_fresh_player()
 
@@ -1280,11 +1304,16 @@ func _start_floor(depth: int) -> void:
 	save_crash_snapshot()
 
 func next_floor() -> void:
+	for room: Dungeon.Room in dungeon.rooms:          # Boss 掉的大卡忘了捡，过门时自动收走
+		for pickup: Dictionary in room.pickups:
+			if int(pickup.item) == Pickup.BIG_CARD:
+				cards.take_big(self, pickup.big)
+				notice.emit(player.pos, "收走大卡牌 · %s" % Data.big_card(pickup.big.card).name, Color.KHAKI)
 	var settle_cfg := Data.meta_settle()
 	if dungeon.depth + 1 >= dungeon.floor_count():
 		ember_gained += int(settle_cfg.win_ember) + meta.take_daily_win_bonus()
 		meta.clear_crash_run()
-		ember_kept = meta.settle(ember_gained, true, dungeon.depth + 1, kills)
+		ember_kept = _settle(true)
 		mode = Mode.WIN
 		return
 	ember_gained += int(settle_cfg.floor_ember)
@@ -1295,7 +1324,7 @@ func next_floor() -> void:
 func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		confirm: bool, buy: bool, pause: bool, restart: bool, choice: int,
 		dash_pressed := false, dash_held := false, charge_held := false,
-		treasure_pressed := false, sp_pressed := false) -> void:
+		treasure_pressed := false, sp_pressed := false, skill_pressed := -1) -> void:
 	movement_delta = Vector2.ZERO
 	movement_input = Vector2.ZERO
 	match mode:
@@ -1326,6 +1355,9 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 				event_pick = 0 if choice < 0 else 1
 			if confirm:
 				_resolve_event(event_pick)
+			return
+		Mode.CARD:
+			_tick_card_view(choice, confirm, pause)
 			return
 		Mode.META:
 			return
@@ -1368,6 +1400,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		dash_held = false
 		charge_held = false
 		treasure_pressed = false
+		skill_pressed = -1
 	combo_time = maxf(0.0, combo_time - dt)
 	if combo_time == 0.0:
 		combo = 0
@@ -1379,11 +1412,12 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	if player.hp <= 0.0:
 		if player.death_time == 0.0:
 			hero_action.emit("hero_death", false)
+			cards.clear_field()
 		player.death_time += dt
 		if player.death_time > 1.1:
 			# 死亡结束本局：只结算局外余烬与战绩，清掉崩溃恢复快照，下次进副本从 Lv.1 重新开始
 			meta.clear_crash_run()
-			ember_kept = meta.settle(ember_gained, false, dungeon.depth + 1, kills)
+			ember_kept = _settle(false)
 			mode = Mode.OVER
 			return
 	else:
@@ -1403,6 +1437,9 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		# 宝物按钮（PC 的 N / 手机「宝」键）：按下即起手隐身烟雾（不消耗持有，进入冷却）
 		if treasure_pressed:
 			_try_use_treasure(aim_point)
+		if skill_pressed >= 0:
+			cards.use(self, skill_pressed, aim_point)
+		cards.tick(self, dt)
 		# 隐身烟雾动作时间轴：只播到 f13（0.4333 秒）下砸瞬间，立刻触发 5 秒隐身 + 无敌并结束动作；
 		# 下砸后不再有收招硬直，同一帧就能移动 / 出刀 / 闪避 / 蓄力。
 		if player.smoke_time >= 0.0:
@@ -1447,7 +1484,11 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 			player.hp = maxf(4.0, player.hp - 1.84 * dt)
 		player.buff_cd = maxf(0.0, player.buff_cd - dt)
 		player.slash_time = maxf(0.0, player.slash_time - dt)
-		if player.dash_time > 0.0:
+		if not cards.rush.is_empty():                # 大卡「冲锋」：跑步动画跟着冲的方向
+			player.dash_trail.clear()
+			movement_input = Vector2.from_angle(cards.rush.angle)
+			cards.advance(self, dt)
+		elif player.dash_time > 0.0:
 			player.pos = _move_player(player.dash_dir * DASH_SPEED * dt)
 			player.dash_trail.append(player.pos)
 			if player.dash_trail.size() > 8:
@@ -1519,6 +1560,8 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 				_set_banner("门已开启", 1.3)
 		else:
 			_set_banner("门已开启", 1.3)
+		if room.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT]:
+			_drop_room_card(room)
 		save_crash_snapshot()
 	else:
 		_crash_save_timer += dt
@@ -1566,6 +1609,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	swing.hits.clear()
 	hurt_slowdown = 0.0
 	player.pos = spawn
+	cards.clear_field()
 	_reset_phantom_state()
 	pursuit_target = null
 	# 换房间把蓄力与前踏位移一起清掉，别把上个房间踏出去的距离带进新房间
@@ -1636,6 +1680,10 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 					var treasure_idx: int = avail[pick]
 					avail.remove_at(pick)
 					_add_treasure_pickup(treasure_idx, dungeon.center() + spots[si], int(treasures[treasure_idx].price))
+			if not cards.deck.is_empty():             # 没有大卡时小卡无处可插，不上架
+				for i in Data.card_rules().shop_small:
+					var small := cards.roll_small()
+					_add_card_pickup({"item": Pickup.SMALL_CARD, "small": small, "price": Data.small_card(small).price}, dungeon.center() + Vector2(0, 118))
 			_set_banner("行商", 1.6)
 		Dungeon.Kind.REST:
 			_add_pickup(Pickup.REST, dungeon.center())
@@ -1803,6 +1851,54 @@ func _add_treasure_pickup(treasure_idx: int, position: Vector2, price := 0) -> v
 		"item": Pickup.TREASURE, "treasure": treasure_idx, "pos": position, "price": price,
 	})
 
+## 卡牌放在 near 附近的空地上，和门、别的东西隔开，免得捡卡时踩进门里
+func _add_card_pickup(pickup: Dictionary, near: Vector2) -> void:
+	var pickups := dungeon.rooms[dungeon.index].pickups
+	pickup.pos = near
+	for step in 60:
+		var spot := near + Vector2.from_angle(TAU * step / 12.0) * (floorf(step / 12.0) * 34.0)
+		if not dungeon.blocks_circle(spot, 18.0) and not _egg_blocks(spot, 18.0) and dungeon.sight(near, spot, 4.0) \
+				and not pickups.any(func(other: Dictionary) -> bool: return spot.distance_to(other.pos) < 84.0):
+			pickup.pos = spot
+			break
+	pickups.append(pickup)
+
+## 房间结算：守关的 Boss 有大卡就掉一张，普通战斗房按概率掉小卡
+func _drop_room_card(room: Dungeon.Room) -> void:
+	var big := Data.big_card_of(room.guard)
+	if not big.is_empty():
+		var body := player.pos
+		for enemy in enemies:
+			if enemy.id == room.guard:
+				body = enemy.pos
+		_add_card_pickup({"item": Pickup.BIG_CARD, "big": cards.roll_big(big.id), "price": 0}, body)
+	elif not cards.deck.is_empty() and cards.rng.randf() < Data.card_rules().room_small_chance:
+		_add_card_pickup({"item": Pickup.SMALL_CARD, "small": cards.roll_small(), "price": 0}, player.pos + Vector2(0, -60))
+
+func _take_big_card(big: Dictionary) -> void:
+	var worn := cards.take_big(self, big)
+	save_crash_snapshot(Mode.PLAY)                # 快照里已经收下了，重开不会再弹一次
+	card_view = {"big": cards.gained[-1], "worn": worn}
+	mode = Mode.CARD
+
+## 看大卡：确认或返回都是收下；插小卡：左右选插槽，确认插入，返回就留在原地
+func _tick_card_view(choice: int, confirm: bool, pause: bool) -> void:
+	if card_view.has("small"):
+		card_pick = posmod(card_pick + choice, cards.socket_count())
+		if confirm:
+			var pickup: Dictionary = card_view.pickup
+			var pickups := dungeon.rooms[dungeon.index].pickups
+			player.coins -= int(pickup.price)
+			pickups.erase(pickup)
+			var old := cards.insert(card_pick, card_view.small)
+			if old != "":                         # 换下来的留在地上，还能插到别的大卡上
+				pickups.append({"item": Pickup.SMALL_CARD, "small": old, "price": 0, "pos": pickup.pos})
+	if confirm or pause:
+		card_view = {}
+		mode = Mode.PLAY
+		ui_confirm_latch = true
+		save_crash_snapshot()
+
 func _update_pickups(buy: bool) -> void:
 	var pickups = dungeon.rooms[dungeon.index].pickups
 	var tap := buy_target
@@ -1837,6 +1933,22 @@ func _update_pickups(buy: bool) -> void:
 				notice.emit(player.pos, "回复 %d 点生命" % int(HEART_POINTS), Color.PALE_GREEN)
 				pickups.remove_at(i)
 				save_crash_snapshot()
+			Pickup.BIG_CARD:
+				if buy and distance < SHOP_BUY_RADIUS:
+					pickups.remove_at(i)
+					_take_big_card(pickup.big)
+					return
+			Pickup.SMALL_CARD:
+				if buy and distance < SHOP_BUY_RADIUS:
+					if cards.deck.is_empty():
+						notice.emit(pickup.pos, "没有大卡牌可插", Color("#b4a9c1"))
+					elif player.coins < int(pickup.price):
+						notice.emit(pickup.pos, "金币不足", Color("#d97683"))
+					else:
+						card_view = {"small": pickup.small, "pickup": pickup}
+						card_pick = cards.free_socket()
+						mode = Mode.CARD
+					return
 			Pickup.TREASURE:
 				if buy and distance < SHOP_BUY_RADIUS:
 					var treasure_idx := int(pickup.get("treasure", 0))
@@ -2084,7 +2196,7 @@ func nearby_shop_pickup() -> Dictionary:
 	var best := {}
 	var best_distance := SHOP_BUY_RADIUS
 	for pickup: Dictionary in dungeon.rooms[dungeon.index].pickups:
-		if int(pickup.item) < 0 and int(pickup.item) != Pickup.TREASURE:
+		if int(pickup.item) in [Pickup.GATE, Pickup.CHEST, Pickup.REST]:
 			continue
 		if int(pickup.item) >= 0 and _is_blood_vial(int(pickup.item)) and player.hp >= player.max_hp:
 			continue                                        # 满血时血瓶不弹购买键/提示
@@ -2264,7 +2376,7 @@ func _phantom_blink_strike(snap: Dictionary) -> void:
 			touched = _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0
 		if touched:
 			_phantom_dealing_damage = true
-			damage_enemy(enemy, phantom_dmg, path_dir * 70.0, false, false, true, hitzone)
+			damage_enemy(enemy, phantom_dmg, path_dir * 70.0, false, false, true, hitzone, BLINK_WEIGHT * PHANTOM_WEIGHT)
 			_phantom_dealing_damage = false
 			struck = true
 			phantom_pulse = 1.0
@@ -2360,7 +2472,7 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 			var crit := rng.randf() < float(snap.crit)
 			var damage: float = float(move.damage) * float(snap.damage_mult) * PHANTOM_DAMAGE_SCALE * (float(snap.get("crit_damage", 2.0)) if crit else 1.0)
 			_phantom_dealing_damage = true
-			damage_enemy(enemy, damage, origin.direction_to(enemy.pos) * float(move.push), crit, true, true, hitzone)
+			damage_enemy(enemy, damage, origin.direction_to(enemy.pos) * float(move.push), crit, true, true, hitzone, float(move.weight) * PHANTOM_WEIGHT)
 			_phantom_dealing_damage = false
 			phantom_pulse = 1.0
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
@@ -2536,7 +2648,7 @@ func update_swing(dt: float) -> void:
 			swing.hits.append(enemy)
 			var crit := rng.randf() < player.crit
 			var damage: float = move.damage * _damage_multiplier() * (player.crit_damage if crit else 1.0)
-			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit, true, true, hitzone)
+			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit, true, true, hitzone, move.weight)
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 			if egg.broken or egg in swing.egg_hits or not _in_swing(egg.pos, egg.radius, reach, half_arc, arc_offset):
 				continue
@@ -2572,7 +2684,7 @@ func _damage_egg(egg: Dungeon.Egg, direction := Vector2.RIGHT) -> void:
 	egg.flash = 0.16
 	var axis := direction if not direction.is_zero_approx() else Vector2.RIGHT
 	var impact_pos := egg.pos - axis * egg.radius * 0.65 + Vector2.UP * egg.radius * 0.25
-	material_hit.emit(egg, impact_pos, axis, Data.theme_egg_material(dungeon.theme), false)
+	material_hit.emit(egg, impact_pos, axis, Data.theme_egg_material(dungeon.theme), false, 1.0, false, false)
 	if egg.hp <= 0:
 		egg.broken = true
 		egg.break_time = 0.5
@@ -2603,7 +2715,7 @@ func _damage_fixture(f: Dungeon.Fixture, direction: Vector2) -> void:
 			if posmod(hash([dungeon.map_seed, dungeon.depth, room.cell, f.id]), 100) < int(f.spec.get("coin_chance", 0)):
 				player.coins += 1
 	if f.spec.has("material"):                    # 草木没有材质：割断只有画面，不出声、不震屏
-		material_hit.emit(f, f.pos - direction * f.radius * 0.5 + Vector2.UP * f.radius * 0.4, direction, str(f.spec.material), false)
+		material_hit.emit(f, f.pos - direction * f.radius * 0.5 + Vector2.UP * f.radius * 0.4, direction, str(f.spec.material), false, 1.0, false, false)
 	fixture_hit.emit(f, direction)
 
 ## 踩在没割掉的蛛网上走得慢；冲刺不受影响
@@ -2690,7 +2802,7 @@ func _blink_strike() -> void:
 			touched = _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0
 		if touched:
 			var was_alive: bool = enemy.hp > 0.0
-			damage_enemy(enemy, 30.0 * _damage_multiplier(), path_dir * 70.0, false, false, true, hitzone)
+			damage_enemy(enemy, 30.0 * _damage_multiplier(), path_dir * 70.0, false, false, true, hitzone, BLINK_WEIGHT)
 			struck = true
 			if was_alive and enemy.hp <= 0.0:
 				killed += 1
@@ -3192,7 +3304,7 @@ func update_waves(dt: float) -> void:
 			if contact != Vector2.INF:
 				if OS.has_environment("QI_DEBUG_WALL"):
 					print("WALLHIT pos=%s contact=%s cell=%s tile=%d ang=%.0f r=%.1f" % [str(wave.pos), str(contact), str(dungeon.cell_at(contact)), dungeon.tile_at(dungeon.cell_at(contact)), rad_to_deg(wave.velocity.angle()), wave.width])
-				material_hit.emit(wave, contact, -heading, Data.theme_wall_material(dungeon.theme), false)
+				material_hit.emit(wave, contact, -heading, Data.theme_wall_material(dungeon.theme), false, 1.0, false, false)
 				wave.dissipate = QI_DISSIPATE_TIME
 				continue
 		var sweep := _wave_sweep_polygons(wave, prev_pos)
@@ -3310,7 +3422,7 @@ func _hits_front(enemy: Enemy, direction: Vector2) -> bool:
 
 
 func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_hit := false,
-		apply_hit_stop := true, hitzone: Dictionary = {}) -> void:
+		apply_hit_stop := true, hitzone: Dictionary = {}, weight := 1.0) -> void:
 	var def := Data.enemy(enemy.type)
 	var direction := push.normalized()
 	var impact_position := enemy.pos - direction * enemy.radius * 0.65 + Vector2.UP * enemy.radius * 0.35
@@ -3323,7 +3435,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 	if from_front and def.front.immune and enemy.hp > 0.0 and damage > 0.0:
 		_wake(enemy)
 		enemy.block_flash = 0.25
-		material_hit.emit(enemy, impact_position, direction, def.front.material, apply_hit_stop)
+		material_hit.emit(enemy, impact_position, direction, def.front.material, apply_hit_stop, weight, false, false)
 		if def.front.blocks > 0:
 			enemy.blocks += 1
 			enemy.block_time = def.front.block_reset
@@ -3340,7 +3452,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 		return
 	if hitzone.get("stone", false):                # 打在石甲上：只磨石头，不掉血
 		_wake(enemy)
-		material_hit.emit(enemy, impact_position, direction, str(hitzone.material), apply_hit_stop)
+		material_hit.emit(enemy, impact_position, direction, str(hitzone.material), apply_hit_stop, weight, crit, false)
 		notice.emit(enemy.pos, str(roundi(damage)), Color(0.62, 0.68, 0.72))
 		ColossusAi.chip(self, enemy, str(hitzone.id), damage)
 		return
@@ -3369,7 +3481,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 	push_factor *= knockback_scale
 	enemy.knockback = (enemy.knockback + push * push_factor).limit_length(MAX_KNOCKBACK_SPEED * push_factor)
 	enemy_hit.emit(enemy, impact_position, direction, armored)
-	material_hit.emit(enemy, impact_position, direction, mat_id, apply_hit_stop)
+	material_hit.emit(enemy, impact_position, direction, mat_id, apply_hit_stop, weight, crit, enemy.hp <= 0.0)
 	var notice_text := ("%.1f" % damage) if damage < 1.0 else str(roundi(damage))
 	var notice_color := Color.KHAKI if crit or zone_mult > 1.0 else (Color(0.75, 0.78, 0.82) if zone_mult < 0.5 else Color.WHITE)
 	notice.emit(enemy.pos, notice_text, notice_color)
