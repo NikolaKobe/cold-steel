@@ -16,16 +16,16 @@
       ]
     },
     {
-      "id": "long_bracer",
-      "name": "长臂护腕",
-      "effect": "攻击距离 +16%",
+      "id": "crit_bracer",
+      "name": "裂魂护腕",
+      "effect": "暴击伤害 +30%",
       "price": 12,
-      "color": "#d1a477",
+      "color": "#e0715a",
       "modifiers": [
         {
-          "stat": "reach",
+          "stat": "crit_damage",
           "op": "add",
-          "value": 0.16
+          "value": 0.3
         }
       ]
     },
@@ -95,16 +95,16 @@
       ]
     },
     {
-      "id": "snow_boots",
-      "name": "踏雪靴",
-      "effect": "移速 +12%",
+      "id": "frost_hourglass",
+      "name": "凝霜沙漏",
+      "effect": "主动技能冷却 -15%",
       "price": 10,
       "color": "#a6cee2",
       "modifiers": [
         {
-          "stat": "speed",
+          "stat": "cooldown_reduction",
           "op": "add",
-          "value": 0.12
+          "value": 0.15
         }
       ]
     },

@@ -409,7 +409,7 @@ func _physics_process(dt: float) -> void:
 			cd_id = Run.TREASURE_JUXTAPOSITION
 		touch.treasure_cd = run.treasure_cooldown(cd_id)
 		touch.treasure_cd_ratio = clampf(1.0 - touch.treasure_cd / maxf(0.01, run.treasure_cooldown_total(cd_id)), 0.0, 1.0)
-		touch.dash_ratio = clampf(1.0 - run.player.dash_cooldown / Run.DASH_COOLDOWN, 0.0, 1.0)
+		touch.dash_ratio = clampf(1.0 - run.player.dash_cooldown / maxf(0.01, run.dash_cooldown_total()), 0.0, 1.0)
 		touch.charge_unlocked = true
 		touch.demon_mode = run.player.sp_active
 		touch.charge_ratio = run.sp_ratio()

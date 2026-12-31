@@ -20,6 +20,7 @@ const KNOCKBACK_DECAY := 14.0
 const DASH_SPEED := 440.0
 const DASH_DURATION := 0.16
 const DASH_COOLDOWN := 2.0
+const MAX_COOLDOWN_REDUCTION := 0.6
 const DASH_INVULNERABLE := 0.26
 const SPRINT_MULTIPLIER := 1.45
 # 九级解锁的蓄力：站定一秒后放出加宽剑气
@@ -200,6 +201,10 @@ class Player:
 	var damage := 1.0
 	var speed := 1.0
 	var crit := 0.1
+	# 暴击伤害倍率：基础 200%，「裂魂护腕」等道具可直接累加
+	var crit_damage := 2.0
+	# 主动技能冷却缩减（闪避 / 宝物；化魔 SP 持续不吃）：0.15 = 冷却 -15%
+	var cooldown_reduction := 0.0
 	var attack_speed := 1.0
 	var wave_width := 1.0
 	var charging := false
@@ -292,6 +297,8 @@ class Player:
 			"damage": damage,
 			"speed": speed,
 			"crit": crit,
+			"crit_damage": crit_damage,
+			"cooldown_reduction": cooldown_reduction,
 			"attack_speed": attack_speed,
 			"wave_width": wave_width,
 			"charging": charging,
@@ -367,6 +374,8 @@ class Player:
 		damage = maxf(0.1, float(data.get("damage", damage)))
 		speed = maxf(0.1, float(data.get("speed", speed)))
 		crit = clampf(float(data.get("crit", crit)), 0.0, 1.0)
+		crit_damage = maxf(1.0, float(data.get("crit_damage", crit_damage)))
+		cooldown_reduction = clampf(float(data.get("cooldown_reduction", cooldown_reduction)), 0.0, MAX_COOLDOWN_REDUCTION)
 		attack_speed = maxf(0.1, float(data.get("attack_speed", attack_speed)))
 		wave_width = maxf(0.1, float(data.get("wave_width", wave_width)))
 		charging = bool(data.get("charging", false))
@@ -1917,8 +1926,15 @@ func has_treasure(id: String) -> bool:
 func treasure_cooldown(id: String) -> float:
 	return maxf(0.0, float(player.treasure_cds.get(id, 0.0)))
 
+## 主动技能冷却倍率：冷却缩减只作用于闪避 / 宝物等主动技能，化魔 SP 时长不受影响
+func cooldown_multiplier() -> float:
+	return clampf(1.0 - player.cooldown_reduction, 1.0 - MAX_COOLDOWN_REDUCTION, 1.0)
+
+func dash_cooldown_total() -> float:
+	return DASH_COOLDOWN * cooldown_multiplier()
+
 func treasure_cooldown_total(id: String) -> float:
-	return float(Data.treasure_by_id(id).cooldown)
+	return float(Data.treasure_by_id(id).cooldown) * cooldown_multiplier()
 
 func smoke_duration() -> float:
 	return float(Data.treasure_by_id(TREASURE_SMOKE).duration)
@@ -2040,6 +2056,8 @@ func _apply_modifier(mod: Dictionary) -> void:
 		"reach": player.reach += value
 		"damage": player.damage += value
 		"crit": player.crit += value
+		"crit_damage": player.crit_damage += value
+		"cooldown_reduction": player.cooldown_reduction = clampf(player.cooldown_reduction + value, 0.0, MAX_COOLDOWN_REDUCTION)
 		"attack_speed": player.attack_speed += value
 		"speed": player.speed += value
 		"wave_width": player.wave_width += value
@@ -2144,6 +2162,7 @@ func _capture_phantom_snapshot() -> Dictionary:
 		"reach_stat": player.reach,
 		"damage_mult": _damage_multiplier(),
 		"crit": player.crit,
+		"crit_damage": player.crit_damage,
 		"branch": player.branch,
 		"level": player.level,
 		"wave_width": player.wave_width,
@@ -2339,7 +2358,7 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 				continue
 			phantom_swing.hits.append(enemy)
 			var crit := rng.randf() < float(snap.crit)
-			var damage: float = float(move.damage) * float(snap.damage_mult) * PHANTOM_DAMAGE_SCALE * (2.0 if crit else 1.0)
+			var damage: float = float(move.damage) * float(snap.damage_mult) * PHANTOM_DAMAGE_SCALE * (float(snap.get("crit_damage", 2.0)) if crit else 1.0)
 			_phantom_dealing_damage = true
 			damage_enemy(enemy, damage, origin.direction_to(enemy.pos) * float(move.push), crit, true, true, hitzone)
 			_phantom_dealing_damage = false
@@ -2516,7 +2535,7 @@ func update_swing(dt: float) -> void:
 				continue
 			swing.hits.append(enemy)
 			var crit := rng.randf() < player.crit
-			var damage: float = move.damage * _damage_multiplier() * (2.0 if crit else 1.0)
+			var damage: float = move.damage * _damage_multiplier() * (player.crit_damage if crit else 1.0)
 			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit, true, true, hitzone)
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 			if egg.broken or egg in swing.egg_hits or not _in_swing(egg.pos, egg.radius, reach, half_arc, arc_offset):
@@ -2735,7 +2754,7 @@ func _start_dash(movement: Vector2) -> void:
 	player.move_dir = Vector2.from_angle(_world_dir_screen_angle(player.dash_dir))
 	player.dash_origin = player.pos
 	player.dash_time = DASH_DURATION
-	player.dash_cooldown = DASH_COOLDOWN
+	player.dash_cooldown = dash_cooldown_total()
 	if player.branch == BRANCH_DEMON:
 		player.input_lock = DASH_DURATION + 0.5 - 0.1
 	player.invulnerable = maxf(player.invulnerable, DASH_INVULNERABLE)

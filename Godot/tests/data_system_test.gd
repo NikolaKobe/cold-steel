@@ -118,9 +118,9 @@ func _test() -> void:
 	run.apply_item(Data.item_index("lifesteal_ring"))
 	_check(is_equal_approx(p.lifesteal, base_lifesteal + 0.05), "lifesteal_ring failed")
 
-	var base_reach := p.reach
-	run.apply_item(Data.item_index("long_bracer"))
-	_check(is_equal_approx(p.reach, base_reach + 0.16), "long_bracer failed")
+	var base_crit_damage := p.crit_damage
+	run.apply_item(Data.item_index("crit_bracer"))
+	_check(is_equal_approx(p.crit_damage, base_crit_damage + 0.3), "crit_bracer must add crit damage")
 
 	var base_damage := p.damage
 	run.apply_item(Data.item_index("frost_jade"))
@@ -139,9 +139,18 @@ func _test() -> void:
 	run.apply_item(Data.item_index("swift_heart"))
 	_check(is_equal_approx(p.attack_speed, base_atk_spd + 0.12), "swift_heart failed")
 
-	var base_spd := p.speed
-	run.apply_item(Data.item_index("snow_boots"))
-	_check(is_equal_approx(p.speed, base_spd + 0.12), "snow_boots failed")
+	var base_speed := p.speed
+	var base_cdr := p.cooldown_reduction
+	var base_dash_cd := run.dash_cooldown_total()
+	var base_treasure_cd := run.treasure_cooldown_total(Run.TREASURE_SMOKE)
+	run.apply_item(Data.item_index("frost_hourglass"))
+	_check(is_equal_approx(p.cooldown_reduction, base_cdr + 0.15), "frost_hourglass must add cooldown reduction")
+	_check(is_equal_approx(p.speed, base_speed), "frost_hourglass must not touch move speed")
+	_check(is_equal_approx(run.dash_cooldown_total(), Run.DASH_COOLDOWN * 0.85), "Cooldown reduction must shorten dodge cooldown")
+	_check(is_equal_approx(run.treasure_cooldown_total(Run.TREASURE_SMOKE), base_treasure_cd * 0.85), "Cooldown reduction must shorten treasure cooldown")
+	_check(is_equal_approx(run.treasure_cooldown_total(Run.TREASURE_JUXTAPOSITION), 30.0 * 0.85), "Cooldown reduction must shorten juxtaposition cooldown")
+	_check(is_equal_approx(run.cooldown_multiplier(), 0.85), "Cooldown multiplier should be 0.85")
+	p.cooldown_reduction = 0.0
 
 	# 血脉/剑气下架：龙族不可选，SP 击杀累计 20 只后化魔 30 秒并自动血怒
 	run.player.branch = 0

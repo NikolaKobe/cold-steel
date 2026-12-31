@@ -1050,16 +1050,16 @@ func _draw_top_left_stats() -> void:
 	var dmg := int(round((p.damage if live else 1.0) * 100.0))
 	var aspd := int(round((p.attack_speed if live else 1.0) * 100.0))
 	var crit := int(round((p.crit if live else 0.1) * 100.0))
-	var spd := int(round((p.speed if live else 1.0) * 100.0))
-	var rch := int(round((p.reach if live else 1.0) * 100.0))
+	var cdmg := int(round((p.crit_damage if live else 2.0) * 100.0))
+	var cdr := int(round((p.cooldown_reduction if live else 0.0) * 100.0))
 	var life := int(round((p.lifesteal if live else 0.0) * 100.0))
 
 	var stats := [
 		["攻击", "%d%%" % dmg, clampf(dmg / 200.0, 0.1, 1.0), 0],
 		["攻速", "%d%%" % aspd, clampf(aspd / 200.0, 0.1, 1.0), 1],
 		["暴击", "%d%%" % crit, clampf(crit / 60.0, 0.05, 1.0), 2],
-		["移速", "%d%%" % spd, clampf(spd / 180.0, 0.1, 1.0), 3],
-		["距离", "%d%%" % rch, clampf(rch / 180.0, 0.1, 1.0), 4],
+		["暴伤", "%d%%" % cdmg, clampf(cdmg / 300.0, 0.1, 1.0), 3],
+		["冷却", "-%d%%" % cdr, clampf(cdr / 60.0, 0.0, 1.0), 4],
 		["吸血", "%d%%" % life, clampf(life / 40.0, 0.0, 1.0), 5],
 	]
 	for idx in stats.size():
