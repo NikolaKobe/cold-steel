@@ -225,7 +225,7 @@ func _hitzones() -> void:
 	_check(wave_leg.get("id", "") == "leg", "剑气扫到腿应命中蜘蛛腿，实际 %s" % str(wave_leg))
 	# 伤害倍率与 material_hit 绑定
 	var got_mats: Array[String] = []
-	run.material_hit.connect(func(_t, _p, _d, mat_id: String, _stop: bool) -> void: got_mats.append(mat_id))
+	run.material_hit.connect(func(_t, _p, _d, mat_id: String, _stop: bool, _weight: float, _crit: bool, _killed: bool) -> void: got_mats.append(mat_id))
 	var expected := [[hz_arm, 0.05, "metal"], [hz_leg, 0.15, "metal"], [hz_head, 0.6, "chitin"], [hz_abd, 1.3, "flesh"]]
 	for item in expected:
 		var before := boss.hp

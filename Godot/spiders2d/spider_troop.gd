@@ -242,7 +242,8 @@ func draw_enemy(on: CanvasItem, enemy) -> void:
 	var gain := float(field.cavern.look.enemy_boost) if field.cavern != null else 1.0
 	gain *= 1.0 + 0.5 * clampf(enemy.hurt / 0.22, 0.0, 1.0)
 	var pose := pose_of(enemy)
-	art.stamp(on, base, enemy.facing, pose[0], pose[1], Color(gain, gain, gain, alpha), soft)
+	var tint := SpiderArt.pack_flash(Color(gain, gain, gain, alpha), field.combat_feedback.flash_of(enemy))
+	art.stamp(on, grid_at(enemy.pos + field.combat_feedback.jolt_of(enemy)), enemy.facing, pose[0], pose[1], tint, soft)
 	if enemy.hp > 0.0 and enemy.hp < enemy.max_hp:
 		on.draw_set_transform_matrix(base)
 		var bar := Rect2(Vector2(-9.0 * size, -31.0 * size), Vector2(18.0 * size, 1.5))

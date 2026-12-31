@@ -3,7 +3,8 @@ extends RefCounted
 signal notice(position: Vector2, message: String, color: Color)
 signal enemy_hit(enemy: Enemy, position: Vector2, direction: Vector2, armored: bool)
 signal fixture_hit(fixture: RefCounted, direction: Vector2)     ## 场景摆件挨了一下；fixture.broken 说明碎没碎
-signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, material_id: String, apply_hit_stop: bool)
+## weight 这一下有多重（1 是普通一刀，分档见 materials.json 的 impact）
+signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, material_id: String, apply_hit_stop: bool, weight: float, crit: bool, killed: bool)
 signal branch_awakened(branch: int)
 signal hero_action(action_id: String, phantom: bool)
 signal enemy_action(action_id: String, position: Vector2)
@@ -148,6 +149,8 @@ const SHOP_BUY_RADIUS := 46.0
 const CHARGED_SWING_DURATION := 0.52
 # 攻击动作期间受击：不切受击动画，改用主角白色闪烁提示（时长与普通受击动画相当）
 const HIT_FLASH_DURATION := 0.36
+const BLINK_WEIGHT := 1.35        # 影袭这一刀有多重，见 materials.json 的 impact
+const PHANTOM_WEIGHT := 0.7       # 幻影补的刀只有两成伤害，手感也轻一档
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META, CARD }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM, SPIDER_REAPER, SPIDER_COLOSSUS }
@@ -2354,7 +2357,7 @@ func _phantom_blink_strike(snap: Dictionary) -> void:
 			touched = _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0
 		if touched:
 			_phantom_dealing_damage = true
-			damage_enemy(enemy, phantom_dmg, path_dir * 70.0, false, false, true, hitzone)
+			damage_enemy(enemy, phantom_dmg, path_dir * 70.0, false, false, true, hitzone, BLINK_WEIGHT * PHANTOM_WEIGHT)
 			_phantom_dealing_damage = false
 			struck = true
 			phantom_pulse = 1.0
@@ -2450,7 +2453,7 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 			var crit := rng.randf() < float(snap.crit)
 			var damage: float = float(move.damage) * float(snap.damage_mult) * PHANTOM_DAMAGE_SCALE * (2.0 if crit else 1.0)
 			_phantom_dealing_damage = true
-			damage_enemy(enemy, damage, origin.direction_to(enemy.pos) * float(move.push), crit, true, true, hitzone)
+			damage_enemy(enemy, damage, origin.direction_to(enemy.pos) * float(move.push), crit, true, true, hitzone, float(move.weight) * PHANTOM_WEIGHT)
 			_phantom_dealing_damage = false
 			phantom_pulse = 1.0
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
@@ -2626,7 +2629,7 @@ func update_swing(dt: float) -> void:
 			swing.hits.append(enemy)
 			var crit := rng.randf() < player.crit
 			var damage: float = move.damage * _damage_multiplier() * (2.0 if crit else 1.0)
-			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit, true, true, hitzone)
+			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit, true, true, hitzone, move.weight)
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 			if egg.broken or egg in swing.egg_hits or not _in_swing(egg.pos, egg.radius, reach, half_arc, arc_offset):
 				continue
@@ -2662,7 +2665,7 @@ func _damage_egg(egg: Dungeon.Egg, direction := Vector2.RIGHT) -> void:
 	egg.flash = 0.16
 	var axis := direction if not direction.is_zero_approx() else Vector2.RIGHT
 	var impact_pos := egg.pos - axis * egg.radius * 0.65 + Vector2.UP * egg.radius * 0.25
-	material_hit.emit(egg, impact_pos, axis, Data.theme_egg_material(dungeon.theme), false)
+	material_hit.emit(egg, impact_pos, axis, Data.theme_egg_material(dungeon.theme), false, 1.0, false, false)
 	if egg.hp <= 0:
 		egg.broken = true
 		egg.break_time = 0.5
@@ -2693,7 +2696,7 @@ func _damage_fixture(f: Dungeon.Fixture, direction: Vector2) -> void:
 			if posmod(hash([dungeon.map_seed, dungeon.depth, room.cell, f.id]), 100) < int(f.spec.get("coin_chance", 0)):
 				player.coins += 1
 	if f.spec.has("material"):                    # 草木没有材质：割断只有画面，不出声、不震屏
-		material_hit.emit(f, f.pos - direction * f.radius * 0.5 + Vector2.UP * f.radius * 0.4, direction, str(f.spec.material), false)
+		material_hit.emit(f, f.pos - direction * f.radius * 0.5 + Vector2.UP * f.radius * 0.4, direction, str(f.spec.material), false, 1.0, false, false)
 	fixture_hit.emit(f, direction)
 
 ## 踩在没割掉的蛛网上走得慢；冲刺不受影响
@@ -2780,7 +2783,7 @@ func _blink_strike() -> void:
 			touched = _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0
 		if touched:
 			var was_alive: bool = enemy.hp > 0.0
-			damage_enemy(enemy, 30.0 * _damage_multiplier(), path_dir * 70.0, false, false, true, hitzone)
+			damage_enemy(enemy, 30.0 * _damage_multiplier(), path_dir * 70.0, false, false, true, hitzone, BLINK_WEIGHT)
 			struck = true
 			if was_alive and enemy.hp <= 0.0:
 				killed += 1
@@ -3282,7 +3285,7 @@ func update_waves(dt: float) -> void:
 			if contact != Vector2.INF:
 				if OS.has_environment("QI_DEBUG_WALL"):
 					print("WALLHIT pos=%s contact=%s cell=%s tile=%d ang=%.0f r=%.1f" % [str(wave.pos), str(contact), str(dungeon.cell_at(contact)), dungeon.tile_at(dungeon.cell_at(contact)), rad_to_deg(wave.velocity.angle()), wave.width])
-				material_hit.emit(wave, contact, -heading, Data.theme_wall_material(dungeon.theme), false)
+				material_hit.emit(wave, contact, -heading, Data.theme_wall_material(dungeon.theme), false, 1.0, false, false)
 				wave.dissipate = QI_DISSIPATE_TIME
 				continue
 		var sweep := _wave_sweep_polygons(wave, prev_pos)
@@ -3400,7 +3403,7 @@ func _hits_front(enemy: Enemy, direction: Vector2) -> bool:
 
 
 func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_hit := false,
-		apply_hit_stop := true, hitzone: Dictionary = {}) -> void:
+		apply_hit_stop := true, hitzone: Dictionary = {}, weight := 1.0) -> void:
 	var def := Data.enemy(enemy.type)
 	var direction := push.normalized()
 	var impact_position := enemy.pos - direction * enemy.radius * 0.65 + Vector2.UP * enemy.radius * 0.35
@@ -3413,7 +3416,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 	if from_front and def.front.immune and enemy.hp > 0.0 and damage > 0.0:
 		_wake(enemy)
 		enemy.block_flash = 0.25
-		material_hit.emit(enemy, impact_position, direction, def.front.material, apply_hit_stop)
+		material_hit.emit(enemy, impact_position, direction, def.front.material, apply_hit_stop, weight, false, false)
 		if def.front.blocks > 0:
 			enemy.blocks += 1
 			enemy.block_time = def.front.block_reset
@@ -3430,7 +3433,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 		return
 	if hitzone.get("stone", false):                # 打在石甲上：只磨石头，不掉血
 		_wake(enemy)
-		material_hit.emit(enemy, impact_position, direction, str(hitzone.material), apply_hit_stop)
+		material_hit.emit(enemy, impact_position, direction, str(hitzone.material), apply_hit_stop, weight, crit, false)
 		notice.emit(enemy.pos, str(roundi(damage)), Color(0.62, 0.68, 0.72))
 		ColossusAi.chip(self, enemy, str(hitzone.id), damage)
 		return
@@ -3459,7 +3462,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 	push_factor *= knockback_scale
 	enemy.knockback = (enemy.knockback + push * push_factor).limit_length(MAX_KNOCKBACK_SPEED * push_factor)
 	enemy_hit.emit(enemy, impact_position, direction, armored)
-	material_hit.emit(enemy, impact_position, direction, mat_id, apply_hit_stop)
+	material_hit.emit(enemy, impact_position, direction, mat_id, apply_hit_stop, weight, crit, enemy.hp <= 0.0)
 	var notice_text := ("%.1f" % damage) if damage < 1.0 else str(roundi(damage))
 	var notice_color := Color.KHAKI if crit or zone_mult > 1.0 else (Color(0.75, 0.78, 0.82) if zone_mult < 0.5 else Color.WHITE)
 	notice.emit(enemy.pos, notice_text, notice_color)

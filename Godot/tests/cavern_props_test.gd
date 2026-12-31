@@ -51,7 +51,7 @@ func _hit(run: Run, room: int, f: Dungeon.Fixture) -> void:
 	var d := run.dungeon
 	var heard := []
 	var seen := []
-	var on_sound := func(_t, _p, _a, material: String, _s) -> void: heard.append(material)
+	var on_sound := func(_t, _p, _a, material: String, _s, _weight: float, _crit: bool, _killed: bool) -> void: heard.append(material)
 	var on_hit := func(t, _a) -> void: seen.append(t)
 	run.material_hit.connect(on_sound)
 	run.fixture_hit.connect(on_hit)

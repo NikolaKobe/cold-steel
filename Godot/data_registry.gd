@@ -46,6 +46,9 @@ static var _cavern_look := {}
 
 static var _materials: Array[Dictionary] = []
 static var _materials_by_id: Dictionary = {}
+static var _impact_tiers: Array[Dictionary] = []      # 一刀的轻重分档，从轻到重
+static var _impact_extras: Dictionary = {}            # crit / kill 再往上加的
+const DEBRIS_KINDS := ["drop", "spark", "chip", "wisp", "shred"]
 static var _default_material := "flesh"
 
 static var _events: Array[Dictionary] = []
@@ -340,6 +343,27 @@ static func material_sounds(mat: Dictionary) -> PackedStringArray:
 	return out
 
 
+## 这么重的一下落在哪一档
+static func impact_tier(weight: float) -> Dictionary:
+	_ensure_loaded()
+	var best := _impact_tiers[0]
+	for tier in _impact_tiers:
+		if weight >= tier.from:
+			best = tier
+	return best
+
+
+static func impact_tiers() -> Array[Dictionary]:
+	_ensure_loaded()
+	return _impact_tiers
+
+
+## crit 或 kill 额外加的顿帧、震屏、碎屑和声音
+static func impact_extra(id: String) -> Dictionary:
+	_ensure_loaded()
+	return _impact_extras[id]
+
+
 static func default_material_id() -> String:
 	_ensure_loaded()
 	return _default_material
@@ -618,6 +642,7 @@ static func _make_move_entry(raw: Dictionary, index: int, id: String) -> Diction
 		"arc_offset": float(raw.get("arc_offset", 0.0)),
 		"reach": float(raw.get("reach", 40.0)),
 		"push": float(raw.get("push", 0.0)),
+		"weight": float(raw.get("weight", 1.0)),
 		"duration": float(raw.get("duration", 0.3)),
 		"contact_start": float(raw.get("contact_start", 0.1)),
 		"contact_end": float(raw.get("contact_end", 0.9)),
@@ -1276,8 +1301,11 @@ static func _load_materials() -> void:
 			"fallback_sound_key": str(raw.get("fallback_sound_key", _default_material)),
 			"sound_path": str(raw.get("sound_path", "")),
 			"sound_takes": int(raw.get("sound_takes", 1)),
+			"cuttable": bool(raw.get("cuttable", false)),
 			"pitch_min": float(raw.get("pitch_min", 1.0)),
 			"pitch_max": float(raw.get("pitch_max", 1.0)),
+			"flash": clampf(float(raw.get("flash", 1.0)), 0.0, 1.0),
+			"debris": _check_debris(id, raw.get("debris", [])),
 		}
 		_materials_by_id[id] = _materials.size()
 		_materials.append(entry)
@@ -1286,6 +1314,60 @@ static func _load_materials() -> void:
 				_errors.append("Material '%s' is missing sound %s" % [id, path])
 	if not _materials_by_id.has(_default_material):
 		_errors.append("Default material '%s' is missing from materials.json" % _default_material)
+	_load_impact(root.get("impact", {}))
+
+
+## 命中时飞出来的碎屑：几种、每种几粒、什么颜色
+static func _check_debris(id: String, raw_list: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for raw: Dictionary in raw_list:
+		var colors := PackedColorArray()
+		for hex: String in raw.get("colors", []):
+			colors.append(Color.from_string(hex, Color.MAGENTA))
+		if not str(raw.get("kind", "")) in DEBRIS_KINDS or colors.is_empty() or int(raw.get("count", 0)) <= 0:
+			_errors.append("Material '%s' has invalid debris %s" % [id, raw])
+			continue
+		out.append({"kind": str(raw.kind), "count": int(raw.count), "colors": colors})
+	return out
+
+
+static func _load_impact(root: Dictionary) -> void:
+	_impact_tiers.clear()
+	_impact_extras.clear()
+	for raw: Dictionary in root.get("tiers", []):
+		var tier := _make_impact(str(raw.get("id", "")), raw)
+		tier["from"] = float(raw.get("from", 0.0))
+		if tier.from < 0.0 or (_impact_tiers.is_empty() and tier.from > 0.0) or (not _impact_tiers.is_empty() and tier.from <= _impact_tiers[-1].from):
+			_errors.append("Impact tier '%s' must start at 0 and rise" % tier.id)
+		_impact_tiers.append(tier)
+	if _impact_tiers.is_empty():
+		_errors.append("materials.json is missing impact tiers")
+		var plain := _make_impact("light", {})
+		plain["from"] = 0.0
+		_impact_tiers.append(plain)
+	for id: String in ["crit", "kill"]:
+		if not root.has(id):
+			_errors.append("materials.json impact is missing '%s'" % id)
+		_impact_extras[id] = _make_impact(id, root.get(id, {}))
+
+
+static func _make_impact(id: String, raw: Dictionary) -> Dictionary:
+	var entry := {
+		"id": id,
+		"sound_path": str(raw.get("sound", "")),
+		"sound_takes": int(raw.get("takes", 1)),
+		"cut_only": bool(raw.get("cut_only", false)),
+	}
+	for key: String in ["stop", "shake", "debris", "mark", "flash", "pitch"]:
+		entry[key] = float(raw.get(key, 1.0))
+		if entry[key] <= 0.0:
+			_errors.append("Impact '%s' needs a positive %s" % [id, key])
+	for key: String in ["stop_add", "volume_db", "layer_db"]:
+		entry[key] = float(raw.get(key, 0.0))
+	for path in material_sounds(entry):
+		if not ResourceLoader.exists(path):
+			_errors.append("Impact '%s' is missing sound %s" % [id, path])
+	return entry
 
 
 static func _load_events() -> void:

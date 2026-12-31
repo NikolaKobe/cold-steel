@@ -5,6 +5,8 @@ extends RefCounted
 const Data = preload("res://data_registry.gd")
 
 const ECHO_DELAY := 0.4                    ## 「再放一次」隔多久
+const HIT_WEIGHT := 1.7                    ## 大卡技能这一下有多重（materials.json 的 impact），打几折伤害就轻几成
+const VENOM_WEIGHT := 0.4                  ## 中毒跳血只是轻轻一下
 const VENOM_TICKS := 3                     ## 中毒每秒跳一次，跳几次
 const BURST_TIME := 0.45                   ## 技能放出后，虚影和范围圈多久散掉
 const RUSH_STUCK := 0.35                   ## 冲锋这一帧实际走的不到该走的这么多，就是撞上了，当场砸地
@@ -220,7 +222,7 @@ func tick(run, dt: float) -> void:
 		if venom.left <= 0.0:
 			venom.left += 1.0
 			venom.ticks -= 1
-			run.damage_enemy(venom.enemy, venom.damage, Vector2.ZERO, false, false, false)
+			run.damage_enemy(venom.enemy, venom.damage, Vector2.ZERO, false, false, false, {}, VENOM_WEIGHT)
 		if venom.ticks <= 0 or venom.enemy.hp <= 0.0:
 			venoms.remove_at(i)
 	for i in range(bursts.size() - 1, -1, -1):
@@ -273,7 +275,7 @@ func _finish(run, done: Dictionary) -> void:
 func _hurt(run, enemy, skill: Dictionary, share: float, push: Vector2, zone: Dictionary) -> void:
 	var crit: bool = rng.randf() < run.player.crit
 	var damage: float = skill.damage * share * run._damage_multiplier() * (2.0 if crit else 1.0)
-	run.damage_enemy(enemy, damage, push, crit, false, true, zone)
+	run.damage_enemy(enemy, damage, push, crit, false, true, zone, HIT_WEIGHT * share)
 	if skill.venom > 0.0 and enemy.hp > 0.0 and not zone.get("stone", false):       # 毒渗不进石甲
 		venoms.append({"enemy": enemy, "damage": damage * skill.venom / VENOM_TICKS, "ticks": VENOM_TICKS, "left": 1.0})
 
