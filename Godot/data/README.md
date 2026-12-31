@@ -9,11 +9,11 @@
 | `items.json` | 道具表 | `id`、`name`、`effect`、`price`、`color`、`art_cell`（可选）、`requires_move`（可选）、`modifiers`（`stat`/`op`/`value`/`cap`） |
 | `treasures.json` | 宝物表（主动 + 被动） | `treasures` 数组：`id`、`name`、`effect`、`price`、`color`、`action`（主动动作资源名）、`duration`（动作总时长）、`impact_time`（触发时刻）、`release_frame`、`opacity`（隐身时不透明度）、`stealth_duration`（隐身+无敌秒数）、`cooldown`（使用后冷却秒数）、`passive`（被动宝物）、`delay`（被动复读延迟秒数）、`active_duration`（主动宝物持续秒数，无动作的瞬发/持续型宝物用） |
 | `enemies.json` | 怪物与 Boss 表 | `enemies`（`id`、`radius`、`hp`、`speed`、`damage`、`xp`、`color`、`armored`、`hit_material`、`push_factor`、`sides`、`ai`、`split_spawn`、`front`（可选，正面另一种材质：`material`、`arc_degrees` 正面占多大角度、`immune` 正面免伤、`open_on_attack` 出手时露出破绽、`notice` 挡住时的飘字、`blocks` 连续挡几下就破防（0 不会破）、`block_reset` 隔多久没挨打重新计数、`broken_time` 破防几秒）、`draft`（还没进游戏：不能刷新、不进图鉴）、`death_time`（尸体停留秒数）、`weapons`（骷髅显示的武器网格）、`melee`（`ai: soldier` 必填：`reach`、`arc_degrees`、`windup`、`strike`、`recover`、`cooldown`））、`depth_scaling`、`spawn_pool`、`boss_variants` |
-| `moves.json` | 主角基础三连招式表（凡刃/龙族） | `id`、`name`、`damage`、`cooldown`、`arc`、`reach`、`push`、`duration`、`contact_start`、`lunge`、`level` |
+| `moves.json` | 主角基础三连招式表（凡刃/龙族） | `id`、`name`、`damage`、`cooldown`、`arc`、`reach`、`push`、`weight`（这一刀多重，1 是普通一刀，决定顿帧、震屏、碎屑和重量声的档位，见 `materials.json` 的 `impact`）、`duration`、`contact_start`、`lunge`、`level` |
 | `demon_moves.json` | 魔族专用重击四连招式表 | 字段同 `moves.json`，必须恰好 4 条（重斩、横扫、突刺、坠月） |
 | `dungeon.json` | 地牢主题与布局 | `egg_weights`、`themes`（`id`、`name`、`boss_name`、可选 `floors`：这个副本有几层，默认 1、可选 `tier`：内容档位，默认 0，加上层号决定怪物种类、Boss 变体和有没有商店、`wall_material`、`egg_material`、`blockers`、可选 `cavern`：HD-2D 大房间的尺寸、外形（`shapes`）、摆件密度和分组、巢（`nests`）和小卵（`egg_nooks`）的数量、怪物数量，以及 `fixtures`（能碰能砍的摆件），字段说明见其 `_doc`） |
 | `cavern.json` | HD-2D 大房间的画面 | 镜头、地面色调、`water`（传给小镇河水着色器）、环境光、`enemy_boost`（小怪提亮）、`egg_tint`（卵囊压暗）、`kit_materials`（Blender 部件的材质）、`post`（移轴、暗角）、`canopy`（画面上方的前景）、`spores`（荧光孢子）、`props`（硬质物件用 `model`，软的和会动的用 `tex` 像素面片，卵和墙上的菌瓣用 `grow` 图集逐颗长在岩面上），字段说明见其 `_doc` |
-| `materials.json` | 碰撞材质表 | `id`、`name`、`armored`、`stop_duration`、`shake_scale`、`spark`（是否出火花，默认是）、`spark_scale`、`spark_color`、`spark_core_color`、`blood`、`blood_color`、`blood_dark_color`、`blood_drop_color`、`living`（活物，血怒命中能回血，默认否）、`lifesteal`（肉体，能吸血，默认否）、`sound_key`、`fallback_sound_key`、`sound_path`、`sound_takes`（有几个变体，`sound_path` 里的 `%d` 依次换成 1、2……）、`pitch_min`、`pitch_max` |
+| `materials.json` | 碰撞材质表 | `id`、`name`、`armored`、`stop_duration`、`shake_scale`、`spark`（是否出火花，默认是）、`spark_scale`、`spark_color`、`spark_core_color`、`blood`、`blood_color`、`blood_dark_color`、`blood_drop_color`、`living`（活物，血怒命中能回血，默认否）、`lifesteal`（肉体，能吸血，默认否）、`sound_key`、`fallback_sound_key`、`sound_path`、`sound_takes`（有几个变体，`sound_path` 里的 `%d` 依次换成 1、2……）、`cuttable`（刀切得进去，默认否；是的才叠刀切声和击杀的撕裂声）、`pitch_min`、`pitch_max`、`flash`（挨打闪白到几成，0～1，挡下不掉血的给低些）、`debris`（飞出的碎屑：`kind` 为 `drop` 血滴 / `spark` 火星 / `chip` 碎块 / `wisp` 灵光 / `shred` 丝缕，`count` 粒数，`colors` 由亮到暗）；顶层 `impact` 是轻重分档：`tiers`（`from` 起始 `weight`，`stop` / `shake` / `debris` / `mark` / `flash` 各放大几倍，`pitch`、`volume_db` 改材质声，`sound` / `takes` / `layer_db` 是叠上去的声音，`cut_only` 表示只给 `cuttable` 的材质叠）和 `crit`、`kill`（再乘一次，`stop_add` 多停几秒，`pitch`、`volume_db` 再改一次材质声） |
 | `hero_sounds.json` | 主角动作音效表 | `phantom_volume_db`、`phantom_pitch_scale`、`footstep`（地牢/小镇脚步声与节拍）、`move_sounds`（招式 id → 音效 id）、`sounds`（`id`、`path`、`takes`、`volume_db`、`pitch_min`、`pitch_max`、`cooldown`） |
 | `enemy_sounds.json` | 现有怪物与 Boss 音效表 | `death_by_material`（受击材质 → 死亡声）、`default_death`、`sounds`（`id`、`path`、`takes`、`volume_db`、`pitch_min`、`pitch_max`、`cooldown`） |
 | `events.json` | 奇遇房事件表（血脉气息主渠道） | `id`、`title`、`desc`、`options`（固定 2 项：`text`、`fx`、`dragon`、`demon`、`hp`、`coins`、`attack`、`xp`、`item`） |
@@ -43,7 +43,8 @@
 ### 3. 新增碰撞材质或受击音效
 1. 把音频文件（`.wav` / `.ogg`）放入 `Godot/assets/audio/`。
 2. 在 `materials.json` 新增或更新对应材质的 `sound_key`、`sound_path`（以及备选 `fallback_sound_key`）；也可直接在 `Main.tscn` 的 `CombatFeedback` 节点 Inspector 中配置 `material_sounds` 字典。
-3. 战斗或环境碰撞触发时，发送 `run.material_hit` 或直接调用 `CombatFeedback.on_material_hit(target, pos, dir, material_id, apply_hit_stop)`。
+3. 战斗或环境碰撞触发时，发送 `run.material_hit` 或直接调用 `CombatFeedback.on_material_hit(target, pos, dir, material_id, apply_hit_stop, weight, crit, killed)`；监听 `material_hit` 的函数要收齐这 8 个参数。
+4. 新材质要写 `debris`（碎屑）和 6 个左右的变体；一刀的轻重不写在材质里，写在招式的 `weight`，分档见 `materials.json` 的 `impact`。
 
 ### 4. 新增奇遇事件或局外传承节点
 - 奇遇事件写在 `events.json` 的 `events` 中：每条恰好两个互斥选项，`dragon` / `demon` 是给对应血脉气息的增减（0~100 钳制），`hp`（±1 生命，扣血最低留 1）、`coins`、`attack`（本局攻速 +x）、`xp`（经验，可能触发升级）；龙息/魔息达到 60 时会立即觉醒对应血脉、`item`（随机一件道具）为可选效果；`fx` 是卡面显示的收益摘要。

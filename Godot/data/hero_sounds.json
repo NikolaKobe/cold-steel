@@ -27,28 +27,28 @@
     {
       "id": "swing_slash",
       "path": "res://assets/audio/hero-swing-slash-%d.ogg",
-      "takes": 3,
+      "takes": 6,
       "volume_db": -7.5,
-      "pitch_min": 0.94,
-      "pitch_max": 1.06,
+      "pitch_min": 0.92,
+      "pitch_max": 1.09,
       "cooldown": 0.06
     },
     {
       "id": "swing_sweep",
       "path": "res://assets/audio/hero-swing-sweep-%d.ogg",
-      "takes": 3,
+      "takes": 6,
       "volume_db": -7.5,
-      "pitch_min": 0.94,
-      "pitch_max": 1.06,
+      "pitch_min": 0.92,
+      "pitch_max": 1.08,
       "cooldown": 0.06
     },
     {
       "id": "swing_wave",
       "path": "res://assets/audio/hero-swing-wave-%d.ogg",
-      "takes": 3,
+      "takes": 6,
       "volume_db": -6.5,
-      "pitch_min": 0.95,
-      "pitch_max": 1.05,
+      "pitch_min": 0.93,
+      "pitch_max": 1.06,
       "cooldown": 0.06
     },
     {
@@ -81,7 +81,7 @@
     {
       "id": "heavy_slam",
       "path": "res://assets/audio/hero-heavy-slam-%d.ogg",
-      "takes": 3,
+      "takes": 4,
       "volume_db": -4.5,
       "pitch_min": 0.95,
       "pitch_max": 1.03,
@@ -162,7 +162,7 @@
     {
       "id": "hero_hurt",
       "path": "res://assets/audio/hero-hero-hurt-%d.ogg",
-      "takes": 3,
+      "takes": 6,
       "volume_db": -5.5,
       "pitch_min": 0.94,
       "pitch_max": 1.06,

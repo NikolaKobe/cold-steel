@@ -278,10 +278,12 @@ var _xray_mat := ShaderMaterial.new()
 var _front := ColorRect.new()         ## 洞顶垂挂的前景：盖在角色上、后期之下
 var _post := ColorRect.new()          ## 移轴、暗角、色散、颗粒：盖在场景和角色上、界面之下
 var _entity_mat := ShaderMaterial.new()
+var _flat_mat := ShaderMaterial.new()  ## 单屏房间用：没有灯光，只管挨打闪白
 var _base := Transform2D.IDENTITY     ## 当前正在画的东西的透视，见 plant()
 const SCREEN_CENTER := Vector2(480, 300)
 const OVER_ALPHA := 0.55
 const XRAY_ALPHA := 0.55              ## 被高物挡住的敌人画成白色半透明的浓度
+const BIG_FLASH := 0.6                ## Boss 占大半个画面，全白太刺眼
 const SHADE_FOOT := 5.0               ## 主角脚底在判定圆心下面几像素
 var _light := SpiderBaker.light()
 
@@ -311,6 +313,8 @@ func _ready() -> void:
 	side_run_view.add_child(side_run)
 	run.notice.connect(_add_message)
 	_entity_mat.shader = preload("res://cavern/entities.gdshader")
+	_flat_mat.shader = preload("res://shaders/entity_flat.gdshader")
+	material = _flat_mat
 	spiders.field = self
 	add_child(spiders)
 	reapers.field = self
@@ -410,7 +414,7 @@ func drop_cavern() -> void:
 	remove_child(cavern)                 # 立刻离开场景树：环境、镜头和视口设置当场还回去
 	cavern.queue_free()
 	cavern = null
-	material = null
+	material = _flat_mat
 	_base = Transform2D.IDENTITY
 	katana.base = _base
 	katana.use_parent_material = false
@@ -854,7 +858,7 @@ func _refresh_skeletons(dt: float) -> void:
 		skeleton_squad = SkeletonSquad.new()
 		add_child(skeleton_squad)
 		skeleton_squad.warm()
-	skeleton_squad.refresh(run, dt if run.mode == Run.Mode.PLAY else 0.0)
+	skeleton_squad.refresh(run, dt if run.mode == Run.Mode.PLAY and not combat_feedback.frozen() else 0.0)   # 顿帧时骨架也定住
 
 func _refresh_side_run() -> void:
 	var active := (armed_motion == null or not armed_motion.ready_to_draw) and walking and run.mode == Run.Mode.PLAY and run.player.hp > 0.0 \
@@ -999,6 +1003,7 @@ func _draw() -> void:
 	for pickup: Dictionary in run.dungeon.rooms[run.dungeon.index].pickups:
 		plant(pickup.pos)
 		_draw_pickup(pickup)
+	combat_feedback.draw_ground(self)
 	spiders.draw_marks(self)
 	reapers.draw_marks(self)
 	spiders.draw_shades(self)
@@ -2142,6 +2147,7 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 	# 受击帧提亮一点，配合肉质受击反馈
 	if hit_flash > 0.0:
 		tint = tint.lerp(Color(1.45, 1.32, 1.18, fade), 0.35 * hit_flash)
+	tint = SpiderArt.pack_flash(tint, combat_feedback.flash_of(enemy) * (BIG_FLASH if enemy.type == Run.EnemyType.BOSS else 1.0))
 	# 站在高物身后时按高物层挖空（被挡的那部分交给 X 光层画白色半透明剪影）；死亡淡出的尸体同样挖空；COVER_ONLY 跳过 soften 避免裁掉贴图边缘 6px
 	if cavern != null and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
 		tint.a = SpiderArt.pack_alpha(tint.a, SpiderArt.COVER_ONLY)
@@ -2149,7 +2155,7 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 	var body := side * body_factor
 	var scale := body / float(cell)
 	var source := Rect2(Vector2(frame * cell, dir * cell), Vector2(cell, cell))
-	var dest := Rect2(pos - anchor * scale, Vector2(body, body))
+	var dest := Rect2(pos + combat_feedback.jolt_of(enemy) - anchor * scale, Vector2(body, body))
 	# 烘焙时已带 1px 墨线描边，这里不再额外叠偏移半透明层（BOSS 放大后会被看成残影）
 	draw_texture_rect_region(tex, dest, source, tint)
 
@@ -2235,10 +2241,10 @@ func _draw_soldier(enemy: Run.Enemy) -> bool:
 	draw_ellipse_shadow(pos, r, 0.55 * fade)
 	var flash := clampf(enemy.hurt / 0.22, 0.0, 1.0) * 0.7
 	# 站在高物身后时把透明度打包成「按高物层挖空」的编码（着色器里只留没被挡的像素）；COVER_ONLY 跳过 soften 避免裁掉边缘 6px
-	var soldier_tint := Color(1.0 + flash, 1.0 + flash, 1.0 + flash, fade)
+	var soldier_tint := SpiderArt.pack_flash(Color(1.0 + flash, 1.0 + flash, 1.0 + flash, fade), combat_feedback.flash_of(enemy))
 	if cavern != null and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
 		soldier_tint.a = SpiderArt.pack_alpha(fade, SpiderArt.COVER_ONLY)
-	if skeleton_squad == null or not skeleton_squad.draw_enemy(self, enemy, foot, soldier_tint):
+	if skeleton_squad == null or not skeleton_squad.draw_enemy(self, enemy, foot + combat_feedback.jolt_of(enemy), soldier_tint):
 		return false
 	if alive and enemy.hp < enemy.max_hp:
 		var bar := Rect2(pos + Vector2(-r, -74), Vector2(r * 2, 3))
@@ -2271,12 +2277,15 @@ func _draw_enemy(enemy: Run.Enemy) -> void:
 	elif enemy.hp > 0.0 and enemy.telegraph > 0.0:
 		draw_arc(pos, r + 7, 0, TAU, 22, Color("#fac086"), 2, true)
 	draw_ellipse_shadow(pos, r)
+	pos += combat_feedback.jolt_of(enemy)
+	var flash := combat_feedback.flash_of(enemy)
+	color = color.lerp(Color.WHITE, flash)
 	var points := PackedVector2Array()
 	var sides: int = Data.enemy_sides(enemy.type)
 	for i in sides:
 		var angle := -PI * 0.5 + TAU * i / sides
 		points.append(pos + Vector2.from_angle(angle) * r)
-	draw_colored_polygon(points, color.darkened(0.52))
+	draw_colored_polygon(points, color.darkened(0.52 * (1.0 - flash)))
 	points.append(points[0])
 	draw_polyline(points, color, 2, true)
 	var toward := pos.direction_to(run.player.pos)

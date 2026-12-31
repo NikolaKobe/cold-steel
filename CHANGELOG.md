@@ -1,5 +1,33 @@
 # 开发记录
 
+## 2026-12-31 打击感重做：真闪白、分轻重的顿帧、碎屑粒子，打击声换成分层混音
+
+- **原因**：玩家反馈每次砍起来声音都差不多，也看不到闪白、顿帧和粒子。逐帧截图查实：
+  - 闪白是把贴图颜色乘 1.5 倍，黑色的蜘蛛乘完还是黑的，等于没有。
+  - 火花和血只有 25 像素上下、0.11～0.18 秒，大多被主角挡住。
+  - 顿帧有，但月斩和大劈一样长，震屏、声音也一样。骷髅的骨架在顿帧里还在动。
+  - 每种材质 3 个变体出自同一配方，频谱相似度大多 0.87～0.95，音高只浮动 ±2%，所有招式共用。
+- **轻重分档**（`Godot/data/materials.json` 新增顶层 `impact`）：`moves.json`、`demon_moves.json` 每招新增 `weight`，落进擦伤、轻、中、重四档，统一放大材质自己的顿帧、震屏、碎屑、刀痕，切得动的材质再叠一层刀切声；暴击、击杀再加一层。血肉顿帧：轻 90 ms、中 108 ms、重 140 ms，最长 200 ms。影袭、大卡技能、幻影、中毒跳血各有轻重（`run.gd`、`soul_cards.gd` 的常量）。
+- **横扫一群不卡**：顿帧刚停 0.12 秒内又扫到别的怪，只停四成；以前每只都停满，会连着卡。
+- **闪白**：强度藏在绘制颜色的红通道（`SpiderArt.pack_flash()`），由 `shaders/hit_flash.gdshaderinc` 拆出来混成纯白，不受灯光影响。大房间用 `cavern/entities.gdshader`，单屏房间新增 `shaders/entity_flat.gdshader`。先全白 0.05 秒，到 0.12 秒退完；Boss 六成，石质、盾牌挡下时四成左右。
+- **定住时**：挨打的怪沿刀的方向来回颤，骷髅骨架也停住。命中处软的划一道长口子，硬的迸十字星。
+- **碎屑**（新增 `Godot/hit_debris.gd`）：血滴、火星、碎块、灵光、丝缕，按材质的 `debris` 配。有重力，会弹，血落地留一小片血迹，2.4 秒后消失。同屏最多 220 粒、48 片血迹。
+- **打击声**：每种材质 6～9 个变体，全部取自 CC0 真实录音（见下面三条），音高浮动 ±7%；再按招式轻重、暴击、击杀各叠一层。只有暴击的刀鸣和普攻破风声由本机 Stable Audio 3 出（`art/spider-2d/tools/fx/sfx/impact.py`，不在仓库里），破风声从 3 个变体换成 6 个。打击声走单独的 `Hit` 总线，带限幅器。
+- **石、木、骨、陶改用真实录音**：玩家试听后说砍石头和砍木头太像，要求以真实为准。旧做法叠了太多料，两者的频率重心都在 300 Hz 上下。现在每个变体是 Freesound 录音（CC0，共 18 条）里的一下，只切头去尾、调响度，小件录音放慢到 0.66～0.84 倍：石头 9 个（金属砸岩石、剑砍石头、手斧砍石头）、木头 8 个（斧头劈柴）、骨头 6 个、陶器 6 个。来历见 `art/spider-2d/sfx-src/SOURCES.md`，剪法见 `impact.py` 的 `CUTS`（都不在仓库里）。
+- **重甲、轻甲、盾牌也改用真实录音**：取自 OpenGameArt 的 Medieval sound effects（CC0），各 8 个变体。重甲是钉头锤砸刀身，放慢到 0.76 倍；轻甲是刀刃对刀刃；骷髅的盾是木板包铁边，所以盾牌用刀刃砍木柄、木柄撞刀身，以前按铁盾做是错的。
+- **血肉、甲壳、蛛丝、晶体、灵体也改用真实录音**：按拟音师的做法找替身，取自 Freesound（CC0，17 条）。血肉和死肉 8 个（刺水果和鸡腿肉、刀刺卷心菜），甲壳 8 个（毛巾里砸核桃、掰蟹腿），蛛丝 6 个（扯魔术贴、撕布），晶体 7 个（敲冰加水晶碗余音，滤掉冰面往下滑的「啾」），灵体 6 个（吹灭蜡烛，加放慢的撕布声当火苗的呼气）。灵体以前比别的材质轻 4～10 dB，现在一样响。
+- **去掉鼓声，叠加层改成刀切声**：玩家反馈每种材质都带一声像鼓的低音。查出是重招、击杀的叠加层里有一个音高下滑的正弦（鼓机底鼓的做法），160 Hz 以下占 82% 的能量。现在轻、中、重三档叠的是刀切声，击杀叠撕裂声，都取自上面的录音，参考《对马岛之魂》突出锋利、不靠闷击的做法。叠加层新增 `cut_only`，材质新增 `cuttable`，只给血肉、死肉、甲壳、蛛丝叠；切不动的材质，重招和击杀靠把材质声放得更低、更响来表现（`crit`、`kill` 可写 `pitch`、`volume_db`）。
+- **材质声切掉低频**：110 Hz 以下多是桌子和话筒的闷响，一律切掉；木头、陶罐切到 260、220 Hz，免得重招放慢后又成了「咚」。
+- **主角三个声音也去掉鼓声**：化魔启动、化魔下砸、主角受伤原来是模型按「低音轰鸣」「沉闷重击」出的，160 Hz 以下最高占九成。改用已有的真实录音重配：启动是放慢的撕纸板、撕布加吹蜡烛（火蹿起来），3 个变体；下砸是放慢的砸石头加碎瓦渣，由 3 个变体加到 4 个；受伤是骨裂加衣服撕开，由 3 个加到 6 个。播放音量不变。
+- **接口变化**：`material_hit` 信号多了 `weight`、`crit`、`killed` 三个参数，监听它的函数要收齐 8 个；`damage_enemy()` 末尾多一个可选的 `weight`。
+- **验证**（Godot 4.8）：
+  - 新增 `tests/hit_feel_test.gd`（分档、连扫、闪白、碎屑上限、叠加声）和 `tests/hit_feel_capture.gd`（真实出招逐帧截图）。大劈砍小蜘蛛的顿帧由 4 帧变为 7 帧，月斩仍是 4 帧；蛛巢和单屏房间里 6 种怪、9 种打法改动前后对照过。
+  - 无界面通过：`data_system_test`、`migration_smoke`、`hit_feel_test`、`spider_reaper_test`、`spider_colossus_test`、`spider_combat_test`、`soul_cards_test`、`cavern_props_test`、`cavern_layout_test`、`town_ui_test`、`treasure_smoke_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`hp_scale_test`、`floor1_rules_test`、`attack_token_test`、`qi_collision_test`。开窗口通过：`demon_heavy_shop_test`、`spider_reaper_view_test`、`cavern_flow_test`。`spider_reaper_test`、`cavern_props_test` 的监听函数随信号补了参数。
+  - 碎屑满员 220 粒时，模拟 0.11 ms、绘制中位数 0.19 ms（RTX 4080 SUPER 电脑）。实战录音峰值 -0.8 dB，没有削波。
+  - 换成真实录音后重跑通过：`hit_feel_test`（新增两类断言：刀切声只给切得动的材质叠；每条打击声按游戏里最慢的速度播放，160 Hz 以下不得超过三成）、`data_system_test`、`migration_smoke`、`spider_reaper_test`、`spider_colossus_test`、`spider_combat_test`、`soul_cards_test`、`cavern_props_test`。引擎内录全部 13 种材质的轻、中、重、击杀共 65 下，峰值 -1.0 dB，没有削波。
+  - 换主角三个声音后重跑通过：`hit_feel_test`（低频检查加上这三个）、`data_system_test`、`migration_smoke`、`demon_rage_pursuit_test`、`jux_phantom_test`、`soul_cards_test`、`hp_scale_test`、`floor1_rules_test`。引擎内录音低频最多占 13%，比砍怪声低 2～4 dB。
+- **待验证**：声音只做了频谱、起音和响度的测量，像不像、好不好听要玩家试听；手机上的帧时间没测；还没有打包新版本。
+
 ## 2026-12-30 两项过时的蓄力测试改成 SP 化魔规则
 
 - **原因**：v2.11 取消了蓄力，`treasure_smoke_test`（1 处）和 `jux_phantom_test`（2 处）还在断言能蓄力，一直失败。只改测试，游戏代码不变。

@@ -13,6 +13,16 @@ const Data = preload("res://data_registry.gd")
 @export_range(0.0, 0.15, 0.001, "suffix:s") var armored_stop_duration := 0.110
 @export_range(0.0, 0.15, 0.001, "suffix:s") var recovery_duration := 0.060
 @export_range(0.0, 1.0, 0.01) var recovery_initial_speed := 0.45
+@export_range(0.0, 0.4, 0.005, "suffix:s") var stop_limit := 0.20                       # 再重也不停更久
+@export_range(0.0, 0.4, 0.005, "suffix:s") var chain_window := 0.12                     # 刚停完这么快又打中：横扫一群怪，是同一刀
+@export_range(0.0, 1.0, 0.05) var chain_stop := 0.4                                     # 这种只停几成，不然一路卡过去
+@export_group("Hit Flash")
+@export_range(0.0, 0.2, 0.005, "suffix:s") var flash_hold := 0.05
+@export_range(0.0, 0.3, 0.005, "suffix:s") var flash_duration := 0.12
+@export_range(0.0, 8.0, 0.5, "suffix:px") var jolt_distance := 3.0                      # 定住时挨打的来回颤多远
+@export_group("Hit Mark")
+@export_range(0.0, 0.3, 0.005, "suffix:s") var mark_duration := 0.12
+@export_range(0.0, 80.0, 1.0, "suffix:px") var mark_length := 44.0
 @export_group("Performance")
 @export_range(1, 32, 1) var max_visible_impacts := 12
 @export_group("Knockback")
@@ -40,7 +50,12 @@ class Impact:
 	var blood_color: Color
 	var blood_dark_color: Color
 	var blood_drop_color: Color
-	var age := 0.0
+	var age := 0.0                                     # 顿帧时走得慢
+	var clock := 0.0                                   # 真实时间：闪白和颤动不跟着停
+	var hold := 0.0
+	var flash := 1.0
+	var mark := 1.0                                    # 刀痕、火花、血柱放大几倍
+	var mark_angle := 0.0
 
 	func _init(at: Vector2, heading: Vector2, mat: Dictionary) -> void:
 		position = at
@@ -55,6 +70,8 @@ class Impact:
 		blood_color = mat.get("blood_color", Color("#e3314c"))
 		blood_dark_color = mat.get("blood_dark_color", Color("#8c1631"))
 		blood_drop_color = mat.get("blood_drop_color", Color("#c62643"))
+		flash = float(mat.get("flash", 1.0))
+		mark_angle = heading.angle() + PI * 0.5 + randf_range(-0.65, 0.65)      # 每一刀斜得不一样
 
 # Fan angle, relative distance and width of each streak.
 const SPARK_RAYS := [Vector3(-0.31, 1.0, 2.5), Vector3(0.34, 0.66, 1.5),
@@ -78,8 +95,15 @@ var _sound_remaining := 0.0
 var _flesh_player := AudioStreamPlayer.new()
 var _metal_player := AudioStreamPlayer.new()
 var _sound_players: Dictionary = {}
+var _layer_players: Dictionary = {}                    # 重量、暴击、击杀的叠加声：materials.json 的 impact
+var _accent_remaining := 0.0
+var _since_stop := 1.0
+var debris := HitDebris.new()
+
+const HIT_BUS := &"Hit"
 
 func _ready() -> void:
+	_open_bus()
 	_flesh_player.stream = flesh_sound
 	_metal_player.stream = metal_sound
 	_register_player("flesh", _flesh_player)
@@ -99,6 +123,27 @@ func _ready() -> void:
 			var voice := AudioStreamPlayer.new()
 			voice.stream = stream
 			_register_player(key, voice)
+	for entry: Dictionary in Data.impact_tiers() + [Data.impact_extra("crit"), Data.impact_extra("kill")]:
+		var stream := _material_stream(entry)
+		if stream != null:
+			var voice := AudioStreamPlayer.new()
+			voice.stream = stream
+			voice.bus = HIT_BUS
+			voice.max_polyphony = 2
+			add_child(voice)
+			_layer_players[entry.id] = voice
+
+## 打击声走自己的总线：几层叠在一起会超过满幅，用限幅器压住，不削波
+func _open_bus() -> void:
+	if AudioServer.get_bus_index(HIT_BUS) >= 0:
+		return
+	AudioServer.add_bus()
+	var index := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(index, HIT_BUS)
+	AudioServer.set_bus_send(index, &"Master")
+	var limiter := AudioEffectHardLimiter.new()
+	limiter.ceiling_db = -1.0
+	AudioServer.add_bus_effect(index, limiter)
 
 ## 只有一个文件就直接用，有几个变体就每次随机换一个
 func _material_stream(mat: Dictionary) -> AudioStream:
@@ -115,7 +160,8 @@ func _material_stream(mat: Dictionary) -> AudioStream:
 
 func _register_player(key: String, voice: AudioStreamPlayer) -> void:
 	voice.volume_db = sound_volume
-	voice.max_polyphony = 2
+	voice.max_polyphony = 3
+	voice.bus = HIT_BUS
 	if voice.get_parent() != self:
 		add_child(voice)
 	_sound_players[key] = voice
@@ -123,43 +169,80 @@ func _register_player(key: String, voice: AudioStreamPlayer) -> void:
 func on_enemy_hit(target: RefCounted, position: Vector2, direction: Vector2, armored: bool) -> void:
 	on_material_hit(target, position, direction, "metal" if armored else "flesh")
 
+## weight 是这一下有多重，落在 materials.json 的 impact 哪一档，就按哪档放大材质自己的反馈
 func on_material_hit(target: RefCounted, position: Vector2, direction: Vector2,
-		material_id: String, apply_hit_stop := true) -> void:
+		material_id: String, apply_hit_stop := true, weight := 1.0, crit := false, killed := false) -> void:
 	var mat := Data.material(material_id)
-	var axis := direction if not direction.is_zero_approx() else Vector2.RIGHT
-	var armored := bool(mat.get("armored", false))
-	var configured_stop := float(mat.get("stop_duration", -1.0))
-	var hold := 0.0
-	if apply_hit_stop:
-		if material_id == "flesh":
-			hold = stop_duration
-		elif material_id == "metal":
-			hold = armored_stop_duration
-		elif configured_stop >= 0.0:
-			hold = configured_stop
-		else:
-			hold = armored_stop_duration if armored else stop_duration
-	var has_blood := bool(mat.get("blood", false))
-	var has_spark := bool(mat.get("spark", true))
-	if hold > 0.0 or (has_spark and spark_duration > 0.0) or (has_blood and blood_duration > 0.0):
-		_impacts[target] = Impact.new(position, axis, mat)
+	var tier := Data.impact_tier(weight)
+	var extras: Array[Dictionary] = []
+	if crit:
+		extras.append(Data.impact_extra("crit"))
+	if killed:
+		extras.append(Data.impact_extra("kill"))
+	var feel := {"shake": tier.shake, "debris": tier.debris, "mark": tier.mark}
+	for extra in extras:
+		for key: String in feel:
+			feel[key] *= extra[key]
+	var axis := direction.normalized() if not direction.is_zero_approx() else Vector2.RIGHT
+	var hold := _hold_of(mat, material_id, tier, extras) if apply_hit_stop else 0.0
+	var impact := Impact.new(position, axis, mat)
+	impact.hold = hold
+	impact.flash *= tier.flash
+	impact.mark = feel.mark
+	_impacts[target] = impact
+	debris.burst(position, axis, mat.debris, feel.debris)
 	if hold > 0.0:
 		_stop_remaining = maxf(_stop_remaining, hold)
 		_recovery_remaining = recovery_duration
-	if _shake_remaining <= 0.0:
-		_shake_remaining = shake_duration
-		_shake_total = shake_duration
-		_shake_oscillate = false
+	var kick: float = float(mat.get("shake_scale", 1.0)) * feel.shake
+	if _shake_remaining <= 0.0 or kick > _shake_scale * _shake_decay():      # 更猛的一下顶掉还没停的
+		_shake_oscillate = tier.shake >= 3.0                                  # 重击来回震，普通一刀只往前顶
+		_shake_total = shake_duration * (1.8 if _shake_oscillate else 1.0)
+		_shake_remaining = _shake_total
 		_shake_axis = axis
-		_shake_scale = float(mat.get("shake_scale", 1.0))
+		_shake_scale = kick
+	_play_hit(mat, tier, extras)
+
+func _hold_of(mat: Dictionary, material_id: String, tier: Dictionary, extras: Array[Dictionary]) -> float:
+	var armored := bool(mat.get("armored", false))
+	var hold := float(mat.get("stop_duration", -1.0))
+	if material_id == "flesh":
+		hold = stop_duration
+	elif material_id == "metal" or (hold < 0.0 and armored):
+		hold = armored_stop_duration
+	elif hold < 0.0:
+		hold = stop_duration
+	hold *= tier.stop
+	for extra in extras:
+		hold += extra.stop_add
+	if _stop_remaining <= 0.0 and _since_stop < chain_window:
+		hold *= chain_stop
+	return minf(hold, stop_limit)
+
+func _play_hit(mat: Dictionary, tier: Dictionary, extras: Array[Dictionary]) -> void:
 	if _sound_remaining <= 0.0:
 		var voice := _resolve_voice(mat)
 		if voice != null and voice.stream != null:
-			var pitch_min := float(mat.get("pitch_min", 1.0))
-			var pitch_max := float(mat.get("pitch_max", 1.0))
-			voice.pitch_scale = randf_range(pitch_min, pitch_max) if pitch_max > pitch_min else pitch_min
+			voice.pitch_scale = randf_range(float(mat.get("pitch_min", 1.0)), float(mat.get("pitch_max", 1.0))) * tier.pitch
+			voice.volume_db = sound_volume + tier.volume_db + randf_range(-1.2, 0.4)
+			for extra in extras:
+				voice.pitch_scale *= extra.pitch
+				voice.volume_db += extra.volume_db
 			voice.play()
+			_play_layer(tier, mat)
 			_sound_remaining = sound_interval
+	if _accent_remaining <= 0.0 and not extras.is_empty():      # 一刀砍死好几只只响一次
+		for extra in extras:
+			_play_layer(extra, mat)
+		_accent_remaining = 0.07
+
+func _play_layer(entry: Dictionary, mat: Dictionary) -> void:
+	var voice: AudioStreamPlayer = _layer_players.get(entry.id)
+	if voice == null or (entry.cut_only and not mat.get("cuttable", false)):      # 刀切进去的声音，石头铁甲切不动，不叠
+		return
+	voice.pitch_scale = randf_range(0.93, 1.07)
+	voice.volume_db = sound_volume + entry.layer_db + randf_range(-1.0, 0.5)
+	voice.play()
 
 func _resolve_voice(mat: Dictionary) -> AudioStreamPlayer:
 	for key in [str(mat.get("sound_key", "")), str(mat.get("fallback_sound_key", "")), "flesh"]:
@@ -183,19 +266,43 @@ func advance(dt: float) -> float:
 	_rumble_remaining = maxf(0.0, _rumble_remaining - dt)
 	_rumble_clock = fposmod(_rumble_clock + dt, 100.0)
 	_sound_remaining = maxf(0.0, _sound_remaining - dt)
+	_accent_remaining = maxf(0.0, _accent_remaining - dt)
+	_since_stop = dt - frozen_dt if frozen_dt > 0.0 else _since_stop + dt
+	debris.advance(dt - frozen_dt * 0.6)              # 定住时碎屑还在慢慢飞，看得清溅开的样子
 	for target: RefCounted in _impacts.keys():
 		var impact: Impact = _impacts[target]
 		# Sparks still move through the hold, then carry through the follow-through.
 		impact.age += dt - frozen_dt * 0.45
+		impact.clock += dt
 		var spark_life := spark_duration if impact.spark else 0.0
 		var blood_life := blood_duration if impact.blood else 0.0
-		var duration := maxf(spark_life, blood_life)
+		var duration := maxf(maxf(spark_life, blood_life), maxf(mark_duration, flash_duration))
 		if impact.age >= duration and _stop_remaining <= 0.0:
 			_impacts.erase(target)
 	return simulation_dt
 
 func holds_impact_target(target: RefCounted) -> bool:
 	return _stop_remaining > 0.0 and _impacts.has(target)
+
+func frozen() -> bool:
+	return _stop_remaining > 0.0
+
+## 这个目标现在该白到几成：先全白一小会儿，再退掉
+func flash_of(target: RefCounted) -> float:
+	var impact: Impact = _impacts.get(target)
+	return impact.flash * (1.0 - smoothstep(flash_hold, flash_duration, impact.clock)) if impact != null else 0.0
+
+## 定住时挨打的那个沿着刀的方向来回颤，越颤越小；只动画面，不动判定
+func jolt_of(target: RefCounted) -> Vector2:
+	var impact: Impact = _impacts.get(target)
+	if impact == null or impact.clock >= impact.hold or not frozen():
+		return Vector2.ZERO
+	var way := 1.0 if int(impact.clock * 30.0) % 2 == 0 else -1.0
+	return impact.direction * way * jolt_distance * sqrt(impact.mark) * (1.0 - 0.6 * impact.clock / impact.hold)
+
+## 地上的血迹：在任何角色之前画
+func draw_ground(canvas: Node2D) -> void:
+	debris.draw_ground(canvas)
 
 func draw_impacts(canvas: Node2D) -> void:
 	# 同屏多目标命中时只画最新的一批命中特效，防止手机端多边形绘制瞬间暴涨
@@ -205,7 +312,8 @@ func draw_impacts(canvas: Node2D) -> void:
 		var impact: Impact = pending[i]
 		var has_blood := impact.blood and blood_reach > 0.0 and impact.age < blood_duration
 		var has_spark := impact.spark and impact.spark_scale > 0.0 and spark_size > 0.0 and impact.age < spark_duration
-		if not has_blood and not has_spark:
+		var has_mark := impact.age < mark_duration
+		if not has_blood and not has_spark and not has_mark:
 			continue
 		if canvas.has_method("plant"):
 			canvas.plant(impact.position)
@@ -213,14 +321,39 @@ func draw_impacts(canvas: Node2D) -> void:
 			_draw_blood(canvas, impact)
 		if has_spark:
 			_draw_sparks(canvas, impact)
+		if has_mark:
+			_draw_mark(canvas, impact)
 		visible += 1
 		if visible >= max_visible_impacts:
 			break
+	debris.draw(canvas)
+
+## 刀咬进去的那一下：软的划一道长口子，硬的迸一个十字星
+func _draw_mark(canvas: Node2D, impact: Impact) -> void:
+	var progress := impact.age / mark_duration
+	var reach := mark_length * impact.mark * (0.6 + 0.4 * ease(progress, 0.3))
+	var width := 11.0 * impact.mark * pow(1.0 - progress, 1.4)
+	var center := impact.position + impact.direction * 6.0
+	var glow := impact.spark_color if impact.spark else impact.blood_color
+	var arms := [[impact.mark_angle, 1.0]] if not impact.armored else [[impact.mark_angle, 0.8], [impact.mark_angle + PI * 0.5, 0.45]]
+	for arm: Array in arms:
+		var along: Vector2 = Vector2.from_angle(arm[0]) * reach * arm[1]
+		_draw_needle(canvas, center, along, width, Color(glow, 0.75 * (1.0 - progress)))
+	for arm: Array in arms:
+		var along: Vector2 = Vector2.from_angle(arm[0]) * reach * arm[1]
+		_draw_needle(canvas, center, along * 0.86, width * 0.5, Color.WHITE)
+
+## 两头尖、中间粗的一道光
+func _draw_needle(canvas: Node2D, center: Vector2, along: Vector2, width: float, tint: Color) -> void:
+	if width < 0.6:
+		return
+	var side := along.normalized().orthogonal() * width * 0.5
+	canvas.draw_colored_polygon(PackedVector2Array([center - along, center + side, center + along, center - side]), tint)
 
 func _draw_sparks(canvas: Node2D, impact: Impact) -> void:
 	var progress := impact.age / spark_duration
 	var opacity := 1.0 - smoothstep(0.32, 1.0, progress)
-	var size := spark_size * impact.spark_scale
+	var size := spark_size * impact.spark_scale * impact.mark
 	for ray: Vector3 in SPARK_RAYS:
 		var axis := impact.direction.rotated(ray.x)
 		var distance := size * ray.y
@@ -235,7 +368,7 @@ func _draw_blood(canvas: Node2D, impact: Impact) -> void:
 	var fall := Vector2.DOWN * (6.0 * progress * progress)
 	for ray: Vector3 in BLOOD_RAYS:
 		var axis := impact.direction.rotated(ray.x)
-		var distance := blood_reach * ray.y
+		var distance := blood_reach * impact.mark * ray.y
 		var tip := impact.position + axis * distance * (0.45 + 0.85 * progress) + fall
 		var length := distance * lerpf(0.38, 0.12, progress)
 		var tail := tip - axis * length
@@ -287,6 +420,9 @@ func shake_offset() -> Vector2:
 
 func clear() -> void:
 	_impacts.clear()
+	debris.clear()
+	_since_stop = 1.0
+	_accent_remaining = 0.0
 	_stop_remaining = 0.0
 	_recovery_remaining = 0.0
 	_shake_remaining = 0.0
@@ -295,5 +431,5 @@ func clear() -> void:
 	_shake_scale = 1.0
 	_shake_oscillate = false
 	_sound_remaining = 0.0
-	for voice: AudioStreamPlayer in _sound_players.values():
+	for voice: AudioStreamPlayer in _sound_players.values() + _layer_players.values():
 		voice.stop()
