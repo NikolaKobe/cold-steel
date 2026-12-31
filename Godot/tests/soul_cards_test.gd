@@ -124,6 +124,11 @@ func _skill_numbers() -> void:
 	var quick: Dictionary = run.cards.deck[0].duplicate(true)
 	quick.small = ["hunt", "hunt", "hunt", "hunt", "hunt"]
 	_check(is_equal_approx(SoulCards.skill_of(quick).cooldown, base.cooldown * Data.card_rules().min_cooldown), "冷却有下限")
+	var crit_big: Dictionary = run.cards.deck[1].duplicate(true)
+	crit_big.small = ["crit", ""]
+	_check(is_equal_approx(float(SoulCards.skill_of(crit_big).crit), 0.08), "暴击小卡只给插着的那张大卡加技能暴击率")
+	_check(is_equal_approx(float(SoulCards.skill_of(run.cards.deck[0]).get("crit", 0.0)), 0.0), "暴击小卡不影响其他大卡")
+	_check(SoulCards.skill_text(SoulCards.skill_of(crit_big)).contains("暴击 +8%"), "技能文本显示小卡暴击率")
 
 
 func _skill_hits() -> void:
@@ -172,6 +177,15 @@ func _skill_hits() -> void:
 	_tick(run, 200)
 	_check(once > 0.0 and absf(5000.0 - front.hp - once * 1.4) < 0.5, "毒囊蛛三秒内再造成 40%")
 	_check(run.cards.venoms.is_empty(), "毒跳完就清掉")
+	run = _run([_big(1)])
+	run.player.crit = 0.0
+	var crit_skill: Dictionary = Data.big_card("reaper").skill.duplicate(true)
+	crit_skill["crit"] = 1.0
+	crit_skill["damage"] = 10.0
+	crit_skill["venom"] = 0.0
+	var crit_target = _enemy(run, "spider_basic", Vector2(60, 0))
+	run.cards._hurt(run, crit_target, crit_skill, 1.0, Vector2.ZERO, {})
+	_check(is_equal_approx(5000.0 - crit_target.hp, 10.0 * run._damage_multiplier() * run.player.crit_damage), "技能暴击率按暴击伤害结算")
 
 
 ## 起手要几帧，多给一帧

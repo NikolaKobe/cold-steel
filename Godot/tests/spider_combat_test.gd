@@ -198,7 +198,7 @@ func _test() -> void:
 func _budgets() -> void:
 	for floor_index in 3:
 		var span := Data.theme_spawn_budget(1, floor_index)
-		_check(span == [Vector2(8, 10), Vector2(12, 17), Vector2(18, 25)][floor_index], "第 %d 层名额范围不对 %s" % [floor_index + 1, span])
+		_check(span == [Vector2(4, 6), Vector2(12, 17), Vector2(18, 25)][floor_index], "第 %d 层名额范围不对 %s" % [floor_index + 1, span])
 		var near := []
 		var far := []
 		var most := 0

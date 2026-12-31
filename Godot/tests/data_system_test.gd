@@ -76,8 +76,17 @@ func _test() -> void:
 	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
 	_check(Data.materials().size() == 13, "Expected 13 materials in materials.json")
-	_check(Data.big_cards().size() == 2 and Data.affixes().size() >= Data.card_rules().affix_count and Data.small_cards().size() == 6,
-		"Expected 2 big cards, 6 small cards and enough affixes in cards.json")
+	_check(Data.big_cards().size() == 2 and Data.affixes().size() >= Data.card_rules().affix_count and Data.small_cards().size() == 7,
+		"Expected 2 big cards, 7 small cards and enough affixes in cards.json")
+	_check(str(Data.small_card("hunt").name) == "冷却" and str(Data.small_card("hunt").effect) == "冷却缩减 -15%"
+		and str(Data.small_card("hunt").art) == "res://assets/cards/small_cooldown.png"
+		and is_equal_approx(float(Data.small_card("hunt").modifiers[0].value), -0.15),
+		"Cooldown small card must use yesterday's cooldown card art and keep -15% cooldown")
+	_check(str(Data.small_card("crit").name) == "暴击" and str(Data.small_card("crit").effect) == "暴击率 +8%"
+		and str(Data.small_card("crit").art) == "res://assets/cards/small_crit.png"
+		and str(Data.small_card("crit").modifiers[0].stat) == "crit"
+		and is_equal_approx(float(Data.small_card("crit").modifiers[0].value), 0.08),
+		"Crit small card must use yesterday's crit card art and add +8% crit")
 	_check(Data.big_card_of("spider_reaper").id == "reaper" and Data.big_card_of("spider_basic").is_empty(), "Big cards are looked up by boss")
 	for card: Dictionary in Data.big_cards():
 		_check(card.skill.phantom.to > card.skill.phantom.from and card.skill.phantom.hit_at >= 0.0, "%s's skill phantom should play its boss's own move" % card.id)
@@ -862,8 +871,6 @@ func _test() -> void:
 	crash_src.player.branch = Run.BRANCH_DRAGON
 	crash_src.player.inventory.assign([0, 2])
 	crash_src.kills = 11
-	crash_src.combo = 4
-	crash_src.combo_time = 2.2
 	crash_src.time = 63.5
 	crash_src.ember_gained = 14
 	var cur_room: Dungeon.Room = crash_src.dungeon.rooms[crash_src.dungeon.index]
@@ -928,7 +935,7 @@ func _test() -> void:
 		and crash_dst.player.pos.distance_to(Vector2(312.5, 244.25)) < 0.01
 		and crash_dst.player.inventory == crash_src.player.inventory,
 		"Player position, stats, branch and inventory must restore exactly")
-	_check(crash_dst.kills == 11 and crash_dst.combo == 4 and crash_dst.ember_gained == 14
+	_check(crash_dst.kills == 11 and crash_dst.ember_gained == 14
 		and is_equal_approx(crash_dst.time, 63.5),
 		"Run counters and gained ember must restore exactly")
 	var dst_room: Dungeon.Room = crash_dst.dungeon.rooms[crash_dst.dungeon.index]

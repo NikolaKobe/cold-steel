@@ -245,7 +245,7 @@ func _test_hit_feedback(scene: Node2D) -> void:
 	var swing_progress := run.swing_progress()
 	var enemy_position := enemy.pos
 	var previous_shake := initial_shake
-	var frozen_steps := floori(0.090 / Run.DT)
+	var frozen_steps := floori(0.110 / Run.DT)
 	for i in frozen_steps:
 		scene._physics_process(Run.DT)
 		var offset: Vector2 = feedback.shake_offset()
@@ -256,10 +256,10 @@ func _test_hit_feedback(scene: Node2D) -> void:
 	_check(run.time == time and enemy.pos == enemy_position and run.swing_progress() == swing_progress,
 		"Hit stop must freeze combat and hold the cutting pose")
 	scene._physics_process(Run.DT)
-	var first_recovery_dt := Run.DT * (frozen_steps + 1) - 0.090
+	var first_recovery_dt := Run.DT * (frozen_steps + 1) - 0.110
 	_check(is_equal_approx(run.time - time, first_recovery_dt * 0.45
 		+ 0.55 * first_recovery_dt * first_recovery_dt / 0.120),
-		"Normal impact must hold for 90 ms and then resume at reduced speed")
+		"Normal impact must hold for 110 ms and then resume at reduced speed")
 	_check((enemy.pos - enemy_position).dot(aim) > 0.0, "Hit knockback must move away from the attacker")
 	for i in 18:
 		scene._physics_process(Run.DT)
@@ -272,15 +272,20 @@ func _test_hit_feedback(scene: Node2D) -> void:
 	_check(metal_impact != null and metal_impact.armored, "An armored hit must register a metal spark impact")
 	_check(feedback._metal_player.playing, "Armored hit must play the metal stream")
 	_check(guardian.knockback.length() < 48.0, "Armored targets must take reduced knockback")
-	_check(feedback.advance(0.109) == 0.0 and feedback.holds_impact_target(guardian),
-		"Armored hit must still be held at 109 ms")
-	_check(is_equal_approx(feedback.advance(0.061), 0.060 * (0.45 + 1.0) / 2.0)
-		and is_equal_approx(feedback.advance(Run.DT), Run.DT),
-		"Armored hit must hold for 110 ms and recover to full speed over 60 ms")
+	_check(feedback.advance(0.069) == 0.0 and feedback.holds_impact_target(guardian),
+		"Armored hit must still be held at 69 ms")
+	var guardian_release: float = feedback.advance(0.071)
+	_check(not feedback.frozen() and guardian_release > 0.0 and guardian_release < 0.071,
+		"Armored hit must release at 70 ms and recover at reduced speed")
+	_check(is_equal_approx(feedback.advance(Run.DT), Run.DT),
+		"Armored recovery must return to full speed")
+	feedback.advance(0.2)                                   # 走出连扫窗口，下一刀按完整顿帧算
 	var defeated := run.spawn_enemy(Run.EnemyType.CORPSE, Dungeon.CENTER + Vector2.RIGHT * 60.0)
 	run.damage_enemy(defeated, defeated.hp, Vector2.RIGHT * 96.0, false)
 	_check(defeated.hp <= 0.0 and feedback.holds_impact_target(defeated), "A lethal hit must hold the target pose")
-	feedback.advance(0.091)
+	feedback.advance(0.139)
+	_check(feedback.holds_impact_target(defeated), "A lethal flesh hit must still be held at 139 ms")
+	feedback.advance(0.002)
 	_check(not feedback.holds_impact_target(defeated), "The defeat effect must start as soon as the hold ends")
 
 func _test_combat() -> void:

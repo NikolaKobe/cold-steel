@@ -46,7 +46,8 @@ func _go() -> void:
 		for i in 3:
 			_check(now[i] > last[i], "Weight %.1f must feel heavier than the tier below (%s vs %s)" % [weight, now, last])
 		last = now
-	_check(is_equal_approx(strike.call(1.0)[0], fb.stop_duration), "A plain slash must keep the base hit stop")
+	var flesh_stop := float(Data.material("flesh").get("stop_duration", fb.stop_duration))
+	_check(is_equal_approx(strike.call(1.0)[0], flesh_stop), "A plain slash must keep the flesh hit stop")
 	_check(strike.call(1.0, false, true)[0] > strike.call(1.0)[0], "A kill must hold longer")
 	_check(strike.call(1.8, true, true)[0] <= fb.stop_limit, "Hit stop must stay under the limit")
 	for move: Dictionary in Data.moves() + Data.demon_moves():
@@ -67,8 +68,36 @@ func _go() -> void:
 			run.update_swing(Run.DT)
 			if fb._impacts.has(foe):
 				break
-		_check(fb._impacts.has(foe) and is_equal_approx(fb._impacts[foe].hold, fb.stop_duration * Data.impact_tier(Data.moves()[index].weight).stop),
+		_check(fb._impacts.has(foe) and is_equal_approx(fb._impacts[foe].hold, flesh_stop * Data.impact_tier(Data.moves()[index].weight).stop),
 			"Move %d must land with its own weight" % index)
+
+	# 材质性格：同重量下血肉最顿、震得最猛、颤动幅度最大且频率最低；硬物更短更脆
+	var flesh_target := RefCounted.new()
+	fb.clear()
+	fb.on_material_hit(flesh_target, Vector2.ZERO, Vector2.RIGHT, "flesh", true, 1.0)
+	var flesh_hold: float = fb._stop_remaining
+	var flesh_shake: float = fb._shake_scale
+	var flesh_shake_time: float = fb._shake_total
+	var flesh_amp: float = fb.jolt_of(flesh_target).length()
+	var flesh_hz: float = fb._impacts[flesh_target].jolt_hz
+	var metal_target := RefCounted.new()
+	fb.clear()
+	fb.on_material_hit(metal_target, Vector2.ZERO, Vector2.RIGHT, "metal", true, 1.0)
+	_check(flesh_hold > fb._stop_remaining * 1.4, "Flesh must hold noticeably longer than metal")
+	_check(flesh_shake > fb._shake_scale, "Flesh must shake harder than metal")
+	_check(flesh_shake_time > fb._shake_total, "Flesh shake must last longer than metal")
+	_check(flesh_amp > fb.jolt_of(metal_target).length(), "Flesh must jolt farther than metal")
+	_check(flesh_hz < fb._impacts[metal_target].jolt_hz, "Flesh jolt must be slower than metal")
+	_check(Data.material("flesh").stop_duration > Data.material("chitin").stop_duration
+		and Data.material("chitin").stop_duration > Data.material("metal").stop_duration
+		and Data.material("metal").stop_duration > Data.material("shield").stop_duration,
+		"Stop duration must fall from flesh to chitin to metal to shield")
+	fb.clear()
+	fb.on_material_hit(RefCounted.new(), Vector2.ZERO, Vector2.RIGHT, "metal", true, 1.6)
+	var heavy_metal: float = fb._stop_remaining
+	fb.clear()
+	fb.on_material_hit(RefCounted.new(), Vector2.ZERO, Vector2.RIGHT, "flesh", true, 1.0)
+	_check(heavy_metal <= fb._stop_remaining + 0.0001, "A heavy hit on metal must not hold longer than a light cut on flesh")
 
 	# 横扫一群：同一刀接连扫到的，后面几只只停一小下
 	fb.clear()

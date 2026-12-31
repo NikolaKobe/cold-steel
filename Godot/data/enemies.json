@@ -173,7 +173,7 @@
       "id": "spider_basic",
       "name": "猎杀幼蛛",
       "radius": 10.0,
-      "hp": 12,
+      "hp": 20,
       "speed": 92,
       "damage": 8.0,
       "xp": 2,

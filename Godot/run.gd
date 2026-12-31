@@ -999,8 +999,6 @@ var offers: Array[int] = []
 var selected := 0
 var branch_pick := 0
 var kills := 0
-var combo := 0
-var combo_time := 0.0
 var time := 0.0
 var hurt_slowdown := 0.0
 # 隐身烟雾特效计时（秒，从下砸瞬间开始；独立于角色动作，烟雾在动作结束后继续弥漫并淡出）
@@ -1073,8 +1071,6 @@ func to_crash_save_dict(mode_override := -1) -> Dictionary:
 		"selected": selected,
 		"branch_pick": branch_pick,
 		"kills": kills,
-		"combo": combo,
-		"combo_time": combo_time,
 		"time": time,
 		"hurt_slowdown": hurt_slowdown,
 		"knockback_scale": knockback_scale,
@@ -1184,8 +1180,6 @@ func restore_from_crash_save() -> bool:
 	selected = int(data.get("selected", 0))
 	branch_pick = int(data.get("branch_pick", 0))
 	kills = maxi(0, int(data.get("kills", 0)))
-	combo = maxi(0, int(data.get("combo", 0)))
-	combo_time = maxf(0.0, float(data.get("combo_time", 0.0)))
 	time = maxf(0.0, float(data.get("time", 0.0)))
 	hurt_slowdown = maxf(0.0, float(data.get("hurt_slowdown", 0.0)))
 	knockback_scale = maxf(0.0, float(data.get("knockback_scale", knockback_scale)))
@@ -1234,8 +1228,6 @@ func start(seed_value: int, start_theme := -1) -> void:
 	swing = Swing.new()
 	offers.clear()
 	kills = 0
-	combo = 0
-	combo_time = 0.0
 	time = 0.0
 	event_index = -1
 	event_pick = 0
@@ -1401,9 +1393,6 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		charge_held = false
 		treasure_pressed = false
 		skill_pressed = -1
-	combo_time = maxf(0.0, combo_time - dt)
-	if combo_time == 0.0:
-		combo = 0
 	if hurt_slowdown > 0.0:
 		hurt_slowdown -= dt
 		dt *= 0.28
@@ -1636,7 +1625,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 		Dungeon.Kind.START, Dungeon.Kind.FIGHT:
 			var cavern := _cavern()
 			for type in _pick_spawns(_spawn_budget(index)):
-				var spawned := spawn_enemy(type, _spawn_position(player.pos, 170.0))
+				var spawned := spawn_enemy(type, _spawn_position(player.pos, SPAWN_SAFE_DISTANCE, true))
 				spawned.asleep = not cavern.is_empty()
 		Dungeon.Kind.BOSS when room.lair:
 			# 母后只有占位，还没有战斗：进房就算清完，出口开着
@@ -1825,17 +1814,44 @@ func _boss_position(from: Vector2) -> Vector2:
 			best = candidate
 	return best
 
-func _spawn_position(avoid: Vector2, distance: float) -> Vector2:
-	for i in 120:
-		var candidate := _random_spot()
-		if _clear_spawn(candidate, avoid, distance):
-			return candidate
-	for y in range(2, dungeon.size.y - 2):
-		for x in range(2, dungeon.size.x - 2):
-			var candidate := Dungeon.ORIGIN + Vector2(x + 0.5, y + 0.5) * Dungeon.TILE_SIZE
-			if _clear_spawn(candidate, avoid, distance):
+## 进房第一波的刷怪安全距离与扇区分散：每个方向先最多 1 只，再放宽到 2 只
+const SPAWN_SAFE_DISTANCE := 230.0
+const SPAWN_SECTORS := 8
+const SPAWN_SECTOR_CAPS: Array[int] = [1, 2, 99]
+
+## 刷怪落点：spread 为真时按玩家周围 8 个扇区轮流放，避免同一个方向一次挤一堆把玩家围住；
+## 距离不够就逐级放宽扇区限制，仍找不到空位才退回逐格扫描与房间中心。
+func _spawn_position(avoid: Vector2, distance: float, spread := false) -> Vector2:
+	var caps: Array[int] = SPAWN_SECTOR_CAPS if spread else [99]
+	for cap: int in caps:
+		for i in 120:
+			var candidate := _random_spot()
+			if _clear_spawn(candidate, avoid, distance) and _spawn_sector_open(candidate, avoid, cap):
 				return candidate
+	for relax in 2:
+		var need := distance if relax == 0 else minf(distance, 170.0)
+		for y in range(2, dungeon.size.y - 2):
+			for x in range(2, dungeon.size.x - 2):
+				var candidate := Dungeon.ORIGIN + Vector2(x + 0.5, y + 0.5) * Dungeon.TILE_SIZE
+				if _clear_spawn(candidate, avoid, need):
+					return candidate
 	return dungeon.center()
+
+func _spawn_sector_open(candidate: Vector2, avoid: Vector2, cap: int) -> bool:
+	if cap >= 99:
+		return true
+	var sector := _spawn_sector_of(candidate - avoid)
+	var used := 0
+	for enemy in enemies:
+		if enemy.hp > 0.0 and _spawn_sector_of(enemy.pos - avoid) == sector:
+			used += 1
+			if used >= cap:
+				return false
+	return true
+
+## 把玩家周围 360° 均分成 8 个扇区（0 指向屏幕右方，逆时针或顺时针按角度排）
+func _spawn_sector_of(offset: Vector2) -> int:
+	return posmod(int(floor((offset.angle() + PI) / TAU * float(SPAWN_SECTORS))), SPAWN_SECTORS)
 
 func _clear_spawn(candidate: Vector2, avoid: Vector2, distance: float) -> bool:
 	if candidate.distance_to(avoid) < distance or dungeon.blocks_circle(candidate, 21.0):
@@ -2888,7 +2904,7 @@ func swing_progress() -> float:
 	return clampf(swing.elapsed / duration, 0.0, 1.0)
 
 func _damage_multiplier() -> float:
-	return player.damage * (1.0 + 0.04 * clampi(combo - 1, 0, 10))
+	return player.damage
 
 func _make_shot(position: Vector2, angle: float, speed: float, damage: float,
 		color: Color, life: float) -> Shot:
@@ -3492,8 +3508,6 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 		enemy_action.emit(Data.enemy_death_sound(death_mat), enemy.pos)
 	kills += 1
 	_sp_register_kill()
-	combo = mini(30, combo + 1)
-	combo_time = 3.5
 	if player.buff_time > 0.0:
 		player.rage_kills += 1
 	_gain_xp(def.xp)

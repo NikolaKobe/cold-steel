@@ -63,7 +63,7 @@ static func has_room(bigs: Array[Dictionary], card: String) -> bool:
 static func skill_of(big: Dictionary) -> Dictionary:
 	var rules := Data.card_rules()
 	var skill: Dictionary = Data.big_card(big.card).skill.duplicate()
-	var sum := {"damage": 0.0, "cooldown": 0.0, "area": 0.0, "venom": 0.0, "guard": 0.0, "echo": 0.0}
+	var sum := {"damage": 0.0, "cooldown": 0.0, "area": 0.0, "venom": 0.0, "guard": 0.0, "echo": 0.0, "crit": 0.0}
 	for id: String in big.get("small", []):
 		for mod: Dictionary in Data.small_card(id).get("modifiers", []):
 			sum[mod.stat] += mod.value
@@ -74,6 +74,7 @@ static func skill_of(big: Dictionary) -> Dictionary:
 	skill.venom = sum.venom
 	skill.guard = sum.guard
 	skill.echo = sum.echo
+	skill.crit = sum.crit
 	return skill
 
 
@@ -87,6 +88,8 @@ static func skill_text(skill: Dictionary) -> String:
 		parts.append("无敌 %.1f 秒" % skill.guard)
 	if skill.echo > 0.0:
 		parts.append("回响 %d%%" % roundi(skill.echo * 100.0))
+	if float(skill.get("crit", 0.0)) > 0.0:
+		parts.append("暴击 +%d%%" % roundi(float(skill.crit) * 100.0))
 	return " · ".join(parts)
 
 
@@ -273,7 +276,8 @@ func _finish(run, done: Dictionary) -> void:
 
 
 func _hurt(run, enemy, skill: Dictionary, share: float, push: Vector2, zone: Dictionary) -> void:
-	var crit: bool = rng.randf() < run.player.crit
+	var crit_chance: float = clampf(run.player.crit + float(skill.get("crit", 0.0)), 0.0, 1.0)
+	var crit: bool = rng.randf() < crit_chance
 	var damage: float = skill.damage * share * run._damage_multiplier() * (run.player.crit_damage if crit else 1.0)
 	run.damage_enemy(enemy, damage, push, crit, false, true, zone, HIT_WEIGHT * share)
 	if skill.venom > 0.0 and enemy.hp > 0.0 and not zone.get("stone", false):       # 毒渗不进石甲

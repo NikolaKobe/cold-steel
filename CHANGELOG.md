@@ -1,5 +1,40 @@
 # 开发记录
 
+## 2026-12-31 取消连击机制 + 猎杀幼蛛血量上调 + 暴击/冷却小卡接入 + 构建 v2.15（versionCode 116）
+
+- **取消连击机制**：`Godot/run.gd` 移除 `combo` / `combo_time` 状态、击杀叠层、3.5 秒倒计时与 +4% 伤害加成；`_damage_multiplier()` 改为只返回 `player.damage`，不再有击杀后的连击增伤。存档快照不再写入这两个字段，旧存档中的残留字段读取时忽略。`tests/data_system_test.gd` 的存档往返断言同步去掉连击计数。
+- **猎杀幼蛛血量上调**：`Godot/data/enemies.json` 的 `spider_basic.hp` 由 12 上调为 20（第一层深度 0，不触发每层 +38% 成长，实际进房 20 血）。
+- **暴击率与冷却缩减卡牌接入小卡牌**：
+  - 两张定稿卡图复制进 `Godot/assets/cards/`（`small_crit.png` / `small_cooldown.png`，1024×1536，已导入）。
+  - 原 `hunt` 冷却小卡改为「冷却」：`effect` 改为「冷却缩减 -15%」、`art` 指向 `res://assets/cards/small_cooldown.png`，冷却 -15% 数值不变。
+  - 新增 `crit`「暴击」小卡：售价 12，`effect`「暴击率 +8%」，`art` 指向 `res://assets/cards/small_crit.png`，修饰词 `crit +0.08`。小卡规则只强化插着的那张大卡：`soul_cards.gd` 的 `skill_of()` 汇总 `crit`，`_hurt()` 用 `player.crit + skill.crit` 判定该大卡技能暴击，`skill_text()` 显示「暴击 +8%」。
+  - `data_registry.gd` 的 `SMALL_CARD_STATS` 增加 `crit`；小卡条目支持可选 `name` 覆盖显示名（`hunt` 显示「冷却」、`crit` 显示「暴击」）；`data/README.md` 同步说明。小卡池从 6 张变为 7 张，商店与战斗房掉落按原随机逻辑自动包含。
+  - 测试：`tests/data_system_test.gd` 断言小卡 7 张、两张卡面路径/名称/效果；`tests/soul_cards_test.gd` 增加暴击小卡只作用于宿主大卡、技能文本显示、技能暴击按暴击伤害结算的断言。
+- **验证**（Godot 4.8）：`data_system_test`、`soul_cards_test`（911 项 0 失败）、`migration_smoke`、`hit_feel_test`、`spider_combat_test`、`spider_reaper_test`（166 项 0 失败）、`spider_colossus_test`（1418 项 0 失败）、`cavern_props_test`、`cavern_layout_test`、`town_ui_test`、`treasure_smoke_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`hp_scale_test`、`floor1_rules_test`、`attack_token_test`、`qi_collision_test` 均通过。
+- **版本与构建**：`export_presets.cfg` 升至 `version/code=116`、`version/name="2.15"`、Windows `2.15.0.0`。
+  - `apk/冷刃回廊.apk`：138,545,760 B，md5 `c3d44ac4f40e3d1bd40c956433617c26`，aapt2 确认 versionCode 116 / versionName 2.15，仅 arm64-v8a，已删除 `.idsig`，包内含两张小卡压缩纹理。
+  - `exe/冷刃回廊.exe`：252,035,912 B，md5 `7728e304b0584dd155e1f3f70046e5e3`，版本资源 2.15.0.0，需与同目录 `libspine_godot.windows.template_release.x86_64.dll`（1,728,000 B，md5 `65b966f1ba52782609fadaff546013f4`）一起使用。
+
+
+## 2026-12-31 打击感材质重排 + 并入怪物落点改版 + 构建 v2.14（versionCode 115）
+
+- **打击感材质性格**：按「血肉更顿、硬物更脆」重排 13 种材质。
+  - `Godot/combat_feedback.gd`：`_hold_of()` 统一读取材质自己的 `stop_duration`（原来 `flesh` / `metal` 被硬编码到全局 0.090 / 0.110，材质表调了不生效）；重调基础顿帧：血肉/死肉 0.110、甲壳 0.095、骸骨 0.085、木/轻甲/石 0.075、重甲 0.070、盾牌/晶体 0.060、陶器 0.055、蛛丝/灵体 0.050。招式重量档（0.6 / 1.0 / 1.2 / 1.55）、暴击 +20ms、击杀 +30ms、200ms 上限和 0.12s 连扫四成不变。大劈砍血肉 171ms，砍重甲 109ms（不大于月斩砍血肉 110ms）；盾牌格挡 60ms。
+  - 新增 `jolt_amp` / `jolt_hz` / `shake_time`：血肉 1.30 / 9Hz、死肉 1.30 / 8Hz、甲壳 1.00 / 13Hz、骸骨 0.85 / 18Hz、木 0.80 / 15Hz、重甲 0.55 / 28Hz、轻甲 0.65 / 24Hz、盾 0.60 / 22Hz、石 0.35 / 30Hz、晶体 0.70 / 30Hz、陶 0.55 / 22Hz、蛛丝 0.50 / 8Hz、灵体 0.40 / 6Hz；`jolt_of()` 从统一 15Hz 方波硬抖改为余弦衰减，只动画面不改判定。
+  - 震屏 `shake_scale` 血肉/死肉 1.0、甲壳/骸骨/石 0.85、轻甲 0.80、重甲 0.75、木 0.70、盾 0.65、晶体 0.60、陶 0.55、蛛丝/灵体 0.35；持续时间乘 `shake_time`（重甲 0.65、盾 0.60、石 0.80、灵体 0.45）。Boss 砸地等独立 `trigger_shake` 不变。
+  - `Godot/data_registry.gd` 材质加载白名单透传 `jolt_amp` / `jolt_hz` / `shake_time`，否则 JSON 字段不会进入运行时材质表。
+  - 测试：`tests/hit_feel_test.gd` 新增材质性格断言（同重量下血肉顿帧 > 重甲 1.4 倍、血肉震屏幅度/时长 > 重甲、血肉颤动幅度 > 重甲且频率更低、重击重甲不高于轻击血肉）；`tests/migration_smoke.gd` 旧的 90/110ms 期望改为 110/70ms，补上连扫窗口清零。
+- **并入怪物落点改版（上一对话的未提交改动）**：
+  - `Godot/data/dungeon.json`：第一层 `spawn_budget` 8–10 → 4–6，`spider_basic` 增加 `max: 5`；洞窟 `wake_distance` 330 → 260、`wake_group` 130 → 85。
+  - `Godot/run.gd`：进房首波刷怪改为 `_spawn_position(player.pos, SPAWN_SAFE_DISTANCE=230, true)`，新增 `SPAWN_SECTORS=8` 与 `SPAWN_SECTOR_CAPS=[1,2,99]`，绕玩家八扇区轮流放怪，逐级放宽后仍无空位才退回 170 距离逐格扫描；新增 `_spawn_sector_open()` / `_spawn_sector_of()`。
+  - `tests/spider_combat_test.gd` 第一层名额范围期望同步为 4–6。
+- **验证**（Godot 4.8）：`hit_feel_test`、`migration_smoke`、`data_system_test`、`spider_combat_test`（含名额与战斗）、`spider_reaper_test`（166 项）、`spider_colossus_test`（1418 项）、`soul_cards_test`、`treasure_smoke_test`、`jux_phantom_test`、`jux_blink_test`、`hp_scale_test`、`attack_token_test`、`floor1_rules_test`、`cavern_layout_test`、`cavern_props_test`、`qi_collision_test`、`demon_rage_pursuit_test`、`town_ui_test` 全部通过；6 组原速/4× 慢放对照预览已先行确认。
+- **版本**：`export_presets.cfg` 升至 `version/code=115`、`version/name="2.14"`、Windows `2.14.0.0`。
+- **构建产物**：
+  - `apk/冷刃回廊.apk`：138,479,800 B，md5 `a25277caa218eda83a49fec03326b6b8`，`--export-debug "Android"`，aapt2 确认 versionCode 115 / versionName 2.14，仅 arm64-v8a，已删 `.idsig`。
+  - `exe/冷刃回廊.exe`：251,959,824 B，md5 `971c465e844cb5a39cde5be09720b488`，`--export-release "Windows Desktop"`，版本资源 2.14.0.0，需与同目录 `libspine_godot.windows.template_release.x86_64.dll`（1,728,000 B，md5 `65b966f1ba52782609fadaff546013f4`）一起使用。
+
+
 ## 2026-12-31 商店道具更新（裂魂护腕/凝霜沙漏）+ 合并 GitHub 灵魂卡牌与打击感重做 + 构建 v2.13（versionCode 114）
 
 - **商店道具替换**：`Godot/data/items.json` 中 `long_bracer`「长臂护腕 · 攻击距离 +16%」改为 `crit_bracer`「裂魂护腕 · 暴击伤害 +30%」（价格 12）；`snow_boots`「踏雪靴 · 移速 +12%」改为 `frost_hourglass`「凝霜沙漏 · 主动技能冷却 -15%」（价格 10）。

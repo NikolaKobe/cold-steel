@@ -25,9 +25,9 @@
           "rooms": [6, 8], "grid": [5, 4], "reach": 0.65, "branch": 0.4, "loops": [0, 0],
           "specials": {"treasure": 1, "shop": 1, "rest": 1, "event": 1},
           "guard": "spider_reaper",
-          "spawn_budget": [8, 10],
+          "spawn_budget": [4, 6],
           "spawns": [
-            {"enemy": "spider_basic", "weight": 6},
+            {"enemy": "spider_basic", "weight": 6, "max": 5},
             {"enemy": "spider_venom", "weight": 2, "max": 3}
           ]
         },
@@ -58,8 +58,8 @@
       ],
       "cavern": {
         "_doc": "HD-2D 大房间，格局由种子生成（cavern_layout.gd）。width/height 为房间外框格数；floor 为地面格数范围（旧房间是 190 格，普通房 2～3 倍、Boss 房 3～4 倍）；clear 为房间中心不放挡路物的椭圆半径；mounds 为房间中部的岩丘数量；roomy 为要求大片空地连通，免得 Boss 卡在窄缝里；gap 为挡路物四周至少空几格（默认 2）；gardens 为苔藓花圃数量，garden_density 为每平方格半径长几株；cells_per_* 为平均多少格地面放一件，越小越密；nests 为母蛛的巢有几处（都在北边岩壁下，卵、茧、尸骨往这里聚），egg_nooks 为留几处岩壁根给小卵；damp 为岩壁多潮才成片长菌菇（-1～1，越小越多）；center 为按房间用途摆在中心附近的摆件 [种类, x, y]。wake_distance 为怪物察觉玩家的距离（像素）。",
-        "wake_distance": 330,
-        "wake_group": 130,
+        "wake_distance": 260,
+        "wake_group": 85,
         "egg_extra": [1, 3],
         "door_shift": 0.22,
         "shapes": {

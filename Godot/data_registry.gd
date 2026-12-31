@@ -1287,6 +1287,9 @@ static func _load_materials() -> void:
 			"armored": bool(raw.get("armored", false)),
 			"stop_duration": float(raw.get("stop_duration", -1.0)),
 			"shake_scale": float(raw.get("shake_scale", 1.0)),
+			"jolt_amp": float(raw.get("jolt_amp", 1.0)),
+			"jolt_hz": float(raw.get("jolt_hz", 15.0)),
+			"shake_time": float(raw.get("shake_time", 1.0)),
 			"spark": bool(raw.get("spark", true)),
 			"spark_scale": float(raw.get("spark_scale", 0.90)),
 			"spark_color": Color.from_string(str(raw.get("spark_color", "#f5a52a")), Color("#f5a52a")),
@@ -1464,7 +1467,7 @@ static func _load_meta() -> void:
 
 
 const AFFIX_STATS := ["damage", "crit", "attack_speed", "speed", "reach", "lifesteal", "rage_duration", "max_hp"]   ## run.gd 的 _apply_modifier 认得的
-const SMALL_CARD_STATS := ["damage", "cooldown", "area", "venom", "guard", "echo"]   ## soul_cards.gd 的 skill_of 认得的
+const SMALL_CARD_STATS := ["damage", "cooldown", "area", "venom", "guard", "echo", "crit"]   ## soul_cards.gd 的 skill_of 认得的
 
 static func _load_cards() -> void:
 	_affixes.clear()
@@ -1530,7 +1533,7 @@ static func _load_cards() -> void:
 			_errors.append("Small card '%s' references unknown enemy '%s'" % [id, enemy])
 			continue
 		var def: Dictionary = _enemies[_enemies_by_id[enemy]]
-		var entry := {"id": id, "enemy": enemy, "name": str(def.name), "glyph": str(raw.get("glyph", "")), "color_val": def.color_val,
+		var entry := {"id": id, "enemy": enemy, "name": str(raw.get("name", def.name)), "glyph": str(raw.get("glyph", "")), "color_val": def.color_val,
 			"effect": str(raw.get("effect", "")), "price": int(raw.get("price", 0)), "art": _card_art(id, raw),
 			"modifiers": _make_modifiers(raw.get("modifiers", []))}
 		_check_card(entry, _small_cards, SMALL_CARD_STATS)

@@ -56,7 +56,8 @@
     }
   ],
   "small": [
-    {"id": "hunt", "enemy": "spider_basic", "glyph": "猎", "effect": "技能冷却 -15%", "price": 14, "art": "", "modifiers": [{"stat": "cooldown", "value": -0.15}]},
+    {"id": "hunt", "name": "冷却", "enemy": "spider_basic", "glyph": "冷", "effect": "冷却缩减 -15%", "price": 14, "art": "res://assets/cards/small_cooldown.png", "modifiers": [{"stat": "cooldown", "value": -0.15}]},
+    {"id": "crit", "name": "暴击", "enemy": "spider_basic", "glyph": "暴", "effect": "暴击率 +8%", "price": 12, "art": "res://assets/cards/small_crit.png", "modifiers": [{"stat": "crit", "value": 0.08}]},
     {"id": "ember", "enemy": "spider_fire", "glyph": "火", "effect": "技能伤害 +25%", "price": 16, "art": "", "modifiers": [{"stat": "damage", "value": 0.25}]},
     {"id": "web", "enemy": "spider_silk", "glyph": "网", "effect": "技能范围 +20%", "price": 14, "art": "", "modifiers": [{"stat": "area", "value": 0.20}]},
     {"id": "venom", "enemy": "spider_venom", "glyph": "毒", "effect": "技能命中后 3 秒内再造成 40% 伤害", "price": 16, "art": "", "modifiers": [{"stat": "venom", "value": 0.40}]},

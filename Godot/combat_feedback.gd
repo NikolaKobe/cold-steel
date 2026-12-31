@@ -56,6 +56,9 @@ class Impact:
 	var flash := 1.0
 	var mark := 1.0                                    # 刀痕、火花、血柱放大几倍
 	var mark_angle := 0.0
+	var jolt_amp := 1.0                                # 受击颤动幅度倍率（材质性格）
+	var jolt_hz := 15.0                                # 受击颤动频率
+	var shake_time := 1.0                              # 震屏时长倍率
 
 	func _init(at: Vector2, heading: Vector2, mat: Dictionary) -> void:
 		position = at
@@ -72,6 +75,9 @@ class Impact:
 		blood_drop_color = mat.get("blood_drop_color", Color("#c62643"))
 		flash = float(mat.get("flash", 1.0))
 		mark_angle = heading.angle() + PI * 0.5 + randf_range(-0.65, 0.65)      # 每一刀斜得不一样
+		jolt_amp = float(mat.get("jolt_amp", 1.0))
+		jolt_hz = float(mat.get("jolt_hz", 15.0))
+		shake_time = float(mat.get("shake_time", 1.0))
 
 # Fan angle, relative distance and width of each streak.
 const SPARK_RAYS := [Vector3(-0.31, 1.0, 2.5), Vector3(0.34, 0.66, 1.5),
@@ -197,7 +203,7 @@ func on_material_hit(target: RefCounted, position: Vector2, direction: Vector2,
 	var kick: float = float(mat.get("shake_scale", 1.0)) * feel.shake
 	if _shake_remaining <= 0.0 or kick > _shake_scale * _shake_decay():      # 更猛的一下顶掉还没停的
 		_shake_oscillate = tier.shake >= 3.0                                  # 重击来回震，普通一刀只往前顶
-		_shake_total = shake_duration * (1.8 if _shake_oscillate else 1.0)
+		_shake_total = shake_duration * (1.8 if _shake_oscillate else 1.0) * float(mat.get("shake_time", 1.0))
 		_shake_remaining = _shake_total
 		_shake_axis = axis
 		_shake_scale = kick
@@ -206,12 +212,8 @@ func on_material_hit(target: RefCounted, position: Vector2, direction: Vector2,
 func _hold_of(mat: Dictionary, material_id: String, tier: Dictionary, extras: Array[Dictionary]) -> float:
 	var armored := bool(mat.get("armored", false))
 	var hold := float(mat.get("stop_duration", -1.0))
-	if material_id == "flesh":
-		hold = stop_duration
-	elif material_id == "metal" or (hold < 0.0 and armored):
-		hold = armored_stop_duration
-	elif hold < 0.0:
-		hold = stop_duration
+	if hold < 0.0:
+		hold = armored_stop_duration if armored else stop_duration
 	hold *= tier.stop
 	for extra in extras:
 		hold += extra.stop_add
@@ -297,8 +299,10 @@ func jolt_of(target: RefCounted) -> Vector2:
 	var impact: Impact = _impacts.get(target)
 	if impact == null or impact.clock >= impact.hold or not frozen():
 		return Vector2.ZERO
-	var way := 1.0 if int(impact.clock * 30.0) % 2 == 0 else -1.0
-	return impact.direction * way * jolt_distance * sqrt(impact.mark) * (1.0 - 0.6 * impact.clock / impact.hold)
+	var phase := clampf(impact.clock / maxf(impact.hold, 0.001), 0.0, 1.0)
+	var decay := 1.0 - 0.6 * phase
+	var wave := cos(TAU * impact.jolt_hz * impact.clock)
+	return impact.direction * (jolt_distance * impact.jolt_amp * sqrt(impact.mark) * decay * wave)
 
 ## 地上的血迹：在任何角色之前画
 func draw_ground(canvas: Node2D) -> void:
