@@ -1,6 +1,6 @@
 # Spine 运行库
 
-葬刀蛛（`Godot/spiders2d/reaper_troop.gd`）用官方的 spine-godot 播放骨骼动画。运行库不在仓库里，没装时项目照样能跑，只是这只 Boss 会画成普通多边形。
+负岳蛛和两张大卡的虚影用官方的 spine-godot 播放骨骼动画；葬刀蛛本体已改成逐帧像素图（`Godot/spiders2d/reaper_sprites.gd`），不需要它。运行库不在仓库里，没装时项目照样能跑，只是负岳蛛会画成普通多边形、大卡没有虚影。
 
 ## 安装
 

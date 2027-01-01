@@ -60,7 +60,7 @@ func _process(_d: float) -> void:
 	var run = field.run
 	for big: Dictionary in run.meta.deck_cards():      # 骨架要读一两秒，人还在镇上就先读，免得开局头一下没有虚影
 		if not DataRegistry.big_card(big.card).skill.phantom.is_empty():
-			ReaperTroop.preload_bones(DataRegistry.big_card(big.card).boss)
+			ReaperTroop.preload_bones(DataRegistry.big_card(big.card).boss, true)
 	if not field.visible or run.dungeon.rooms.is_empty():
 		return
 	var dt := clampf(run.time - _clock, 0.0, 0.1) if _clock >= 0.0 else 0.0   # 顿帧和暂停时画面跟着停
@@ -98,7 +98,7 @@ func _sync(run) -> void:
 		var scale: float = def.skill.phantom.scale * run.cards.skill_of(big).radius / def.skill.radius
 		if _rigs.has(big.card) and is_equal_approx(_rigs[big.card].scale, scale):
 			continue
-		ReaperTroop.preload_bones(def.boss)
+		ReaperTroop.preload_bones(def.boss, true)
 		var spec: Dictionary = DataRegistry.enemy_by_id(def.boss).reaper
 		var bones: Dictionary = ReaperTroop.bones_of(spec.bones)
 		if not bones.is_empty():

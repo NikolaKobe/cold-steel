@@ -900,12 +900,15 @@ static func _make_colossus(id: String, raw: Dictionary) -> Dictionary:
 
 
 static func _make_reaper(id: String, raw: Dictionary) -> Dictionary:
-	var out := {"moves": "spider_boss.json", "bones": REAPER_BONES, "atlas": REAPER_BONES + "spider_boss.atlas", "span": [-104.0, -92.0, 208.0, 138.0], "scale": 3.4, "dot": 2.0, "hurt_radius": 44.0, "depth": 0.46, "near": 100.0, "rage_at": 0.5, "rage_pace": 1.0, "rage_cooldown": 1.0, "ailment": "", "heavy_stab": 1.0,
+	var out := {"moves": "spider_boss.json", "sprites": "", "bones": REAPER_BONES, "atlas": REAPER_BONES + "spider_boss.atlas", "span": [-104.0, -92.0, 208.0, 138.0], "scale": 3.4, "dot": 2.0, "hurt_radius": 44.0, "depth": 0.46, "near": 100.0, "rage_at": 0.5, "rage_pace": 1.0, "rage_cooldown": 1.0, "ailment": "", "heavy_stab": 1.0,
 		"sidestep": 100.0, "leap_short": 60.0, "leap_most": 400.0, "warn": "#ffffff", "hot": "#ff0000", "sounds": {}}
 	out.merge(raw, true)
 	out.warn = Color(str(out.warn))
 	out.hot = Color(str(out.hot))
 	out.span = Rect2(out.span[0], out.span[1], out.span[2], out.span[3])
+	out["poses"] = out.sprites if out.sprites != "" else out.bones      # 影子和受击判定读哪套关节：跟着画面走
+	if out.sprites != "" and not (FileAccess.file_exists(out.sprites + "frames.bin") and FileAccess.file_exists(out.sprites + "shade.json")):
+		_errors.append("Enemy '%s' reaper sprites missing in '%s'" % [id, out.sprites])
 	out.attacks = []
 	out.hitzones = []
 	var wave: Dictionary = raw.get("slam_wave", {})
