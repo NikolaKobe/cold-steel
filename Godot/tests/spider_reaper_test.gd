@@ -185,6 +185,7 @@ func _go() -> void:
 	_guards_first_floor()
 	_hitzones()
 	_slam_wave()
+	_landings()
 	print("葬刀蛛规则：%d 项，失败 %d" % [checks, failed])
 	quit(1 if failed else 0)
 
@@ -203,10 +204,10 @@ func _hitzones() -> void:
 	_check(by_id.has("abdomen") and is_equal_approx(float(by_id.abdomen.multiplier), 1.3) and by_id.abdomen.material == "flesh", "腹部配置不对")
 	# 挥砍四部位：朝东 idle 时直接取 shade.json 的关节位置校验
 	var s := float(spec.scale)
-	var arm_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(35.1, 18.9) * s, spec)
-	var leg_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(-5.0, 27.5) * s, spec)
-	var head_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(5.0, 0.0) * s, spec)
-	var abd_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(-10.1, 0.8) * s, spec)
+	var arm_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(28.8, 4.6) * s, spec)
+	var leg_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(-19.5, 31.0) * s, spec)
+	var head_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(12.1, 0.7) * s, spec)
+	var abd_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(-16.1, 1.3) * s, spec)
 	var hz_arm := ReaperAi.hit_in_arc(boss, arm_pt + Vector2(35, 0), PI, 60.0, deg_to_rad(50.0))
 	var hz_leg := ReaperAi.hit_in_arc(boss, leg_pt + Vector2(0, 35), -PI * 0.5, 60.0, deg_to_rad(50.0))
 	var hz_head := ReaperAi.hit_in_arc(boss, head_pt + Vector2(20, 0), PI, 35.0, deg_to_rad(45.0))
@@ -233,6 +234,35 @@ func _hitzones() -> void:
 		run.damage_enemy(boss, 100.0, Vector2.RIGHT, false, false, true, item[0])
 		_check(is_equal_approx(before - boss.hp, 100.0 * float(item[1])), "%s 倍率伤害应为 %.1f，实际 %.2f" % [item[0].id, 100.0 * float(item[1]), before - boss.hp])
 		_check(got_mats == [item[2]], "%s 材质信号应为 %s，实际 %s" % [item[0].id, item[2], str(got_mats)])
+
+
+## 逐帧图的目录：每帧都解得开，落脚和规则里的落地时刻对得上，关节和图一样多
+func _landings() -> void:
+	var spec: Dictionary = Data.enemy_by_id("spider_reaper").reaper
+	var book := ReaperSprites.book_of(spec.sprites)
+	var meta: Dictionary = book.meta
+	var moves: Dictionary = Data.boss_shade(spec.poses).moves
+	for act: String in Data.spider_boss().moves:
+		var root := act.trim_prefix("p2_")
+		_check(meta.frames.has(root) and meta.frames[root].size() == 8 and moves.has(act), "%s 缺图或缺关节" % act)
+		for view in 8:
+			_check(meta.frames[root][view].size() == moves[root].size(), "%s 朝向 %d 图 %d 张、关节 %d 帧" % [act, view, meta.frames[root][view].size(), moves[root].size()])
+		if act == root:
+			for view in 8:
+				var bad := 0
+				for row: Array in meta.frames[root][view]:
+					var raw: PackedByteArray = book.bytes.slice(int(row[4]), int(row[4]) + int(row[5])).decompress(int(row[2]) * int(row[3]), FileAccess.COMPRESSION_DEFLATE)
+					if raw.size() != int(row[2]) * int(row[3]): bad += 1
+				_check(bad == 0, "%s 朝向 %d 有 %d 帧解不开" % [root, view, bad])
+	for view in 8:
+		var legs := {}
+		for step: Array in meta.steps.walk[view]: legs[int(step[1])] = true
+		_check(meta.steps.walk[view].size() == 6 and legs.size() == 6, "走路一圈六只脚应各落一次，朝向 %d" % view)
+	for act: String in ["leap_scissor", "p2_leap_scissor"]:
+		var land := ReaperAi.time_of(act, "land")
+		var at := ReaperSprites.frame_at(spec.sprites, act, land)
+		var down: Array = meta.steps.leap_scissor.filter(func(step: Array) -> bool: return int(step[0]) == at.frame)
+		_check(down.size() == 6, "%s 落地那一刻应六只脚同时踩实，实际 %d 只" % [act, down.size()])
 
 
 ## 正常流程里它守在蛛巢第 1 层的下层之门：那间只有它，打死才开门；第 2、3 层没有

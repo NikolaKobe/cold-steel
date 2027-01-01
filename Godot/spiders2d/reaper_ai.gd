@@ -304,7 +304,7 @@ static func has_hitzones(enemy) -> bool:
 static func _pose_frame(enemy) -> Array:
 	if enemy.ai == "colossus" and ColossusAi.buried(enemy):        # 在地下：哪种刀都碰不到
 		return []
-	var shade := DataRegistry.boss_shade(spec_of(enemy).bones)
+	var shade := DataRegistry.boss_shade(spec_of(enemy).poses)
 	var moves: Dictionary = shade.get("moves", {})
 	if moves.is_empty():
 		return []

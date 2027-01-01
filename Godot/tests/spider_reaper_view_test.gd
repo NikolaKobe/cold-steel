@@ -1,5 +1,5 @@
 extends SceneTree
-## 葬刀蛛画面的衔接测试，要开窗口、要 Spine 运行库。
+## 葬刀蛛画面（逐帧图）的衔接测试，要开窗口，不需要 Spine 运行库。
 ## Godot --path Godot --resolution 960x600 --fixed-fps 60 --script res://tests/spider_reaper_view_test.gd [-- --shots=目录]
 
 const Main = preload("res://Main.tscn")
@@ -34,15 +34,15 @@ func _frame(tag := "") -> void:
 	await process_frame
 	if shots != "" and tag != "":
 		await RenderingServer.frame_post_draw
-		show.outer.get_texture().get_image().save_png("%s/%s.png" % [shots, tag])
+		show.canvas.get_texture().get_image().save_png("%s/%s.png" % [shots, tag])
 
 
 func _go() -> void:
 	preload("res://tests/test_saves.gd").isolate("spider_reaper_view_test")
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="): shots = arg.trim_prefix("--shots=")
-	if not ReaperTroop.supported():
-		push_error("Use the desktop renderer with the Spine runtime")
+	if DisplayServer.get_name() == "headless":
+		push_error("Use the desktop renderer")
 		quit(1)
 		return
 	var game := Main.instantiate()
@@ -67,7 +67,7 @@ func _go() -> void:
 			show = troop._shows[boss]
 	for i in 20:
 		await _frame()
-	_check(show != null, "骨架没显示出来")
+	_check(show != null, "画面没显示出来")
 	if show == null:
 		quit(1)
 		return
@@ -83,8 +83,7 @@ func _go() -> void:
 			if show.facing != seen[-1]:
 				_check(absi(posmod(show.facing - seen[-1] + 4, 8) - 4) == 1, "转身跳了格：%d → %d" % [seen[-1], show.facing])
 				seen.append(show.facing)
-			var visible: Array = show.sprites.values().filter(func(s): return s.visible)
-			_check(visible.size() == 1, "同时显示了 %d 副骨架" % visible.size())
+			_check(show.skin.facing == show.facing and show.skin._picture.texture.get_width() > 40, "画面朝向和转身不一致")
 			if show.facing == goal and act != "":
 				_check(boss.act_age < 0.4, "转到位太晚")
 		_check(seen.size() == 5 and seen[-1] == goal, "转 180° 应经过 5 个朝向，实际 %s" % str(seen))
@@ -94,28 +93,33 @@ func _go() -> void:
 		await _frame()
 	boss.hurt = 0.22
 	var peak := 0.0
-	var bulge := 0.0
-	var body: Object = show.sprites[show.view]
-	var rest: float = body.call("get_global_bone_transform", "belly_tail").origin.x - body.call("get_global_bone_transform", "abdomen").origin.x
 	for i in 60:
 		await _frame()
 		peak = maxf(peak, absf(show.lean.x))
-		bulge = maxf(bulge, absf(body.call("get_global_bone_transform", "belly_tail").origin.x - body.call("get_global_bone_transform", "abdomen").origin.x - rest))
 	_check(peak > 0.02 and peak <= ReaperTroop.LEAN + 0.001, "挨打晃动幅度 %.3f" % peak)
 	_check(absf(show.lean.x) < 0.006 and absf(show.lean.y) < 0.006, "一秒后还没停稳 %s" % show.lean)
-	_check(bulge > 3.0 and bulge < 14.0, "挨打时肚子偏了 %.1f 像素" % bulge)
-	for i in 60:                                       # 晃动不能越积越多
-		await _frame()
-	var after: float = body.call("get_global_bone_transform", "belly_tail").origin.x - body.call("get_global_bone_transform", "abdomen").origin.x
-	_check(absf(after - rest) < 1.5, "肚子没有回到原位，差 %.1f 像素" % (after - rest))
-	# 每一招都从头播到尾：没有坏姿势
+	# 每一招都从头播到尾：换得到图、跃斩和砸地有震波、每只脚落地有尘土
 	for act: String in Data.spider_boss().moves:
+		if act.ends_with("walk") or act.ends_with("idle") or act.ends_with("death"):
+			continue
+		boss.act = ""
+		for i in 90:
+			await _frame()
 		boss.act = act
 		boss.act_age = 0.0
-		for i in 20:
-			boss.act_age = Data.spider_boss().moves[act].seconds * i / 20.0
+		var slams := 0
+		var puffs := 0
+		var known := {}
+		while boss.act_age < Data.spider_boss().moves[act].seconds:
 			await _frame()
-		var where: Transform2D = show.sprites[show.view].call("get_global_bone_transform", "body")
-		_check(where.origin.is_finite(), "%s 姿势无效" % act)
-	print("葬刀蛛画面：失败 %d，挨打最大晃动 %.3f，肚子偏 %.1f 像素" % [failed, peak, bulge])
+			for b: Dictionary in troop._bursts:
+				if not known.has(b.get_or_add("tag", randi())):
+					known[b.tag] = true
+					slams += int(b.fx == ReaperTroop.SLAM_FX)
+					puffs += int(b.fx == ReaperTroop.STEP_FX)
+		var names: Array = Data.spider_boss().moves[act].events.map(func(e): return e.name)
+		_check(slams == int(names.has("land")) + int(names.has("slam")), "%s 震波放了 %d 次" % [act, slams])
+		_check(puffs >= show.skin.book.meta.steps[act.trim_prefix("p2_")].size(), "%s 尘土只有 %d 团" % [act, puffs])
+		print(act, " 震波 ", slams, " 尘土 ", puffs)
+	print("葬刀蛛画面：失败 %d，挨打最大晃动 %.3f" % [failed, peak])
 	quit(1 if failed else 0)

@@ -445,6 +445,7 @@
       "spawn_cost": 8.0,
       "death_time": 3.6,
       "reaper": {
+        "sprites": "res://spiders2d/reaper_px/",
         "scale": 5.1,
         "dot": 1.0,
         "hurt_radius": 66,

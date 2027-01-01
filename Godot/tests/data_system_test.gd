@@ -597,7 +597,7 @@ func _test() -> void:
 	var reaper := main_run.spawn_enemy(Run.EnemyType.SPIDER_REAPER, Dungeon.CENTER + Vector2(120, 0))
 	reaper.charge_angle = 0.0
 	var r_spec := ReaperAi.spec_of(reaper)
-	var leg_world: Vector2 = reaper.pos + ReaperAi.to_map(Vector2(-5.0, 27.5) * float(r_spec.scale), r_spec)
+	var leg_world: Vector2 = reaper.pos + ReaperAi.to_map(Vector2(-19.5, 31.0) * float(r_spec.scale), r_spec)
 	var leg_hz := ReaperAi.hit_in_arc(reaper, leg_world + Vector2(0, 35), -PI * 0.5, 60.0, deg_to_rad(50.0))
 	var r_hp_before := reaper.hp
 	main_run.damage_enemy(reaper, 20.0, Vector2.UP * 80.0, false, false, true, leg_hz)
@@ -608,13 +608,13 @@ func _test() -> void:
 	_check(fb._metal_player.playing, "Reaper leg hit must play metal hit sound")
 	_check(not bool(Data.material("flesh").spark) and not bool(Data.material("dead_flesh").spark),
 		"All flesh materials must disable sparks")
-	var abd_world: Vector2 = reaper.pos + ReaperAi.to_map(Vector2(-10.1, 0.8) * float(r_spec.scale), r_spec)
+	var abd_world: Vector2 = reaper.pos + ReaperAi.to_map(Vector2(-16.1, 1.3) * float(r_spec.scale), r_spec)
 	var abd_hz := ReaperAi.hit_in_arc(reaper, abd_world + Vector2(-45, 0), 0.0, 60.0, deg_to_rad(50.0))
 	main_run.damage_enemy(reaper, 10.0, Vector2.RIGHT * 80.0, false, false, true, abd_hz)
 	var abd_impact = fb._impacts.get(reaper)
 	_check(abd_hz.get("id", "") == "abdomen" and abd_impact != null and abd_impact.material_id == "flesh" and abd_impact.blood and not abd_impact.spark,
 		"Reaper abdomen hit must emit blood-only flesh impact")
-	var head_world: Vector2 = reaper.pos + ReaperAi.to_map(Vector2(5.0, 0.0) * float(r_spec.scale), r_spec)
+	var head_world: Vector2 = reaper.pos + ReaperAi.to_map(Vector2(12.1, 0.7) * float(r_spec.scale), r_spec)
 	var head_hz := ReaperAi.hit_in_arc(reaper, head_world + Vector2(20, 0), PI, 35.0, deg_to_rad(45.0))
 	main_run.damage_enemy(reaper, 10.0, Vector2.LEFT * 80.0, false, false, true, head_hz)
 	var head_impact = fb._impacts.get(reaper)

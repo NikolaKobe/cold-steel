@@ -1,6 +1,6 @@
 class_name ReaperTroop
 extends Node2D
-## 骨架 Boss（葬刀蛛、负岳蛛）的画面：八个朝向各一副 Spine 骨架，画进离屏画布，再由 battlefield 按前后顺序贴出来。只读 run 的状态，不改玩法。
+## 大型 Boss（葬刀蛛、负岳蛛）的画面。葬刀蛛播逐帧像素图（reaper_sprites.gd，enemies.json 里写了 sprites 的都走这条）；负岳蛛用骨架：八个朝向各一副 Spine 骨架，画进离屏画布，再由 battlefield 按前后顺序贴出来。只读 run 的状态，不改玩法。
 ## 和蜘蛛小怪同一套真像素：画布 1 点就是成品 1 点（游戏里 2 个单位），部件已锁色板、描好墨边，取最近点、不混色，贴的时候对齐屏幕像素。
 ## 骨架要靠官方 spine-godot 扩展（Godot/bin/，不进仓库，装法见 docs/spine-runtime.md）。没装时 ready_for() 返回 false，battlefield 画回普通多边形。
 
@@ -27,6 +27,9 @@ const BELLY_HIT := 620.0                               # 挨一刀推多快
 const MANUAL := 2                                      # SpineConstant.UpdateMode_Manual
 const FADE := 0.7                                      # 尸体最后这么久淡出
 const STEP_FX := "heavy_landing"                       # 单只步足落地轻震
+const LAND_SPREAD := 13.0                              # 跳跃、砸地时每只脚 / 刀尖往两边各多炸一团，隔多少格、晚多久。不放大，像素才和别处一样细
+const LAND_LATE := 0.05
+const SHADE_ROOM := 150                                # 逐帧图的影子画布四周多留多少格：跳到最高时影子甩得很远
 const SLAM_FX := "ground_slam"                         # 跃斩落地与重砸震地
 const STEP_AIR_Z := 0.45                               # 脚尖离地超过该高度（骨架单位）视为抬起
 
@@ -70,6 +73,10 @@ class Show:
 	var lean := Vector2.ZERO                           # x 左右歪多少，y 压扁多少
 	var lean_speed := Vector2.ZERO
 	var belly := {}                                    # 质点骨头 → [偏移, 速度]，y 朝上
+	var cast_at := Vector2.ZERO                        # 脚下中心在影子画布的哪个点
+	var dot := 1.0                                     # 画布 1 点贴到游戏里是几个单位
+	var skin: ReaperSprites                            # 逐帧图；为空就是用骨架
+	var frame := -1
 	var leg_air := [false, false, false, false, false, false]   # 六条步足上一拍是否悬空，落地瞬间在脚尖处播轻震
 
 
@@ -105,13 +112,22 @@ func _exit_tree() -> void:
 	_loaders.clear()
 
 
+static func sprited(spec: Dictionary) -> bool:
+	return spec.sprites != ""
+
+
 static func supported() -> bool:
 	return ClassDB.class_exists("SpineSprite") and DisplayServer.get_name() != "headless"
 
 
-## 八副骨架约 0.7 秒才解析完，放到线程里，进房间不卡
-static func preload_bones(id := "spider_reaper") -> void:
+## 八副骨架约 0.7 秒才解析完，放到线程里，进房间不卡。有逐帧图的只备图；spine 为真时一定读骨架（大卡虚影还在用）
+static func preload_bones(id := "spider_reaper", spine := false) -> void:
 	var spec: Dictionary = DataRegistry.enemy_by_id(id).reaper
+	if sprited(spec) and not spine:
+		if DisplayServer.get_name() != "headless":
+			ReaperSprites.book_of(spec.sprites)
+			DataRegistry.boss_shade(spec.poses)
+		return
 	var dir: String = spec.bones
 	if not supported() or _bones.has(dir) or _loaders.has(dir):
 		return
@@ -227,7 +243,8 @@ func _process(_d: float) -> void:
 		if ReaperAi.rigged(enemy):
 			seen[enemy] = true
 			preload_bones(enemy.id)
-			if not _bones.get(ReaperAi.spec_of(enemy).bones, {}).is_empty():
+			var spec := ReaperAi.spec_of(enemy)
+			if (DisplayServer.get_name() != "headless" and not ReaperSprites.book_of(spec.sprites).is_empty()) if sprited(spec) else not _bones.get(spec.bones, {}).is_empty():
 				if not _shows.has(enemy):
 					_shows[enemy] = _open(ReaperAi.spec_of(enemy), enemy)
 				_follow(enemy, _shows[enemy], dt)
@@ -243,8 +260,14 @@ func _process(_d: float) -> void:
 func _open(spec: Dictionary, enemy) -> Show:
 	var show := Show.new()
 	show.enemy = enemy
+	show.dot = spec.dot
 	var dot: float = spec.scale / spec.dot
 	var span: Rect2 = spec.span
+	if sprited(spec):
+		var meta: Dictionary = ReaperSprites.book_of(spec.sprites).meta
+		show.dot = meta.dot
+		dot = spec.scale / show.dot
+		span = Rect2(-meta.anchor[0] / dot, -meta.anchor[1] / dot, meta.size[0] / dot, meta.size[1] / dot)
 	for view: SubViewport in [show.canvas, show.ground]:
 		view.size = Vector2i((span.size * dot).ceil())
 		view.transparent_bg = true
@@ -252,8 +275,18 @@ func _open(spec: Dictionary, enemy) -> Show:
 		view.render_target_update_mode = SubViewport.UPDATE_ONCE
 		add_child(view)
 	show.anchor = (-span.position * dot).round()
+	show.cast_at = show.anchor
 	show.shade.dot = dot
 	show.ground.add_child(show.shade)
+	show.pos = enemy.pos
+	if sprited(spec):
+		show.ground.size += Vector2i.ONE * SHADE_ROOM * 2
+		show.cast_at += Vector2.ONE * SHADE_ROOM
+		show.skin = ReaperSprites.new()
+		show.skin.setup(spec.sprites, func(act: String, time: float, facing: int) -> Array: return _joints(spec, act, time, facing))
+		show.skin.position = show.anchor
+		show.canvas.add_child(show.skin)
+		return show
 	var hard := ShaderMaterial.new()
 	hard.shader = preload("res://spiders2d/colossus_pixel.gdshader") if enemy.ai == "colossus" else preload("res://spiders2d/reaper_pixel.gdshader")
 	for view: String in VIEWS:
@@ -268,13 +301,15 @@ func _open(spec: Dictionary, enemy) -> Show:
 		sprite.connect("before_world_transforms_change", _jiggle.bind(show))
 		show.canvas.add_child(sprite)
 		show.sprites[view] = sprite
-	show.pos = enemy.pos
 	return show
 
 
 ## 这一刻的三维关节；换动作的过渡里和上一个动作的姿势掺着算
-func _joints(spec: Dictionary, act: String, time: float) -> Array:
-	var shades := DataRegistry.boss_shade(spec.bones)
+func _joints(spec: Dictionary, act: String, time: float, facing := 0) -> Array:
+	var shades := DataRegistry.boss_shade(spec.poses)
+	if sprited(spec):                                  # 和画面取同一帧。走路的步幅按朝向补过透视，每个朝向一套
+		var now := ReaperSprites.frame_at(spec.sprites, act, time)
+		return shades.moves["walk_%d" % facing if now.act == "walk" else now.act][now.frame]
 	var frames: Array = shades.moves[act]
 	var at := roundi(time * float(shades.fps))
 	return frames[posmod(at, frames.size()) if ReaperAi.move_of(act, spec).loop else clampi(at, 0, frames.size() - 1)]
@@ -282,13 +317,13 @@ func _joints(spec: Dictionary, act: String, time: float) -> Array:
 
 func _cast(show: Show, act: String, time: float) -> void:
 	var spec := ReaperAi.spec_of(show.enemy)
-	var now := _joints(spec, act, time)
-	var before := _joints(spec, show.from_act, show.from_time) if show.from_act != "" and show.mix_age < show.mix else now
+	var now := _joints(spec, act, time, show.facing)
+	var before := _joints(spec, show.from_act, show.from_time, show.facing) if show.from_act != "" and show.mix_age < show.mix else now
 	var part := clampf(show.mix_age / maxf(show.mix, 0.001), 0.0, 1.0)
 	var light := SpiderBaker.light()
 	var turn := show.facing * PI / 4.0
 	var on := func(at: Vector3) -> Vector2:
-		return (Vector2(at.x, at.y).rotated(turn) + light * at.z) * Vector2(1.0, TILT) * show.shade.dot + show.anchor
+		return (Vector2(at.x, at.y).rotated(turn) + light * at.z) * Vector2(1.0, TILT) * show.shade.dot + show.cast_at
 	var points := PackedVector2Array()
 	var middles: Array[Vector3] = []
 	for i in range(0, now.size(), 3):
@@ -299,6 +334,10 @@ func _cast(show: Show, act: String, time: float) -> void:
 			middles.append(at)
 	show.shade.points = points
 	show.shade.rounds.clear()
+	if show.skin != null:
+		_flesh_out(show, points, now, on)
+		show.shade.queue_redraw()
+		return
 	for i in 2:                                        # 肚子和头
 		var ring := PackedVector2Array()
 		for k in 20:
@@ -306,6 +345,32 @@ func _cast(show: Show, act: String, time: float) -> void:
 			ring.append(on.call(middles[i] + Vector3(off.x, off.y, 0.0)))
 		show.shade.rounds.append(ring)
 	show.shade.queue_redraw()
+
+
+## 逐帧图那只的影子：肚子、胸、头各有厚度，整团投到地上再连起来，离地时中间也不断开。尺寸按模型量的（骨架单位）
+func _flesh_out(show: Show, points: PackedVector2Array, row: Array, on: Callable) -> void:
+	var belly := ReaperSprites.joint(row, LIMBS * 4) + Vector3(-3.0, 0.0, 2.4)
+	var head := ReaperSprites.joint(row, LIMBS * 4 + 1)
+	var blob := func(at: Vector3, size: Vector3) -> PackedVector2Array:
+		var out := PackedVector2Array()
+		for i in 16:
+			for tilt: float in [-0.8, 0.0, 0.8]:
+				var side := Vector2.from_angle(TAU * i / 16.0) * cos(tilt)
+				var spot := at + Vector3(side.x, side.y, sin(tilt)) * size
+				out.append(on.call(Vector3(spot.x, spot.y, maxf(spot.z, 0.0))))
+		return out
+	show.shade.rounds.append(Geometry2D.convex_hull(blob.call(belly, Vector3(16.5, 13.3, 12.0))))
+	var chest: PackedVector2Array = blob.call(head, Vector3.ONE * 5.0)      # 头、八条肢体的根、腰包成一块
+	chest.append_array(blob.call(belly.lerp(head, 0.35), Vector3.ONE * 7.0))
+	for limb in LIMBS:
+		chest.append_array(blob.call(ReaperSprites.joint(row, limb * 4), Vector3.ONE * 2.0))
+	show.shade.rounds.append(Geometry2D.convex_hull(chest))
+	for i in range(LIMBS * 4 + 2, points.size(), 2):   # 背上的刀从肚子里长出来
+		var middle: Vector2 = on.call(belly)
+		var far := i if points[i].distance_to(middle) > points[i + 1].distance_to(middle) else i + 1
+		points[i] = points[far]
+		points[i + 1] = middle
+	show.shade.points = points
 
 
 ## 现在该播哪个动作；出招和死亡按规则的秒数播，走路按实际走速播，脚才不打滑
@@ -318,13 +383,16 @@ func _follow(enemy, show: Show, dt: float) -> void:
 		show.pos = enemy.pos
 	var act: String = enemy.act
 	var time: float = enemy.act_age
+	var stride := {}                                   # 走路一圈几秒、每秒走多远（像素）
+	if show.skin != null:
+		stride = show.skin.book.meta.walk
 	if enemy.hp <= 0.0:
 		act = ReaperAi.act_for(enemy, "death")
 		time = minf(DataRegistry.enemy(enemy.type).death_time - enemy.death, moves[act].seconds - 0.001)
 	elif act == "":
 		act = ReaperAi.act_for(enemy, "walk" if show.pace > (8.0 if show.act.ends_with("walk") else 20.0) else "idle")
 		time = show.time if show.act == act else 0.0
-		time += dt * (clampf(show.pace / (moves[act].pace * spec.scale), 0.4, 2.0) if moves[act].has("pace") else 1.0)
+		time += dt * (clampf(show.pace / (stride.speed if not stride.is_empty() else moves[act].pace * spec.scale), 0.4, 2.0) if moves[act].has("pace") else 1.0)
 	_turn(enemy, show, dt)
 	if show.act != act:
 		_serial += 1
@@ -334,13 +402,16 @@ func _follow(enemy, show: Show, dt: float) -> void:
 	else:
 		show.leg_air.fill(false)
 	if act == enemy.act or enemy.hp <= 0.0:
-		_sing(enemy, spec, moves[act], show.age if show.act == act else -1.0, time)
+		_sing(enemy, show, spec, act, show.age if show.act == act else -1.0, time)
 	show.mix_age += dt
 	show.held += dt
 	show.drift += moved
 	var rate := RATE
 	if enemy.act == "" and enemy.hp > 0.0 and enemy.hurt <= 0.0 and show.lean.length() < 0.01:
 		rate = RATE_WALK if act.ends_with("walk") else RATE_IDLE
+	if show.skin != null:                              # 逐帧图每帧都是画好的，按原速播
+		_play(enemy, show, spec, act, time)
+		return
 	var beat := floori(_clock * rate)
 	if show.act == act and show.view == VIEWS[show.facing] and beat == show.beat:
 		show.time = time
@@ -398,16 +469,92 @@ func _follow(enemy, show: Show, dt: float) -> void:
 	show.age = time
 
 
+## 逐帧图：换到这一刻的那一帧，顺带看这几帧里哪只脚落了地
+func _play(enemy, show: Show, spec: Dictionary, act: String, time: float) -> void:
+	var at := ReaperSprites.frame_at(spec.sprites, act, time)
+	var land := ReaperAi.time_of(act, "land", spec)
+	_sway(enemy, show, show.drift, show.held, land > show.posed_at and land <= time and land >= 0.0 and show.act == act)
+	show.held = 0.0
+	show.drift = Vector2.ZERO
+	var raged: bool = enemy.raged and (act != "phase2_enter" or time >= ReaperAi.time_of(act, "phase2", spec))
+	var fresh: bool = show.act != act or show.frame != at.frame or show.view != VIEWS[show.facing]
+	if enemy.hp > 0.0 or act.ends_with("death"):
+		_tread(enemy, show, spec, act, at)
+	show.mix = 0.0                                     # 影子跟着画面切，不过渡
+	show.skin.show_frame(act, at, show.facing, raged, field.run.player.held)
+	show.skin.skew = show.lean.x                       # 只左右歪；压扁会把像素挤掉一行
+	if fresh:
+		_cast(show, act, time)
+		show.ground.render_target_update_mode = SubViewport.UPDATE_ONCE
+	show.canvas.render_target_update_mode = SubViewport.UPDATE_ONCE
+	show.posed_at = time
+	show.view = VIEWS[show.facing]
+	show.act = act
+	show.frame = at.frame
+	show.time = time
+	show.age = time
+
+
+## 逐帧图的落脚尘土：哪一帧哪只脚从空中踩实，导出时按脚底离地高度算好了（frames.json 的 steps）；位置取那一帧的脚尖
+func _tread(enemy, show: Show, spec: Dictionary, act: String, at: Dictionary) -> void:
+	var steps: Array = show.skin.book.meta.steps.get(at.act, [])
+	if at.act == "walk":
+		steps = steps[show.facing]
+	var before: int = show.frame if show.act == act else (at.frame if at.loop else -1)
+	var landing := ReaperAi.time_of(act, "land", spec)
+	for step: Array in steps:
+		var hit: int = int(step[0])
+		if (posmod(hit - before - 1, at.count) < posmod(at.frame - before, at.count)) if at.loop else (hit > before and hit <= at.frame):
+			var key := "walk_%d" % show.facing if at.act == "walk" else str(at.act)
+			var spot := _foot(DataRegistry.boss_shade(spec.poses).moves[key][hit], int(step[1]) * 4 + ReaperSprites.LEG_TIP, show)
+			var dive: bool = landing >= 0.0 and absf(float(hit) / show.skin.book.meta.fps * time_scale(at, act) - landing) < 0.05      # 六只脚一起从空中砸下来
+			if dive:
+				_thud(enemy.leap_to, spot)
+			else:
+				burst(STEP_FX, enemy.pos, 1.0, spot)
+
+
+## 一阶段的 1 秒在这个动作里合几秒
+static func time_scale(at: Dictionary, act: String) -> float:
+	var moves := DataRegistry.boss_moves()
+	return 1.0 if at.act == "walk" else float(moves[act].seconds) / float(moves[at.act].seconds)
+
+
+## 某个关节正下方的地面，离脚下中心多少个像素格
+func _foot(row: Array, index: int, show: Show) -> Vector2:
+	return ReaperSprites.flat(ReaperSprites.joint(row, index) * Vector3(1.0, 1.0, 0.0), show.facing, show.shade.dot).round()
+
+
+## 起跳蹬地、刀尖扎地时的尘土
+func _kick_up(enemy, show: Show, spec: Dictionary, act: String, e: Dictionary) -> void:
+	var row := _joints(spec, act, float(e.t), show.facing)
+	if e.name == "leap":
+		for leg in 6:
+			burst(STEP_FX, enemy.leap_from, 1.0, _foot(row, leg * 4 + ReaperSprites.LEG_TIP, show))
+	elif e.name == "stuck_on" or (e.name == "slam" and act == "phase2_enter"):
+		for side: String in (["R"] if e.name == "stuck_on" else ["R", "L"]):
+			_thud(enemy.pos, _foot(row, ReaperSprites.ARM[side] * 4 + 3, show))
+
+
+## 重重砸在地上的一点：中间一团，紧接着两边各一团
+func _thud(at: Vector2, spot: Vector2) -> void:
+	for side: float in [0.0, -1.0, 1.0]:
+		burst(STEP_FX, at, 1.0, spot + Vector2(LAND_SPREAD * side, -2.0 * absf(side)))
+		_bursts[-1].age = -LAND_LATE * absf(side)
+
+
 ## 招式事件对应的声音与震地特效，声音配在 enemies.json 的 reaper.sounds
-func _sing(enemy, spec: Dictionary, move: Dictionary, before: float, now: float) -> void:
-	for e: Dictionary in move.events:
+func _sing(enemy, show: Show, spec: Dictionary, act: String, before: float, now: float) -> void:
+	for e: Dictionary in ReaperAi.move_of(act, spec).events:
 		if e.t > before and e.t <= now:
 			if spec.sounds.has(e.name):
 				sound.follow("reaper_" + e.name, [enemy, _serial, e.t], 0.0, enemy.pos, true, spec.sounds[e.name])
 			if enemy.ai == "colossus":
 				colossus.cue(enemy, e.name)
 			elif e.name == "land" or e.name == "slam":
-				burst(SLAM_FX, enemy.pos)
+				burst(SLAM_FX, enemy.leap_to if e.name == "land" else enemy.pos)      # 和伤害圈同一个圆心
+			if show.skin != null:
+				_kick_up(enemy, show, spec, act, e)
 
 
 ## 按 shade.json 六条步行腿的真实脚尖 z 高度，在悬空落回地面的那一拍精确触发单脚轻震
@@ -525,8 +672,9 @@ func _stamp(on: CanvasItem, enemy, view: SubViewport, tint: Color, jolt := Vecto
 		if code_r < 7.99:
 			pad = Vector2.ONE * SpiderArt.SOFT_PAD
 	var size := Vector2(view.size) + pad * 2.0
-	on.draw_set_transform_matrix(field.spiders.grid_at(enemy.pos + jolt, ReaperAi.spec_of(enemy).dot))
-	on.draw_texture_rect_region(view.get_texture(), Rect2(-_shows[enemy].anchor - pad, size), Rect2(-pad, size), tint)
+	var middle: Vector2 = _shows[enemy].cast_at if view == _shows[enemy].ground else _shows[enemy].anchor
+	on.draw_set_transform_matrix(field.spiders.grid_at(enemy.pos + jolt, _shows[enemy].dot))
+	on.draw_texture_rect_region(view.get_texture(), Rect2(-middle - pad, size), Rect2(-pad, size), tint)
 
 
 ## 地上的预警：形状就是判定范围，越填越满；判定打开的瞬间变红

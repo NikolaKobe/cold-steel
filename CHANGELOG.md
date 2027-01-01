@@ -1,5 +1,17 @@
 # 开发记录
 
+## 2027-01-01 葬刀蛛换成逐帧像素图，重算落脚与跃斩落地特效
+
+- **画面**：葬刀蛛改播逐帧像素图（8 朝向 × 11 个动作，共 3816 帧，1 点 = 2 单位），不再需要 Spine 运行库。新增 `Godot/spiders2d/reaper_sprites.gd`、`reaper_sprites.gdshader` 和素材目录 `Godot/spiders2d/reaper_px/`（`frames.bin` 13.7 MB，播到哪帧解哪帧）；`enemies.json` 的 `reaper.sprites` 指定用哪套图。旧骨架 `spiders2d/reaper/` 保留：葬刀蛛大卡的虚影还在用。
+- **落脚**：每只脚从离地变为踩实的那一帧由新模型逐帧算出（`frames.json` 的 `steps`），尘土放在那一帧的脚尖下；行走、出招、投技都适用，走路按 8 个朝向各算一套。
+- **跃斩**：起跳时六只脚各蹬起一团尘土；落地时六只脚同一帧踩实，各炸三团，震波圈和伤害圈同心（落点 `leap_to`）。二阶段砸地、刺空卡刀时刀尖处也有尘土。
+- **刀光与二阶段**：刀光按镰刀实际轨迹画；二阶段镰刀渗毒变绿，背上的刀不变。投技时主角钉在新镰刀尖上。
+- **影子**：按新模型的肚子、胸、头尺寸投影并连成整块，跳起时中间不再断开。
+- **受击判定**：影子和分部位判定改读新模型的关节（`reaper.poses`），跟着画面走。倍率没改；侧后方约 120° 处原来算腹部，现在算腿。伤害、范围、时间表、冷却都没动。
+- **文档**：`docs/spine-runtime.md` 说明葬刀蛛本体不再依赖 Spine。
+- **导出**：`export_presets.cfg` 三个预设的 `include_filter` 加入 `spiders2d/reaper_px/*.bin`。
+- **测试**：`spider_reaper_test` 新增逐帧解码、落脚与落地时刻对齐检查；`spider_reaper_view_test` 改测逐帧图和特效次数；新增 `spider_reaper_fx_capture.gd` 实机抓帧。`spider_reaper_test`、`spider_reaper_view_test`、`data_system_test`、`spider_colossus_test`、`hp_scale_test`、`counter_test`、`soul_cards_test`、`migration_smoke` 全部通过。
+
 ## 2026-12-31 构建 v2.19（versionCode 120）
 
 - **版本**：`Godot/export_presets.cfg` 升至 `version/code=120`、`version/name="2.19"`、Windows `2.19.0.0`。本版包含：修复怪物（重点葬刀蛛）攻击前摇也能被反击弹反。
