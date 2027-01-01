@@ -1,0 +1,64 @@
+shader_type canvas_item;
+// 复古显像管滤镜（轻度）：像素洇光、扫描线、淡荧光栅格、玻璃光晕、暗角。没有屏幕弯曲，点击位置不受影响。
+// 由 crt_filter.gd 挂在最上层，读整张画面（含界面）。
+
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat_disable;
+uniform float spread = 0.6;            // 电子束洇开：亮像素有多少光渗到左右更暗的邻居上（0 = 互不影响）
+uniform float spread_px = 1.5;         // 洇开的宽度（1080p 下的像素数，高分屏按比例放大）
+uniform float halation = 0.3;          // 玻璃散射：亮处周围那圈大范围光晕的强度
+uniform vec3 halation_tint = vec3(1.12, 0.97, 0.88);   // 光晕略偏暖，红光在玻璃里散得最远
+uniform float line_count = 300.0;      // 整屏大约多少条扫描线；实际周期取整到像素，粗细才均匀、不出摩尔纹
+uniform float line_strength = 0.32;    // 扫描线暗处压暗多少
+uniform float line_bright_keep = 0.55; // 越亮的地方扫描线越淡：显像管的亮点更宽，会盖住线间的黑缝
+uniform float mask_strength = 0.045;   // 红绿蓝竖向栅格的深浅
+uniform float vignette = 0.0;          // 暗角，由 crt_filter.gd 给：场景自带暗角时为 0
+
+const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+
+// 光要按实际强度相加，亮像素才压得过暗邻居；平方 / 开方近似屏幕编码和光强的换算
+vec3 radiance(sampler2D tex, vec2 uv, float lod) {
+	vec3 c = textureLod(tex, uv, lod).rgb;
+	return c * c;
+}
+
+void fragment() {
+	float height = 1.0 / SCREEN_PIXEL_SIZE.y;
+	float unit = max(1.0, height / 1080.0);
+
+	// 电子束的光点比像素格宽，横向盖到左右各三个邻居
+	vec3 sharp = radiance(screen_tex, SCREEN_UV, 0.0);
+	vec3 beam = sharp;
+	float total = 1.0;
+	for (int i = 1; i <= 3; i++) {
+		float w = exp(-0.5 * float(i * i) / (spread_px * spread_px));
+		vec2 off = vec2(float(i) * unit * SCREEN_PIXEL_SIZE.x, 0.0);
+		beam += (radiance(screen_tex, SCREEN_UV + off, 0.0) + radiance(screen_tex, SCREEN_UV - off, 0.0)) * w;
+		total += 2.0 * w;
+	}
+	// 只往暗处加光，亮处不扣：取平均的话灯火、刀光会变暗，看着是糊而不是发光
+	vec3 col = sqrt(sharp + max(beam / total - sharp, 0.0) * spread);
+
+	// 扫描线：周期内余弦的平均值是 0，平均变暗量就是 s / 2，除回去后整体亮度不变
+	float period = max(2.0, round(height / line_count));
+	float s = line_strength * (1.0 - line_bright_keep * clamp(dot(col, LUMA), 0.0, 1.0));
+	float wave = cos(TAU * mod(floor(FRAGCOORD.y), period) / period);
+	col *= (1.0 - s * (0.5 - 0.5 * wave)) / (1.0 - s * 0.5);
+
+	// 荧光栅格：每三列一组，各自偏红、绿、蓝；三列平均仍是原色。高分屏按倍数加宽，否则细得看不见
+	float stripe = mod(floor(FRAGCOORD.x / max(1.0, round(height / 1080.0))), 3.0);
+	vec3 tint = vec3(1.0 - mask_strength);
+	tint[int(stripe)] = 1.0 + 2.0 * mask_strength;
+	col *= tint;
+
+	// 玻璃光晕：发光之后才散开，所以叠在扫描线之上，会填进亮处附近的黑缝。屏幕纹理的缩小级就是现成的大范围模糊
+	float lod = log2(unit);
+	vec3 halo = radiance(screen_tex, SCREEN_UV, 2.0 + lod) * 0.45 + radiance(screen_tex, SCREEN_UV, 3.5 + lod) * 0.35
+		+ radiance(screen_tex, SCREEN_UV, 5.0 + lod) * 0.2;
+	float glow = halation * smoothstep(0.01, 0.15, dot(halo, LUMA));       // 越亮的地方散得越多，暗处的纹理不被冲淡
+	col *= col;
+	col = sqrt(col + max(halo * halation_tint - col, 0.0) * glow);
+
+	vec2 v = SCREEN_UV - 0.5;
+	col *= 1.0 - vignette * smoothstep(0.35, 1.0, dot(v, v) * 2.0);
+	COLOR = vec4(col, 1.0);
+}

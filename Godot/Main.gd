@@ -71,7 +71,8 @@ const PC_OPTION_RECTS := [
 	Rect2(44, 316, 308, 38),
 	Rect2(44, 358, 308, 38),
 	Rect2(44, 400, 308, 38),
-	Rect2(98, 454, 200, 36),
+	Rect2(44, 442, 308, 38),
+	Rect2(98, 490, 200, 36),
 ]
 const PC_SLOT_RECTS := [
 	Rect2(44, 232, 308, 62),
@@ -109,6 +110,7 @@ var pc_hub := PcHubUi.new()
 ## 主城场景：蔓芭小镇。旧主城仍在，换回 "res://hub_city.tscn" 即可
 const CITY_SCENE := "res://town/town.tscn"
 const Transition = preload("res://transition.gd")
+const CrtFilter = preload("res://crt_filter.gd")
 var city: Node3D = null   ## P6：局外 HD-2D 主城，进入局外时实例化，开局时释放
 var hub_in_run := false
 var _hub_return_valid := false
@@ -214,6 +216,8 @@ var _dash_l_down := false
 var pc_sub_t := 0.0
 var pc_volume_pct := 100
 var pc_aspect_mode := "auto"
+var pc_crt := false                  ## 设置里的「复古屏幕」，只在 PC 提供
+var crt_filter := CrtFilter.new()
 var _active_aspect_mode := "16:10"
 var pc_language := "en"
 var pc_title_notice := ""
@@ -312,6 +316,7 @@ func _ready() -> void:
 		layer.add_child(touch)
 	_load_layout_settings()
 	_setup_branch_banners()
+	add_child(crt_filter)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -1015,6 +1020,7 @@ func _keyboard_facing_dir(movement: Vector2) -> Vector2:
 	return Vector2.from_angle(run.facing_angle())
 
 func _process(dt: float) -> void:
+	crt_filter.sync(pc_crt and touch == null, city != null or battlefield.cavern != null)   # 过渡中也要跟着场景换暗角
 	if loading:
 		return
 	if _branch_banner_active:
@@ -1614,8 +1620,10 @@ func _sync_pc_title_scale_mode() -> void:
 	var win := get_tree().root
 	if win == null:
 		return
-	# HD-2D 房间和小镇一样按窗口分辨率渲染，手机仍用低分辨率视口
-	var want_canvas: bool = run.mode == Run.Mode.TITLE or (touch == null and (run.mode == Run.Mode.META or battlefield.cavern != null))
+	# HD-2D 房间和小镇一样按窗口分辨率渲染，手机仍用低分辨率视口。
+	# 开着复古屏幕时普通房间也按窗口分辨率：扫描线要对齐窗口像素，跟着 600 行画面一起放大会忽粗忽细
+	var want_canvas: bool = run.mode == Run.Mode.TITLE \
+		or (touch == null and (run.mode == Run.Mode.META or battlefield.cavern != null or pc_crt))
 	if want_canvas == _pc_canvas_scale_active:
 		return
 	_pc_canvas_scale_active = want_canvas
@@ -1959,6 +1967,7 @@ func _load_display_settings() -> void:
 	var saved_aspect := str(cfg.get_value("display", "aspect", "auto"))
 	if saved_aspect in PC_ASPECT_MODES:
 		pc_aspect_mode = saved_aspect
+	pc_crt = bool(cfg.get_value("display", "crt", false))
 
 func _save_display_settings() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -1966,6 +1975,7 @@ func _save_display_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(settings_path)
 	cfg.set_value("display", "aspect", pc_aspect_mode)
+	cfg.set_value("display", "crt", pc_crt)
 	cfg.save(settings_path)
 
 ## ===== 按键布局（暂停菜单 → 按键布局）=====
@@ -2335,6 +2345,9 @@ func _apply_pc_option(idx: int, step_dir: int, clicked_or_confirm: bool) -> void
 			pc_language = "en" if pc_language == "zh" else "zh"
 			TranslationServer.set_locale("zh_CN" if pc_language == "zh" else "en")
 		5:
+			pc_crt = not pc_crt
+			_save_display_settings()
+		6:
 			if clicked_or_confirm:
 				pc_option_open = false
 
@@ -2931,6 +2944,7 @@ func _draw_pc_options(shift_x: float, alpha: float) -> void:
 		["主音量" if is_zh else "VOLUME", vol_str],
 		["角色画面" if is_zh else "CHARACTER", ("3D 动作" if battlefield.armed_motion_enabled else "经典 2D") if is_zh else ("3D ARMED" if battlefield.armed_motion_enabled else "CLASSIC 2D")],
 		["语言" if is_zh else "LANGUAGE", "简体中文" if is_zh else "ENGLISH"],
+		["复古屏幕" if is_zh else "CRT SCREEN", ("开" if pc_crt else "关") if is_zh else ("ON" if pc_crt else "OFF")],
 		["返回" if is_zh else "BACK", ""],
 	]
 	var key_size := 17
@@ -2940,8 +2954,8 @@ func _draw_pc_options(shift_x: float, alpha: float) -> void:
 		var rect: Rect2 = PC_OPTION_RECTS[i]
 		var sel := i == pc_option_index
 		var ty := rect.position.y + 25.0
-		if i == 5:
-			var back_lbl: String = rows[5][0]
+		if i == rows.size() - 1:
+			var back_lbl: String = rows[i][0]
 			var back_w := _measure_font_width(back_lbl, back_size, opt_font, opt_track)
 			var bx := cx - back_w * 0.5
 			var bcol := Color(0.93, 0.97, 1.0, alpha) if sel else Color(0.56, 0.64, 0.72, alpha)
