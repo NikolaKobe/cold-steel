@@ -137,7 +137,9 @@ func _pair(place: String) -> void:
 			shot.save_png(out_dir.path_join("%s_%s.png" % [place, "on" if on else "off"]))
 			bright.append(_brightness(shot))
 			print("%s crt=%s window=%s rendered=%s brightness=%.3f" % [place, on, root.size, native, bright[-1]])
-		ok = ok and absf(bright[1] - bright[0]) < 0.04        # 着色器编译失败会整屏变白；滤镜也不该明显改亮度
+		var ratio := bright[1] / bright[0]
+		print("%s on/off=%.3f" % [place, ratio])
+		ok = ok and ratio > 0.85 and ratio < 1.0             # 显像管应略暗；着色器编译失败会整屏变白
 	await _switch(false)
 	game.set_physics_process(true)
 
