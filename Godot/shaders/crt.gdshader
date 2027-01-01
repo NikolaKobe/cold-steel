@@ -12,6 +12,9 @@ uniform float line_strength = 0.32;    // 扫描线暗处压暗多少
 uniform float line_bright_keep = 0.55; // 越亮的地方扫描线越淡：显像管的亮点更宽，会盖住线间的黑缝
 uniform float line_refill = 0.8;       // 扫描线压暗的亮度补回多少：真显像管的黑缝本来就会让画面变暗
 uniform float crt_gamma = 2.3;         // 明暗曲线：标准显像管 2.4、普通屏幕约 2.2；取中间，用足 2.4 时暗房间会暗两成
+uniform float saturation = 1.09;       // 家用电视出厂偏艳；1 = 原色
+uniform vec3 white_tint = vec3(0.965, 1.0, 1.045);     // 白色略偏冷（家用电视常在 9300K 上下，这里只取一点）；全 1 = 原色
+uniform float red_push = 0.08;         // 红色加强，抵消偏冷的白；0 = 原色
 uniform float mask_strength = 0.045;   // 红绿蓝竖向栅格的深浅
 uniform float vignette = 0.0;          // 暗角，由 crt_filter.gd 给：场景自带暗角时为 0
 
@@ -62,6 +65,10 @@ void fragment() {
 	col = sqrt(col + max(halo * halation_tint - col, 0.0) * glow);
 
 	col = pow(col, vec3(crt_gamma / 2.2));
+
+	// 家用电视色彩：先提饱和，再偏冷，最后只加强本来就偏红的颜色，灰白不会发红
+	col = max(mix(vec3(dot(col, LUMA)), col, saturation), 0.0) * white_tint;
+	col.r += max(col.r - max(col.g, col.b), 0.0) * red_push;
 
 	vec2 v = SCREEN_UV - 0.5;
 	col *= 1.0 - vignette * smoothstep(0.35, 1.0, dot(v, v) * 2.0);
